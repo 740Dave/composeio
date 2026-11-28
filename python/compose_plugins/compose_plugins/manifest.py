@@ -481,7 +481,7 @@ class Advisory:
 class Manifest:
     """A manifest that passed :func:`validate_manifest`. ``data`` is the parsed
     JSON, unchanged. (0.3) ``advisories`` is a read-only tuple of
-    :class:`Advisory`, empty unless the manifest states contract 0.3."""
+    :class:`Advisory`, empty unless the manifest states contract 0.3 or later."""
 
     data: dict
     advisories: "tuple[Advisory, ...]" = field(default=(), compare=False, repr=False)

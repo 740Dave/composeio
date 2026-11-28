@@ -23,8 +23,11 @@ import pytest
 from v03_helpers import D, consent_lines, do_install, do_upgrade, log_lines, make03, pkg, sha
 from v02_helpers import web_app, wsgi
 
-PKG_ROOT = Path(__file__).resolve().parents[1]
-LIB = PKG_ROOT / "compose_plugins"
+import compose_plugins as _imported_package   # noqa: E402
+
+#: the library the tests actually import (an installed wheel, or this tree): the
+#: library search and the fixture digests inspect THAT package, never a fixed path
+LIB = Path(_imported_package.__file__).resolve().parent
 
 #: sha256 of every fixture file and every earlier schema file at the 0.3 base
 #: commit (bd79b21), measured with `git show bd79b21:<path> | shasum -a 256`
