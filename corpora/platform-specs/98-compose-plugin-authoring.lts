@@ -1,5 +1,5 @@
 ---
-scope: "AGENT-FACING guide to writing a compose-plugins plug-in cold, against contract 0.3 (spec 95 section 18, which freezes the manifest). Home: corpora/platform-specs/98-compose-plugin-authoring.lts in the public composeio repository. Nodes give the frozen field table, the class shape, the worked example, the packaging and verification steps, and a DO and DON'T list; every rule is owned by the spec 95 node it points to."
+scope: "AGENT-FACING guide to writing a compose-plugins plug-in cold, against contracts up to 0.4 (spec 95 section 18, which freezes the manifest, and section 20, which adds the 0.4 field). Home: corpora/platform-specs/98-compose-plugin-authoring.lts in the public composeio repository. Nodes give the frozen field table, the class shape, the worked example, the packaging and verification steps, and a DO and DON'T list; every rule is owned by the spec 95 node it points to."
 audience: "An AI agent with no prior context that is building a plug-in. Not written for people: terse, one queryable node per topic. Where this guide and spec 95 differ, spec 95 is right and this guide has a bug."
 boundary: "IN: what a plug-in author writes and runs. OUT: the reasoning and exact refusal text of every rule (spec 95, [SPEC:CXC-PLUGIN-CONTRACT]); the runtime contract (spec 85); how a host installs, consents and runs a plug-in; Plugin Discovery (a later contract)."
 depends-on: [95-plugin-contract.lts]
@@ -10,7 +10,7 @@ status: draft
 created: 2026-11-28
 updated: 2026-11-28
 ---
-# Authoring a compose-plugins plug-in: an agent's guide to contract 0.3 [SPEC:CXC-PLUGIN-AUTHORING]
+# Authoring a compose-plugins plug-in: an agent's guide to contracts up to 0.4 [SPEC:CXC-PLUGIN-AUTHORING]
 
 > A plug-in is a Python package with a `manifest.json` and one `ComposePlugin` subclass. Write the manifest to the frozen field set, declare every bus namespace, build the manifest from the class, check it locally against a stub host, and never answer a real host's consent screens yourself.
 
@@ -21,14 +21,14 @@ updated: 2026-11-28
 ### [CXC-PA-WHAT] A plug-in is a package with a static manifest and one ComposePlugin subclass that a host installs after the operator consents
 
 - claim: the manifest is read before any plug-in code runs and is authoritative for consent; the class is authoritative for runtime ([CXC-PC-DERIVE-ONCE]). The bus is available, never required ([CXC-PC-RULE-BUS-OPTIONAL]).
-- rule: the `contract` value you write is "0.3" when you use a 0.3 field and the host implements 0.3, otherwise "0.2"; a host refuses a newer MINOR naming both versions ([CXC-PC-V03-VERSION-0-3], [CXC-PC-VERSION-RULE]). Contract 0.3 is ratified but not yet built: write "0.2" until a host reports "0.3". A host reports its contract as the class attribute `Host.contract` (default `compose_plugins.version.HOST_CONTRACT`, "0.2" in compose-plugins 0.2.0); for your own stub host and for the library you build against, read that constant.
+- rule: state the LOWEST contract that carries every field you use. A host refuses a manifest whose contract is newer than its own, naming both versions ([CXC-PC-VERSION-RULE]), so write "0.2" unless you need `capabilities` or `warnings` (needs "0.3", [CXC-PC-V03-VERSION-0-3]) or `may_not_embed` (needs "0.4", [CXC-PC-V04-VERSION-0-4]); check your host's contract first. This guide covers contracts up to 0.4; the manifest field set stays frozen ([CXC-PC-V03-MANIFEST-FROZEN]). A host reports its contract as the class attribute `Host.contract` (default `compose_plugins.version.HOST_CONTRACT`, "0.2" in compose-plugins 0.2.0); for your own stub host and for the library you build against, read that constant.
 - rule: find this guide's nodes with the id prefix `CXC-PA-` (keep the trailing hyphen; `CXC-PA` alone also matches unrelated ids).
 - read-at: python/compose_plugins/ in composeio main at 058d40c9ca2c4ae344c0546a3012580fef750f72 (compose-plugins 0.2.0).
-- evidence: one plug-in (a periodic STATE publisher) was built cold from revision 1 of this guide and passed at both isolation levels; it needed 7 looks outside the guide. Revision 2 was re-tested the same way on 2026-11-28: a second periodic STATE publisher was built cold from the guide alone with 0 looks outside it, and passed all four acceptance criteria at both isolation levels. Revision 3 makes seven small corrections from that test's notes, each checked against the library source; it was not re-run.
+- evidence: one plug-in (a periodic STATE publisher) was built cold from revision 1 of this guide and passed at both isolation levels; it needed 7 looks outside the guide. Revision 2 was re-tested the same way on 2026-11-28: a second periodic STATE publisher was built cold from the guide alone with 0 looks outside it, and passed all four acceptance criteria at both isolation levels. Revision 3 makes seven small corrections from that test's notes, each checked against the library source; it was not re-run. Revision 4 updates the contract rule and adds the 0.4 field; it was not re-run.
 - basis: owner-decided (project owner)
 - status: draft
 - part-of: [SPEC:CXC-PLUGIN-AUTHORING]
-- see-also: [CXC-PC-LAYERS], [CXC-PC-DERIVE-ONCE], [CXC-PC-VERSION-RULE], [CXC-PC-V03-VERSION-0-3]
+- see-also: [CXC-PC-LAYERS], [CXC-PC-DERIVE-ONCE], [CXC-PC-VERSION-RULE], [CXC-PC-V03-VERSION-0-3], [CXC-PC-V04-VERSION-0-4], [CXC-PC-V03-MANIFEST-FROZEN]
 
 ### [CXC-PA-SETUP] Library setup without installing it needs two PYTHONPATH entries, pydantic, and `python -m`
 
@@ -45,13 +45,13 @@ updated: 2026-11-28
 
 ## 2. The frozen manifest
 
-### [CXC-PA-MANIFEST-FIELDS] The frozen manifest at 0.3: every field, its type, an example and its owner node
+### [CXC-PA-MANIFEST-FIELDS] The frozen manifest through 0.4: every field, its type, an example and its owner node
 
-- claim: the field set is frozen ([CXC-PC-V03-MANIFEST-FROZEN]); an unknown key and every Home Assistant name is refused ([CXC-PC-UNKNOWN-KEYS], [CXC-PC-RESERVED-NAMES]). Required first, then optional; `config_schema` and `bus` are generated by the build. Every field is valid under any `contract` from 0.1 except `license` and `eula` (from 0.2) and `capabilities` and `warnings` (from 0.3). Omit every optional field you do not use; do not write empty values. With no real documentation page yet, use the placeholder `https://example.org/<domain>`.
+- claim: the field set is frozen ([CXC-PC-V03-MANIFEST-FROZEN]); an unknown key and every Home Assistant name is refused ([CXC-PC-UNKNOWN-KEYS], [CXC-PC-RESERVED-NAMES]). Required first, then optional; `config_schema` and `bus` are generated by the build. Every field is valid under any `contract` from 0.1 except `license` and `eula` (from 0.2), `capabilities` and `warnings` (from 0.3) and `may_not_embed` (from 0.4). Omit every optional field you do not use; do not write empty values. With no real documentation page yet, use the placeholder `https://example.org/<domain>`.
 
 | field | requiredness and type | example | owner |
 |---|---|---|---|
-| `contract` | required, string; write "0.2" until the host reports it supports "0.3" (the released library, 0.2.0, refuses "0.3") | "0.2" | CXC-PC-V03-VERSION-0-3 |
+| `contract` | required, string; the LOWEST contract that carries every field you use: "0.2" unless you need `capabilities` or `warnings` ("0.3") or `may_not_embed` ("0.4"); a host refuses a newer contract than its own, so check the host's first | "0.2" | CXC-PC-V03-VERSION-0-3, CXC-PC-V04-VERSION-0-4 |
 | `domain` | required, string; your bus root is plugins/<domain>/ | "hello_world" | CXC-PC-MANIFEST-FIELDS |
 | `name` | required, string | "Hello World" | CXC-PC-MANIFEST-FIELDS |
 | `version` | required, SemVer string | "1.0.0" | CXC-PC-MANIFEST-FIELDS |
@@ -70,12 +70,13 @@ updated: 2026-11-28
 | `eula` | optional, package-relative file, from 0.2 | "EULA.txt" | CXC-PC-V02-EULA-FIELD |
 | `capabilities` | optional, list of tokens, from 0.3 | ["agent-messaging"] | CXC-PC-V03-CAPABILITIES |
 | `warnings` | optional, list of `{id, title, text}`, from 0.3 | [{"id": "sends-messages", "title": "Sends messages", "text": "Sends messages to agents."}] | CXC-PC-V03-WARNINGS |
+| `may_not_embed` | optional, boolean, default false, from 0.4; true means a host that embeds plug-in apps opens yours only in a separate window; set it only if your app must not run inside a host frame | true | CXC-PC-V04-MAY-NOT-EMBED |
 | `config_schema` | generated, object (JSON Schema) | {"type": "object", "properties": {"greeting": {"type": "string", "default": "hello"}}} | CXC-PC-DERIVE-ONCE |
 
 - basis: owner-decided (project owner)
 - status: draft
 - part-of: [SPEC:CXC-PLUGIN-AUTHORING]
-- see-also: [CXC-PC-V03-MANIFEST-FROZEN], [CXC-PC-MANIFEST-FIELDS], [CXC-PC-UNKNOWN-KEYS], [CXC-PC-RESERVED-NAMES], [CXC-PC-RUN], [CXC-PC-HOST-SECTIONS], [CXC-PC-BUS-BLOCK], [CXC-PC-PERMISSIONS], [CXC-PC-V03-CAPABILITIES], [CXC-PC-V03-WARNINGS], [CXC-PC-DERIVE-ONCE]
+- see-also: [CXC-PC-V03-MANIFEST-FROZEN], [CXC-PC-MANIFEST-FIELDS], [CXC-PC-UNKNOWN-KEYS], [CXC-PC-RESERVED-NAMES], [CXC-PC-RUN], [CXC-PC-HOST-SECTIONS], [CXC-PC-BUS-BLOCK], [CXC-PC-PERMISSIONS], [CXC-PC-V03-CAPABILITIES], [CXC-PC-V03-WARNINGS], [CXC-PC-DERIVE-ONCE], [CXC-PC-V03-VERSION-0-3], [CXC-PC-V04-VERSION-0-4], [CXC-PC-V04-MAY-NOT-EMBED]
 
 ### [CXC-PA-RUN-ISOLATION-HOSTS] `run` is python only, the isolation floor is raised and never forced down, and `hosts` lists the hosts you support
 
@@ -115,11 +116,12 @@ updated: 2026-11-28
 
 - rule: `eula` is shown in full at consent and a changed EULA asks again ([CXC-PC-V02-EULA-FIELD], [CXC-PC-V02-EULA-RECONSENT]); `license` is informational ([CXC-PC-V02-LICENSE-FIELD]).
 - rule: declare `agent-messaging` in `capabilities`, and say it in a `warnings` entry, if you send to or receive from agents ([CXC-PC-V03-CAPABILITIES], [CXC-PC-V03-WARNINGS]). Adding a token, or adding or changing a warning's text, in an upgrade makes the operator consent again ([CXC-PC-V03-DECLARATION-CHANGE-PREDICATE]).
+- rule: a plug-in that messages agents states contract "0.3" or later and declares the `agent-messaging` capability; the host's policy hook runs only for such manifests, so a "0.2" manifest is never subject to a host's messaging policy and cannot declare the capability ([CXC-PC-V03-RULING-POLICY-SCOPE], [CXC-PC-V03-HOST-POLICY-HOOK]).
 - example: {"capabilities": ["agent-messaging"], "warnings": [{"id": "sends-messages", "title": "Sends messages", "text": "Sends messages to agents."}]}
 - basis: owner-decided (project owner)
 - status: draft
 - part-of: [SPEC:CXC-PLUGIN-AUTHORING]
-- see-also: [CXC-PC-V02-EULA-FIELD], [CXC-PC-V02-EULA-RECONSENT], [CXC-PC-V02-LICENSE-FIELD], [CXC-PC-V03-CAPABILITIES], [CXC-PC-V03-WARNINGS], [CXC-PC-V03-DECLARATION-CHANGE-PREDICATE]
+- see-also: [CXC-PC-V02-EULA-FIELD], [CXC-PC-V02-EULA-RECONSENT], [CXC-PC-V02-LICENSE-FIELD], [CXC-PC-V03-CAPABILITIES], [CXC-PC-V03-WARNINGS], [CXC-PC-V03-DECLARATION-CHANGE-PREDICATE], [CXC-PC-V03-RULING-POLICY-SCOPE], [CXC-PC-V03-HOST-POLICY-HOOK]
 
 ---
 
@@ -212,12 +214,14 @@ updated: 2026-11-28
 
 ### [CXC-PA-CHECKLIST] The DO and DON'T list an agent checks before shipping
 
-- rule: DO state a `contract` at or below the host's and write every required field ([CXC-PA-MANIFEST-FIELDS]).
+- rule: DO state the lowest `contract` that carries every field you use, at or below the host's, and write every required field ([CXC-PA-MANIFEST-FIELDS], [CXC-PC-V03-VERSION-0-3], [CXC-PC-V04-VERSION-0-4]).
 - rule: DO declare every namespace you use, each STATE or EVENT under `plugins/<domain>/`, with `bus_types` matching ([CXC-PA-BUS-DECLARATIONS]).
 - rule: DO give every `Config` field a default, run `compose-plugin build` after every class change, and ship the built bytes ([CXC-PA-CONFIG], [CXC-PA-PACKAGING]).
 - rule: DO make `stop` safe to call twice, and end and join any thread you started ([CXC-PA-CALLBACKS]).
 - rule: DO omit optional fields you do not use, and DO name your stub host a key of `hosts` ([CXC-PA-MANIFEST-FIELDS], [CXC-PA-VERIFY-LOCAL]).
 - rule: DO declare the network and filesystem access you need in `permissions`, and `agent-messaging` with a warning if you message agents ([CXC-PC-PERMISSIONS], [CXC-PA-DECLARED-CLAIMS]).
+- rule: DO state contract "0.3" or later and declare `agent-messaging` in `capabilities` if you message agents; the host's policy hook runs only for such manifests ([CXC-PA-DECLARED-CLAIMS], [CXC-PC-V03-RULING-POLICY-SCOPE]).
+- rule: DO state contract "0.4" and set `may_not_embed` to true only if your app must not run inside a host frame; otherwise omit it ([CXC-PA-MANIFEST-FIELDS], [CXC-PC-V04-MAY-NOT-EMBED]).
 - rule: DON'T put a bus namespace, host, URL, path or permission in config ([CXC-PA-CONFIG]).
 - rule: DON'T use the network or the filesystem beyond what you declared; a declaration is shown to the operator and never checked, so undeclared use misleads the person who consented ([CXC-PC-PERMISSIONS] `never-verified-scope`).
 - rule: DON'T import `composeio` or any host module; DON'T name your import package after `composebus`, `compose_plugins`, `composeio` or a standard-library module ([CXC-PA-RUN-ISOLATION-HOSTS], [CXC-PA-PLUGIN-CLASS]).
@@ -227,7 +231,7 @@ updated: 2026-11-28
 - basis: contract-owner design call
 - status: draft
 - part-of: [SPEC:CXC-PLUGIN-AUTHORING]
-- see-also: [CXC-PA-MANIFEST-FIELDS], [CXC-PA-BUS-DECLARATIONS], [CXC-PA-CONFIG], [CXC-PA-PACKAGING], [CXC-PA-CALLBACKS], [CXC-PA-DECLARED-CLAIMS], [CXC-PA-NO-CONSENT-BY-AGENT], [CXC-PC-PERMISSIONS]
+- see-also: [CXC-PA-MANIFEST-FIELDS], [CXC-PA-BUS-DECLARATIONS], [CXC-PA-CONFIG], [CXC-PA-PACKAGING], [CXC-PA-CALLBACKS], [CXC-PA-DECLARED-CLAIMS], [CXC-PA-NO-CONSENT-BY-AGENT], [CXC-PC-PERMISSIONS], [CXC-PC-V03-VERSION-0-3], [CXC-PC-V04-VERSION-0-4], [CXC-PC-V03-RULING-POLICY-SCOPE], [CXC-PC-V04-MAY-NOT-EMBED]
 
 ---
 
