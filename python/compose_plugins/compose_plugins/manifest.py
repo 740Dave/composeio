@@ -56,7 +56,7 @@ REQUIRED_FIELDS = ("contract", "domain", "name", "version", "description",
                    "documentation", "requirements", "run", "hosts")
 OPTIONAL_FIELDS = ("issue_tracker", "codeowners", "isolation_floor", "bus",
                    "standard_questions", "permissions", "license", "eula",
-                   "capabilities", "warnings")
+                   "capabilities", "warnings", "may_not_embed")
 #: [CXC-PC-V02-VERSION-0-2] rule (3): fields defined from contract 0.2. A
 #: manifest is read by the contract it STATES, so one that states an earlier
 #: contract and carries any of these is refused naming the key.
@@ -64,6 +64,9 @@ FIELDS_FROM_0_2 = ("license", "eula")
 #: [CXC-PC-V03-VERSION-0-3] rule (3): fields defined from contract 0.3, read by
 #: the contract the manifest STATES, exactly as the 0.2 fields above
 FIELDS_FROM_0_3 = ("capabilities", "warnings")
+#: [CXC-PC-V04-MAY-NOT-EMBED] rule (3): the one field defined from contract 0.4,
+#: read by the contract the manifest STATES, like the 0.2 and 0.3 fields above
+FIELDS_FROM_0_4 = ("may_not_embed",)
 #: [CXC-PC-V03-CAPABILITIES] rule (2) and [CXC-PC-V03-WARNINGS] rules (2) to (5)
 CAPABILITIES_MAX = 16
 WARNINGS_MAX = 8
@@ -489,6 +492,13 @@ class Manifest:
         return tuple(self.data.get("capabilities", ()))
 
     @property
+    def may_not_embed(self) -> bool:
+        """(0.4) True iff the plug-in declares that its app must not be embedded
+        in a host's own UI; False when the field is absent. Recorded and exposed,
+        never verified ([CXC-PC-V04-MAY-NOT-EMBED])."""
+        return self.data.get("may_not_embed", False) is True
+
+    @property
     def warnings(self) -> "tuple[dict, ...]":
         """The plug-in's declared warnings ``{id, title, text}``; () when none."""
         return tuple(self.data.get("warnings", ()))
@@ -589,6 +599,14 @@ def validate_manifest(manifest: Any, *, host: str,
     for key in FIELDS_FROM_0_3:
         if key in manifest and not from_0_3:
             refuse(key, f"defined from contract 0.3; this manifest states contract "
+                        f"{stated!r}, which does not define it (a manifest is read by "
+                        "the contract it states)")
+
+    # (0.4) [CXC-PC-V04-MAY-NOT-EMBED] rule (3): the same reading for the 0.4 key
+    from_0_4 = parse_contract(stated) >= (0, 4) if stated is not None else False
+    for key in FIELDS_FROM_0_4:
+        if key in manifest and not from_0_4:
+            refuse(key, f"defined from contract 0.4; this manifest states contract "
                         f"{stated!r}, which does not define it (a manifest is read by "
                         "the contract it states)")
 
@@ -759,6 +777,12 @@ def validate_manifest(manifest: Any, *, host: str,
 
     if "warnings" in manifest and from_0_3:
         _validate_warnings(manifest["warnings"], refuse)
+
+    # (0.4) [CXC-PC-V04-MAY-NOT-EMBED] rule (4): a JSON boolean and nothing else
+    if "may_not_embed" in manifest and from_0_4:
+        v = manifest["may_not_embed"]
+        if not isinstance(v, bool):
+            refuse("may_not_embed", f"{v!r} must be a JSON boolean (true or false)")
 
     if "hosts" in manifest:
         v = manifest["hosts"]
@@ -1185,12 +1209,13 @@ def config_advisories(config_schema: Any) -> "tuple[Advisory, ...]":
 #: (a manifest is read by the contract it states). The 0.1 file is
 #: byte-identical to compose-plugins 0.1.0's.
 SCHEMA_RESOURCES = {"0.1": "manifest-0.1.schema.json", "0.2": "manifest-0.2.schema.json",
-                    "0.3": "manifest-0.3.schema.json"}
+                    "0.3": "manifest-0.3.schema.json", "0.4": "manifest-0.4.schema.json"}
 #: the schema of the contract this library implements
 SCHEMA_RESOURCE = SCHEMA_RESOURCES[HOST_CONTRACT]
 #: the fields each shipped schema carries beyond contract 0.1's
 _SCHEMA_FIELDS_FROM = {"0.1": (), "0.2": FIELDS_FROM_0_2,
-                       "0.3": FIELDS_FROM_0_2 + FIELDS_FROM_0_3}
+                       "0.3": FIELDS_FROM_0_2 + FIELDS_FROM_0_3,
+                       "0.4": FIELDS_FROM_0_2 + FIELDS_FROM_0_3 + FIELDS_FROM_0_4}
 
 #: the rules a JSON Schema cannot express; the validator alone enforces them
 SCHEMA_INEXPRESSIBLE = (
@@ -1229,15 +1254,20 @@ SCHEMA_INEXPRESSIBLE = (
     "code points (maxLength counts code points; the validator counts them the same "
     "way), a warning id unique within warnings (uniqueItems compares whole "
     "objects), and a capability token not repeated",
+    # ---- (0.4) the rule below is in the 0.4 schema only ----
+    "may_not_embed is defined from contract 0.4: a manifest that states an "
+    "earlier contract and carries it is refused naming the key (a cross-field "
+    "rule)",
 )
 
 
 #: how many SCHEMA_INEXPRESSIBLE entries each contract's schema lists
-_INEXPRESSIBLE_COUNT = {"0.1": 8, "0.2": 11, "0.3": len(SCHEMA_INEXPRESSIBLE)}
+_INEXPRESSIBLE_COUNT = {"0.1": 8, "0.2": 11, "0.3": len(SCHEMA_INEXPRESSIBLE) - 1,
+                        "0.4": len(SCHEMA_INEXPRESSIBLE)}
 
 
 def build_schema(contract: str = HOST_CONTRACT) -> dict:
-    """The manifest JSON Schema of ``contract`` ("0.1", "0.2" or "0.3"), from
+    """The manifest JSON Schema of ``contract`` ("0.1" to "0.4"), from
     :data:`PATTERNS` and the field tuples. The 0.1 schema is exactly the one
     compose-plugins 0.1.0 shipped."""
     if contract not in SCHEMA_RESOURCES:
@@ -1329,7 +1359,8 @@ def build_schema(contract: str = HOST_CONTRACT) -> dict:
                                       "title": pat("warning_title",
                                                    maxLength=WARNING_TITLE_MAX),
                                       "text": pat("warning_text",
-                                                  maxLength=WARNING_TEXT_MAX)}}}}
+                                                  maxLength=WARNING_TEXT_MAX)}}},
+           "may_not_embed": {"type": "boolean"}}
     if extra_fields:
         # after standard_questions, as the 0.2 schema has always placed them
         props = {}
@@ -1387,7 +1418,7 @@ def schema_for(manifest: Any) -> dict:
 __all__ = [
     "BUS_TYPES_ALLOWED", "BUS_TYPES_RESERVED", "CORE_FIELDS", "GENERATED_FIELDS",
     "HA_OTHER_NAMES_RESERVED", "HA_RESERVED_KEYS", "HOST_PROVIDED_PACKAGES",
-    "FIELDS_FROM_0_2", "FIELDS_FROM_0_3", "Advisory", "config_advisories", "warning_problem",
+    "FIELDS_FROM_0_2", "FIELDS_FROM_0_3", "FIELDS_FROM_0_4", "Advisory", "config_advisories", "warning_problem",
     "name_tokens", "GRANT_NAME_TOKENS", "GRANT_FORMATS", "CAPABILITY_AGENT_MESSAGING",
     "CAPABILITIES_MAX", "WARNINGS_MAX", "WARNING_KEYS", "LICENSE_MAX_CHARS", "LICENSE_RESERVED_WORDS", "license_problem",
     "Manifest", "NO_PACKAGE", "OPTIONAL_FIELDS", "OTHER_RESERVED_KEYS",

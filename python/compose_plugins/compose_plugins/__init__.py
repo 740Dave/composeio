@@ -1,6 +1,7 @@
 """compose_plugins — the shared plug-in contract library ([SPEC:CXC-PLUGIN-CONTRACT],
-contract 0.3: spec 95 r24 plus its v0.2 delta, [DELTA:CXC-PLUGIN-CONTRACT-V0-2-DELTA],
-plus the v0.3 delta, section 18 of spec 95 ([CXC-PC-V03-BASIS])).
+contract 0.4: spec 95 r24 plus its v0.2 delta, [DELTA:CXC-PLUGIN-CONTRACT-V0-2-DELTA],
+plus the v0.3 delta, section 18 of spec 95 ([CXC-PC-V03-BASIS]), plus the v0.4 delta,
+section 20 ([CXC-PC-V04-BASIS])).
 
 The manifest validator and JSON Schema (``manifest``), the no-execution manifest
 and EULA reader and the manifest_sha256 rule (``package``), the version rule
@@ -17,7 +18,7 @@ contract 0.3 adds ``OperatorDeclined``, ``PolicyRefused`` and ``WarningAckRefuse
 ([CXC-PC-V03-STORES-COMPAT] manager-signatures).
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .consent import eula_text_shown  # noqa: E402
 from .errors import (  # noqa: E402

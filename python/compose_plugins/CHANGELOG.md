@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.4.0 (not uploaded)
+
+Implements the Shared Plug-in Contract v0.4 (ComposeIO spec 95, section 20,
+`[CXC-PC-V04-BASIS]`; base: compose-plugins 0.3.0, composeio main bd79b21). Contract 0.4 is
+an additive MINOR over 0.3 that adds ONE optional manifest field and changes nothing else.
+`HOST_CONTRACT` is `"0.4"`: the library reads manifests that state 0.1, 0.2, 0.3 or 0.4 and
+refuses a newer MINOR (`"0.5"`) naming both versions. A 0.3 library refuses a 0.4 manifest,
+so a plug-in that needs the new field is never installed where it would be ignored.
+
+### Added
+
+- **`may_not_embed`**, an optional top-level boolean (default false). A plug-in sets it to
+  `true` to say that its app must not be embedded in a host's own UI; a host that embeds
+  plug-in apps then opens that plug-in's app only in a separate window. The field is valid
+  only in a manifest that states `contract: "0.4"`; a "0.1", "0.2" or "0.3" manifest that
+  carries it is refused naming `may_not_embed` and "defined from contract 0.4", and a value
+  that is not a JSON boolean is refused naming the field. The library records and exposes
+  the value (`Manifest.may_not_embed`, `False` when absent; the web manager shows it on the
+  installed plug-in's page) and never verifies it. It is not a grant: it adds nothing to the
+  granted set or the consent content, and `manifest_sha256` stays the digest of the shipped
+  bytes.
+- **`manifest-0.4.schema.json`**, reporting `x-compose-plugins-contract: "0.4"`: the 0.3
+  schema plus the optional boolean `may_not_embed`. The 0.1, 0.2 and 0.3 schema files are
+  byte-identical to the ones compose-plugins 0.3.0 shipped.
+- `FIELDS_FROM_0_4` (in `compose_plugins.manifest`) names the fields defined from 0.4.
+
+### Changed
+
+- The 0.3 features (`capabilities`, `warnings`, the grant-free config advisory and the host
+  policy hook) apply to a manifest that states 0.3 or later, as the 0.3 freeze rule says.
+- An upgrade whose only change in the manifest (besides `version` and `contract`) is
+  `may_not_embed` calls no consent gate and writes no consent record: the field is
+  presentation, not reach.
+- Conformance script: the negative control for a newer MINOR now sends "0.5" (the host's
+  MINOR plus one), so a 0.4 host is not sent a manifest it accepts.
+
+### Compatibility
+
+- Manifests that state 0.1, 0.2 or 0.3 validate, hash and install exactly as under 0.3.0:
+  the same refusals naming the same fields, the same granted set, the same `manifest_sha256`.
+  The hello-world fixtures are unchanged, byte for byte.
+- The only 0.3.0 assertions that no longer hold are the ones about the library's own contract
+  constant ("0.3"), about "0.4" being refused, and the 0.3 field-set pin (which now has the
+  one added field).
+
 ## 0.3.0 (not uploaded)
 
 Implements the Shared Plug-in Contract v0.3 (ComposeIO spec 95, section 18,

@@ -345,12 +345,15 @@ class PluginManagerApp:
         base = f"{e(prefix)}/plugin/{e(quote(domain))}"
         import json
         cfg = e(json.dumps(m.configs.get(domain)))
+        may_not_embed = "true" if (rec.get("manifest") or {}).get("may_not_embed") is True else "false"
 
         def button(op: str, label: str) -> str:
             return (f"<form method='post' action='{base}/{op}'>{self._csrf_input(csrf)}"
                     f"<button>{label}</button></form>")
         body = (f"<p>state: {e(m.state(domain))}; status: {e(m.status(domain))}; "
                 f"runs as: {e(str(rec.get('runs_as', '')))}</p>"
+                # (0.4) [CXC-PC-V04-MAY-NOT-EMBED] rule (7): shown, never verified
+                f"<p class='may-not-embed'>may not embed: {e(may_not_embed)}</p>"
                 + button("enable", "enable") + button("disable", "disable")
                 + button("uninstall/prepare", "uninstall")
                 + f"<form method='post' action='{base}/configure'>{self._csrf_input(csrf)}"
