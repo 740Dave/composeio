@@ -147,9 +147,19 @@ def test_CXC_PC_V02_T_INSTALL_LOG_EVENTS_OF_THE_LIFECYCLE(tmp_path):
     events = [json.loads(x) for x in (root / "installs.jsonl").read_text().splitlines()]
     consents = [json.loads(x) for x in (root / "consent.jsonl").read_text().splitlines()]
     print(json.dumps(events, indent=1)[:3000])
+    # (0.3) [CXC-PC-V03-LIFECYCLE-RECORD]: configure now writes an entry, and every
+    # entry carries three more keys (and `data` on an uninstall); the 0.2 events are
+    # the same events with those keys removed
+    new_keys = {"operator", "result", "consent_id"}
+    assert all(set(e) == EVENT_KEYS | new_keys | ({"data"} if e["event"] == "uninstall" else set())
+               for e in events)
+    events = [e for e in events if e["event"] != "configure"]
+    for e in events:
+        for k in new_keys | {"data"}:
+            e.pop(k, None)
     assert [e["event"] for e in events] == ["install", "enable", "upgrade", "enable",
                                             "disable", "enable", "uninstall"]
-    assert [e["seq"] for e in events] == list(range(1, 8))
+    assert [e["seq"] for e in events] == [1, 3, 4, 5, 6, 7, 8]
     assert all(set(e) == EVENT_KEYS for e in events)
     first, upg, last = events[0], events[2], events[6]
     assert first["from_state"] == "available" and first["consent_basis"] == "recorded"
@@ -182,11 +192,15 @@ def test_CXC_PC_V02_T_INSTALL_LOG_EVENTS_OF_THE_LIFECYCLE_carried_and_refused(tm
     p2 = pm.prepare_upgrade(v2)
     with pytest.raises(ConsentDenied):
         pm.upgrade(v2, consented_sha256=p2.manifest_sha256, operator="op", accepted=False)
-    assert len(log_lines(pm)) == n_events and len(consent_lines(pm)) == n_consent + 1
-    # configure, record_decline and a status change write no event
-    pm.configure(D, {"greeting": "x"})
+    # (0.3) a refused gate adds a consent line and ONE `decline` entry
+    assert len(log_lines(pm)) == n_events + 1 and len(consent_lines(pm)) == n_consent + 1
+    assert log_lines(pm)[-1]["event"] == "decline"
+    n_events += 1
+    # record_decline and a status change write no event; (0.3) configure writes one
     pm.record_decline(pm.prepare_upgrade(v2), decided_by="op")
     assert len(log_lines(pm)) == n_events
+    pm.configure(D, {"greeting": "x"})
+    assert len(log_lines(pm)) == n_events + 1 and log_lines(pm)[-1]["event"] == "configure"
 
 
 # =========================================================================== #
@@ -261,7 +275,8 @@ def test_CXC_PC_V02_T_INSTALL_LOG_ORDER_AND_FAULTS_F2_snapshot_fails(tmp_path, o
     event, abort = lines[-2], lines[-1]
     assert event["event"] == op and abort["event"] == "abort"
     assert abort["aborts_seq"] == event["seq"] and abort["reason"] == "PlantedError"
-    assert set(abort) == EVENT_KEYS | {"aborts_seq", "reason"}
+    assert set(abort) == EVENT_KEYS | {"aborts_seq", "reason", "operator", "result",
+                                       "consent_id"}      # (0.3) the three added keys
     assert abort["consent"] is None and abort["consent_basis"] == "none"
 
 
@@ -359,7 +374,7 @@ def test_CXC_PC_V02_T_INSTALL_LOG_DIVERGENCE(tmp_path):
     st, h, clean = wsgi(app, "", "/")
     norm = clean.replace(app.csrf_token("op"), "{CSRF}")
     golden = (GOLDEN / "index_hello_world_installed.html").read_text()
-    assert norm == golden.replace(", contract 0.1</footer>", ", contract 0.2</footer>")
+    assert norm == golden.replace(", contract 0.1</footer>", ", contract 0.3</footer>")
     assert "Install log findings" not in clean
     # event N in the log, the record at N-1
     _append_raw(pm, line(2, event="enable", from_state="installed", to_state="enabled",

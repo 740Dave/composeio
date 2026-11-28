@@ -1,9 +1,23 @@
 # compose-plugins
 
 The shared plug-in contract library for ComposeIO's ComposeServer and for
-Gnomon, implementing the Shared Plug-in Contract v0.2 (ComposeIO spec 95,
-`[SPEC:CXC-PLUGIN-CONTRACT]`, revision r24 plus its v0.2 delta). It is the layer
-a plug-in is INSTALLED and CONSENTED to, plus the shared manager that drives it.
+Gnomon, implementing the Shared Plug-in Contract v0.3 (ComposeIO spec 95,
+`[SPEC:CXC-PLUGIN-CONTRACT]`, revision r24 plus its v0.2 delta plus the v0.3 delta,
+section 18). It is the layer a plug-in is INSTALLED and CONSENTED to, plus the shared
+manager that drives it. See `CHANGELOG.md` for what 0.3.0 changes and what was measured.
+
+Contract 0.3 is an additive MINOR over 0.2 that FREEZES the manifest schema: optional
+`capabilities` (`agent-messaging` is defined) and `warnings` (`{id, title, text}`, each
+acknowledged on its own, its sha256 stored in the consent record); an optional
+`Host.policy` hook (host-required warnings, refusal by policy) and `Host.data_dir`;
+consent only at install and at an upgrade that widens or changes the EULA, a capability
+or a warning; a refuse that always stops (an upgrade with no gate and `accepted=False`
+raises `OperatorDeclined`); an operator-attributed lifecycle record in `installs.jsonl`
+(`operator`, `result`, `consent_id`, new events `configure` and `decline`); an advisory
+for grant-bearing `config_schema` fields; and a keep-or-delete choice for the plug-in's
+data folder at uninstall. A host that mounts the web manager MUST keep every
+state-changing route out of agents' reach (`[CXC-PC-V03-HOST-AGENT-BLOCK]`): the
+library cannot tell a person from an agent.
 
 Contract 0.2 is an additive MINOR over 0.1: optional manifest fields `license`
 (an SPDX expression, informational) and `eula` (a package-relative UTF-8 text
@@ -22,7 +36,7 @@ that is not ComposeIO can use the library on its own.
 
 | module | what |
 |---|---|
-| `compose_plugins.manifest` | the v0.1 manifest validator (authoritative) and the shipped JSON Schemas, one per contract (`schema/manifest-0.1.schema.json`, unchanged from 0.1.0, and `schema/manifest-0.2.schema.json`; `schema_for(manifest)` picks by the manifest's `contract`), generated from the validator's own patterns |
+| `compose_plugins.manifest` | the v0.1 manifest validator (authoritative) and the shipped JSON Schemas, one per contract (`schema/manifest-0.1.schema.json` and `schema/manifest-0.2.schema.json`, both byte-identical to the compose-plugins 0.2.0 files, and `schema/manifest-0.3.schema.json`, frozen at the tag; `schema_for(manifest)` picks by the manifest's `contract`), generated from the validator's own patterns |
 | `compose_plugins.package` | reading `manifest.json` from a directory or a wheel WITHOUT executing anything, and the `manifest_sha256` rule (exact bytes, no canonicalization) |
 | `compose_plugins.version` | the contract version rule: a host accepts the same MAJOR and a MINOR at or below its own, and refuses anything newer, naming both versions |
 | `compose_plugins.consent` | consent content rendered from the manifest alone, the granted set, the widening rule, and the append-only consent-record store |
@@ -34,7 +48,7 @@ that is not ComposeIO can use the library on its own.
 | `compose_plugins.store` | the install records (the registry), stored config, and the append-only install event log `InstallLog` with its findings |
 | `compose_plugins.web` | the plain Plugin Manager: server-rendered HTML, a mountable WSGI app that is correct under any URL prefix, with the host's auth hook and CSRF defence |
 | `compose_plugins.conformance` | the conformance script (below) |
-| `compose_plugins.fixtures` | the hello-world v1 and v2 conformance plug-ins, and `hello-world-eula` (contract 0.2, declares a EULA) |
+| `compose_plugins.fixtures` | the hello-world v1 and v2 conformance plug-ins, and `hello-world-eula` (contract 0.2, declares a EULA); unmodified since 0.2 |
 
 ```python
 from compose_plugins.package import read_manifest
@@ -53,7 +67,9 @@ non-conformant. It runs the hello-world lifecycle in nine steps (install with
 consent, configure, start, health, a publish/subscribe round trip, an upgrade
 to v2 with re-consent and config migration, disable, re-enable, and uninstall
 with the retained topic tombstoned and the consent record kept). It then runs
-negative controls NC1 to NC8, each of which must fail loudly. This happens once
+negative controls NC1 to NC10 (NC9: a non-widening upgrade with `accepted=False`
+stops and writes one `decline` entry; NC10: a grant-bearing config property draws a
+named advisory and is not refused), each of which must fail loudly. This happens once
 per host and per isolation level the host supports. At the subprocess level it
 also checks that the child holds no network socket and that a child crash is
 reported as `failed(<reason>)`.
@@ -74,7 +90,7 @@ plus the two members added in spec 95 r24:
   installed.
 - `host_section(fixture: str) -> dict` (optional): this host's own valid
   section for a fixture id: `hello-world-v1`, `hello-world-v2`, or a
-  negative-control id `NC1` to `NC8`. Before every install it hands to the
+  negative-control id `NC1` to `NC10`. Before every install it hands to the
   host, the runner writes that value at `hosts.<target.host.name>`, so the
   consented `manifest_sha256` covers it. A target without the hook gets `{}`
   there. The shared fixtures never decide a host's section: each host owns its

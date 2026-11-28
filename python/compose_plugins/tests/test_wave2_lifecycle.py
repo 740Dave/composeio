@@ -291,7 +291,9 @@ def test_non_widening_upgrade_does_not_ask_the_gate(tmp_path):
     v1b = fixture_copy(tmp_path, "v1", lambda d: d.update(version="1.0.1"), name="v1b")
     p = pm.prepare_upgrade(v1b)
     assert not p.content.widens
-    pm.upgrade(v1b, consented_sha256=p.manifest_sha256, operator=None, accepted=False)
+    # (0.3) accepted=False on an upgrade that needs no gate now STOPS it
+    # ([CXC-PC-V03-REFUSE-ALWAYS-STOPS]); the operator's yes is accepted=True
+    pm.upgrade(v1b, consented_sha256=p.manifest_sha256, operator=None, accepted=True)
     assert pm.record(D)["version"] == "1.0.1" and len(host.gate_calls) == calls
 
 

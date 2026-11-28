@@ -18,6 +18,7 @@ their grant strings; that is all it does with them.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import os
@@ -150,6 +151,21 @@ def upgrade_widens(old_granted: Iterable[str], new_granted: Iterable[str],
     return widens(old_granted, new_granted) or level_drops(old_runs_as, new_runs_as)
 
 
+def declarations_change(old: "dict | None", new: "dict | None") -> bool:
+    """[CXC-PC-V03-DECLARATION-CHANGE-PREDICATE]: True iff an upgrade ADDS or
+    CHANGES a capability token or a warning. ``old`` and ``new`` are mappings
+    with the two keys ``capabilities`` (tokens) and ``warning_digests`` (a map
+    from acknowledgement key to the sha256 of that warning's text); an absent
+    key or a None side reads as empty. A removed token or warning, and a changed
+    ``title`` alone, never make it true."""
+    o, n = old or {}, new or {}
+    old_caps = set(o.get("capabilities") or ())
+    old_digests = dict(o.get("warning_digests") or {})
+    if any(tok not in old_caps for tok in (n.get("capabilities") or ())):
+        return True
+    return any(old_digests.get(k) != d for k, d in (n.get("warning_digests") or {}).items())
+
+
 def added_grants(old_granted: Iterable[str], new_granted: Iterable[str]) -> "list[str]":
     """What the new set adds over the old one, sorted (the same covering
     reading as :func:`widens`, so what is marked added is what widens)."""
@@ -187,8 +203,9 @@ class ConsentLine:
     grant: "str | None" = None
     added: bool = False
     #: "field" (``label: value``), "heading" (the permissions heading, shown
-    #: as its value alone) or "permission" (one declared permission, shown as
-    #: its value alone, in the permission-lines format)
+    #: as its value alone), "permission" (one declared permission, shown as
+    #: its value alone, in the permission-lines format) or (0.3) "advisory"
+    #: (one grant-bearing config advisory, shown as its value alone)
     kind: str = "field"
 
     def text(self) -> str:
@@ -216,6 +233,48 @@ class ConsentEula:
     sha256: str
 
 
+#: [CXC-PC-V03-CAPABILITIES] rule (5): the capabilities line's suffix
+CAPABILITIES_SUFFIX = " (declared by the plug-in; not verified)"
+#: [CXC-PC-V03-WARNINGS] rule (6) and [CXC-PC-V03-HOST-POLICY-HOOK] rule (3)
+WARNING_LABEL_PLUGIN = "declared by the plug-in; not verified"
+WARNING_LABEL_HOST = "required by this host"
+#: [CXC-PC-V03-GRANT-FREE-CONFIG] rule (3): the advisory line, "<pointer>" filled in
+ADVISORY_LINE = "config field {pointer} looks grant-bearing (structural check; not verified)"
+WARNING_SOURCES = ("plugin", "host")
+
+
+def warning_sha256(text: str) -> str:
+    """The lowercase hex sha256 of a warning's ``text`` as UTF-8, exactly as
+    declared ([CXC-PC-V03-WARNING-ACK] rule (3))."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class ConsentWarning:
+    """One warning on the consent page. ``source`` is ``plugin`` or ``host``;
+    its acknowledgement key is ``<source>:<id>`` ([CXC-PC-V03-WARNING-ACK])."""
+
+    source: str
+    id: str
+    title: str
+    text: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.source}:{self.id}"
+
+    @property
+    def sha256(self) -> str:
+        return warning_sha256(self.text)
+
+    @property
+    def label(self) -> str:
+        return WARNING_LABEL_HOST if self.source == "host" else WARNING_LABEL_PLUGIN
+
+    def heading(self) -> str:
+        return f"Warning: {self.title} ({self.label})"
+
+
 @dataclass(frozen=True)
 class ConsentContent:
     domain: str
@@ -235,16 +294,25 @@ class ConsentContent:
     #: (0.2) True iff this upgrade's EULA differs from the consented one
     #: ([CXC-PC-V02-EULA-RECONSENT] screen)
     eula_changed: bool = False
+    #: (0.3) the declared capability tokens ([CXC-PC-V03-CAPABILITIES]); also
+    #: shown as one line in ``lines``
+    capabilities: "tuple[str, ...]" = field(default=())
+    #: (0.3) every warning shown, the plug-in's first (in declared order) and
+    #: then the host's ([CXC-PC-V03-WARNING-ACK]); empty for a 0.2 manifest
+    warnings: "tuple[ConsentWarning, ...]" = field(default=())
 
     def text(self) -> str:
         """The title, then the manifest summary below it, one line each; then,
         when a EULA is declared, its block: the heading, the text exactly as in
-        the file, and the hash line ([CXC-PC-V02-EULA-DISPLAY])."""
+        the file, and the hash line ([CXC-PC-V02-EULA-DISPLAY]); then (0.3)
+        each warning, the plug-in's then the host's, in order."""
         out = "\n".join([self.title] + [line.text() for line in self.lines])
         if self.eula is not None:
             changed = f"[ADDED] {EULA_CHANGED}\n" if self.eula_changed else ""
             out += (f"\n{changed}{EULA_HEADING}:\n{self.eula.text}"
                     f"\nEULA sha256: {self.eula.sha256}")
+        for w in self.warnings:
+            out += f"\n{w.heading()}\n{w.text}"
         return out
 
 
@@ -268,7 +336,8 @@ def render_consent(manifest: Manifest, *, host: str, runs_as: str,
                    previous_granted: "Iterable[str] | None" = None,
                    previous_runs_as: "str | None" = None,
                    eula: "ConsentEula | None" = None,
-                   eula_changed: bool = False) -> ConsentContent:
+                   eula_changed: bool = False,
+                   host_warnings: "Iterable[dict] | None" = None) -> ConsentContent:
     """Render the consent content from the manifest ALONE.
 
     ``runs_as`` is the ACTUAL isolation level the host will use; it may not be
@@ -348,6 +417,18 @@ def render_consent(manifest: Manifest, *, host: str, runs_as: str,
     if not perms:
         out.append(line(label, NONE_DECLARED))
     out.extend(line(label, p.text, p.grant) for p in perms)
+    # (0.3) the capabilities line, then one advisory line each, after the
+    # permission lines and before the EULA block; nothing at all for a manifest
+    # that declares none, so a 0.2 manifest renders as under 0.2
+    caps = manifest.capabilities
+    if caps:
+        out.append(ConsentLine("capabilities", ", ".join(caps) + CAPABILITIES_SUFFIX))
+    out.extend(ConsentLine("advisory", ADVISORY_LINE.format(pointer=a.field), kind="advisory")
+               for a in manifest.advisories)
+    warnings = tuple(ConsentWarning("plugin", w["id"], w["title"], w["text"])
+                     for w in manifest.warnings)
+    warnings += tuple(ConsentWarning("host", w["id"], w["title"], w["text"])
+                      for w in (host_warnings or ()))
 
     granted = sorted({ln.grant for ln in out if ln.grant})
     added = tuple(added_grants(prev, granted)) if prev is not None else ()
@@ -355,7 +436,8 @@ def render_consent(manifest: Manifest, *, host: str, runs_as: str,
         domain=manifest.domain, version=manifest.version, host=host,
         runs_as=runs_as, lines=tuple(out), granted=tuple(granted), added=added,
         widens=prev is not None and upgrade_widens(prev, granted, previous_runs_as, runs_as),
-        title=dialog_title(manifest), eula=eula, eula_changed=bool(eula and eula_changed))
+        title=dialog_title(manifest), eula=eula, eula_changed=bool(eula and eula_changed),
+        capabilities=caps, warnings=warnings)
 
 
 # --------------------------------------------------------------------------- #
@@ -366,7 +448,34 @@ RECORD_KEYS = ("domain", "version", "manifest_sha256", "granted", "decided_by",
                "decided_at", "host", "decision")
 #: (0.2) [CXC-PC-CONSENT-RECORD] optional-keys: present only for a manifest that
 #: declares ``eula``, never null
-OPTIONAL_RECORD_KEYS = ("eula_sha256",)
+OPTIONAL_RECORD_KEYS = ("eula_sha256", "acknowledged_warnings")
+#: (0.3) [CXC-PC-V03-WARNING-ACK] rule (4): an acknowledged warning's key
+#: ``<source>:<id>`` and its keys inside the record's list
+_ACK_KEY_RE = re.compile(r"(?:plugin|host):[a-z][a-z0-9_-]{0,63}")
+ACK_ENTRY_KEYS = ("id", "sha256")
+
+
+def acknowledged_problem(value: object) -> "str | None":
+    """The problem with an ``acknowledged_warnings`` value as it appears in a
+    record line (a list of ``{id, sha256}`` objects sorted by ``id``), or None."""
+    if not isinstance(value, list) or not value:
+        return f"acknowledged_warnings must be a non-empty list, never null (got {value!r})"
+    ids = []
+    for i, e in enumerate(value):
+        if not isinstance(e, dict) or set(e) != set(ACK_ENTRY_KEYS):
+            return (f"acknowledged_warnings[{i}] must be an object with exactly the keys "
+                    f"{list(ACK_ENTRY_KEYS)} (got {e!r})")
+        if not isinstance(e["id"], str) or _ACK_KEY_RE.fullmatch(e["id"]) is None:
+            return (f"acknowledged_warnings[{i}].id {e['id']!r} must be '<source>:<id>' "
+                    "with source plugin or host")
+        if not isinstance(e["sha256"], str) or _SHA_RE.fullmatch(e["sha256"]) is None:
+            return (f"acknowledged_warnings[{i}].sha256 for {e['id']} must be 64 lowercase "
+                    f"hex characters (got {e['sha256']!r})")
+        ids.append(e["id"])
+    if ids != sorted(set(ids)):
+        return "acknowledged_warnings must be sorted by id, with no id repeated"
+    return None
+
 _SHA_RE = re.compile(r"[0-9a-f]{64}")
 
 
@@ -439,9 +548,24 @@ class ConsentRecord:
     #: (0.2) the sha256 of the EULA the operator was shown; None = no EULA
     #: declared (the key is then OMITTED from the JSON, never null)
     eula_sha256: "str | None" = None
+    #: (0.3) the warnings the operator acknowledged, as (key, sha256) pairs
+    #: sorted by key ([CXC-PC-V03-WARNING-ACK] rule (4)); None = none (the key
+    #: is then OMITTED from the JSON, never null or empty)
+    acknowledged_warnings: "tuple[tuple[str, str], ...] | None" = None
 
     def __post_init__(self) -> None:
         problems = []
+        if self.acknowledged_warnings is not None:
+            p = acknowledged_problem([{"id": k, "sha256": s} for k, s in
+                                      self.acknowledged_warnings]
+                                     if isinstance(self.acknowledged_warnings, tuple)
+                                     and all(isinstance(x, tuple) and len(x) == 2
+                                             for x in self.acknowledged_warnings)
+                                     else self.acknowledged_warnings)
+            if p is not None:
+                problems.append(p)
+            elif self.decision != "granted":
+                problems.append("acknowledged_warnings is only on a granted record")
         if self.eula_sha256 is not None and (not isinstance(self.eula_sha256, str)
                                              or _SHA_RE.fullmatch(self.eula_sha256) is None):
             problems.append(f"eula_sha256 must be 64 lowercase hex characters "
@@ -479,6 +603,9 @@ class ConsentRecord:
         d["granted"] = list(self.granted)
         if self.eula_sha256 is not None:
             d["eula_sha256"] = self.eula_sha256
+        if self.acknowledged_warnings is not None:
+            d["acknowledged_warnings"] = [{"id": k, "sha256": s}
+                                          for k, s in self.acknowledged_warnings]
         return d
 
     @classmethod
@@ -497,14 +624,23 @@ class ConsentRecord:
             raise ConsentRefused(f"consent record REFUSED: eula_sha256 must be 64 lowercase "
                                  f"hex characters when present, never null "
                                  f"(got {d['eula_sha256']!r})")
+        extra = {}
+        if "acknowledged_warnings" in d:
+            p = acknowledged_problem(d["acknowledged_warnings"])
+            if p is not None:
+                raise ConsentRefused(f"consent record REFUSED: {p}")
+            extra["acknowledged_warnings"] = tuple(
+                (e["id"], e["sha256"]) for e in d["acknowledged_warnings"])
         g = d["granted"]
-        return cls(**{**d, "granted": tuple(g) if isinstance(g, list) else g})
+        return cls(**{**d, "granted": tuple(g) if isinstance(g, list) else g, **extra})
 
 
 def make_record(*, manifest: Manifest, manifest_sha256: str, granted: Iterable[str],
                 decided_by: str, host: str, decision: str,
                 clock: Callable[[], datetime] = utc_now,
-                eula_sha256: "str | None" = None) -> ConsentRecord:
+                eula_sha256: "str | None" = None,
+                acknowledged_warnings: "Iterable[tuple[str, str]] | None" = None
+                ) -> ConsentRecord:
     """Build a record; ``decided_at`` is taken from ``clock`` (UTC, ISO 8601)."""
     now = clock()
     if now.tzinfo is None:
@@ -515,7 +651,20 @@ def make_record(*, manifest: Manifest, manifest_sha256: str, granted: Iterable[s
         domain=manifest.domain, version=manifest.version,
         manifest_sha256=manifest_sha256, granted=tuple(sorted(set(granted))),
         decided_by=decided_by, decided_at=decided_at, host=host, decision=decision,
-        eula_sha256=eula_sha256)
+        eula_sha256=eula_sha256,
+        acknowledged_warnings=(tuple(sorted(acknowledged_warnings))
+                               if acknowledged_warnings else None))
+
+
+def consent_line(record: ConsentRecord) -> str:
+    """The record as ``consent.jsonl`` writes it, without the line feed."""
+    return json.dumps(record.to_json(), sort_keys=True, ensure_ascii=False)
+
+
+def consent_id(record: ConsentRecord) -> str:
+    """[CXC-PC-V03-RULING-CONSENT-ID]: the lowercase hex sha256 of the record's
+    line as written to ``consent.jsonl`` (UTF-8, no trailing line feed)."""
+    return hashlib.sha256(consent_line(record).encode("utf-8")).hexdigest()
 
 
 class ConsentStore:
@@ -530,8 +679,7 @@ class ConsentStore:
     def append(self, record: ConsentRecord) -> None:
         if not isinstance(record, ConsentRecord):
             raise TypeError("ConsentStore.append takes a ConsentRecord")
-        line = (json.dumps(record.to_json(), sort_keys=True, ensure_ascii=False)
-                + "\n").encode("utf-8")
+        line = (consent_line(record) + "\n").encode("utf-8")
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             import fcntl
@@ -566,6 +714,8 @@ __all__ = [
     "DIALOG_TITLE_SUFFIX", "FILESYSTEM_GRANT_PREFIX", "NETWORK_GRANT_PREFIX",
     "PERMISSIONS_HEADING", "dialog_title", "filesystem_grant", "network_grant",
     "ConsentEula", "EULA_CHANGED", "EULA_HEADING", "LICENSE_SUFFIX", "OPTIONAL_RECORD_KEYS",
+    "ConsentWarning", "WARNING_SOURCES", "acknowledged_problem", "consent_id", "consent_line",
+    "declarations_change", "warning_sha256", "ADVISORY_LINE", "CAPABILITIES_SUFFIX",
     "eula_text_shown",
     "ABSENT", "ConsentContent", "ConsentLine", "ConsentRecord", "ConsentStore",
     "DECISIONS", "HostPermission", "HostSectionRenderer", "NONE_DECLARED",

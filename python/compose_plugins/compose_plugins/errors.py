@@ -165,3 +165,45 @@ class InstallLogRefused(PluginContractRefusal):
         self.error_class = error_class
         super().__init__(f"install log REFUSED: an event could not be appended to "
                          f"{self.path} ({error_class}); nothing changed")
+
+
+# --------------------------------------------------------------------------- #
+# Contract 0.3 ([CXC-PC-V03-STORES-COMPAT] manager-signatures): new exceptions only.
+# --------------------------------------------------------------------------- #
+class ConsentDenied(PluginContractRefusal):
+    """The host's gate refused (or, from 0.3, the operator refused an install); the
+    refusal is recorded and nothing changed. Defined here so :class:`OperatorDeclined`
+    can be one too; ``compose_plugins.lifecycle.ConsentDenied`` is this class."""
+
+
+class OperatorDeclined(ConsentDenied):
+    """An operator's refuse or cancel stopped an ``upgrade`` that needed no
+    consent gate ([CXC-PC-V03-REFUSE-ALWAYS-STOPS]). Nothing changed; one
+    ``decline`` lifecycle entry was written. Not a failure: the web manager
+    answers it with a redirect."""
+
+
+class PolicyRefused(PluginContractRefusal):
+    """The host's ``policy`` hook refused an install or upgrade, or failed
+    closed ([CXC-PC-V03-HOST-POLICY-HOOK] rules (4), (5)). ``text`` is the
+    host's own refusal text, or None when the hook failed or returned a
+    malformed policy (the message then names the exception CLASS or the
+    offending warning id only)."""
+
+    def __init__(self, message: str, *, text: "str | None" = None):
+        self.text = text
+        super().__init__(message)
+
+
+class WarningAckRefused(PluginContractRefusal):
+    """The ``acknowledged_warnings`` mapping does not match the warnings the
+    operator was shown ([CXC-PC-V03-WARNING-ACK] rule (3)). ``key`` names the
+    acknowledgement key (``<source>:<id>``) at fault. Raised before the gate,
+    with nothing recorded and nothing placed."""
+
+    def __init__(self, message: str, *, key: "str | None",
+                 keys: "tuple[str, ...] | None" = None):
+        self.key = key
+        #: every acknowledgement key at fault (all the unticked warnings, not only the first)
+        self.keys = tuple(keys) if keys is not None else ((key,) if key else ())
+        super().__init__(message)

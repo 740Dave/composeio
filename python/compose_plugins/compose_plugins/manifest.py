@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any, Callable, Iterable
 
@@ -55,11 +55,23 @@ from .version import HOST_CONTRACT, check_contract, parse_contract
 REQUIRED_FIELDS = ("contract", "domain", "name", "version", "description",
                    "documentation", "requirements", "run", "hosts")
 OPTIONAL_FIELDS = ("issue_tracker", "codeowners", "isolation_floor", "bus",
-                   "standard_questions", "permissions", "license", "eula")
+                   "standard_questions", "permissions", "license", "eula",
+                   "capabilities", "warnings")
 #: [CXC-PC-V02-VERSION-0-2] rule (3): fields defined from contract 0.2. A
 #: manifest is read by the contract it STATES, so one that states an earlier
 #: contract and carries any of these is refused naming the key.
 FIELDS_FROM_0_2 = ("license", "eula")
+#: [CXC-PC-V03-VERSION-0-3] rule (3): fields defined from contract 0.3, read by
+#: the contract the manifest STATES, exactly as the 0.2 fields above
+FIELDS_FROM_0_3 = ("capabilities", "warnings")
+#: [CXC-PC-V03-CAPABILITIES] rule (2) and [CXC-PC-V03-WARNINGS] rules (2) to (5)
+CAPABILITIES_MAX = 16
+WARNINGS_MAX = 8
+WARNING_KEYS = ("id", "title", "text")
+WARNING_TITLE_MAX = 120
+WARNING_TEXT_MAX = 2000
+#: the one capability token defined in 0.3 ([CXC-PC-V03-CAPABILITIES] rule (3))
+CAPABILITY_AGENT_MESSAGING = "agent-messaging"
 #: [CXC-PC-V02-LICENSE-FIELD] length: 1 to 256 ASCII characters
 LICENSE_MAX_CHARS = 256
 GENERATED_FIELDS = ("config_schema",)
@@ -197,6 +209,8 @@ _PORT = (r"(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}"
 #: Unicode general category Cc (control): C0, DEL and C1
 CONTROL_RANGES = ((0x0, 0x1f), (0x7f, 0x9f))
 _CC = _cls(CONTROL_RANGES)
+#: Cc without line feed: what a warning's ``text`` may not hold ([CXC-PC-V03-WARNINGS] (5))
+_CC_NO_LF = _cls(((0x0, 0x9), (0xb, 0x1f), (0x7f, 0x9f)))
 _FS_SEGMENT = rf"(?!\.\.?(?:/|{_END}))[^/~*?\[{_CC}]+"
 _EULA_SEG = rf"(?!\.\.?(?:/|{_END}))[^/\\{_CC}]+"
 _PIN_VERSION = r"[A-Za-z0-9][A-Za-z0-9.+!_-]*"
@@ -235,6 +249,14 @@ PATTERNS = {
     # empty, '.' or '..'; no leading '/', drive prefix, backslash, control
     # character or trailing '/' (the 255-byte limit is the validator's alone)
     "eula": rf"^(?![A-Za-z]:)(?:{_EULA_SEG}/)*{_EULA_SEG}{_END}",
+    # [CXC-PC-V03-CAPABILITIES] rule (2) and [CXC-PC-V03-WARNINGS] rule (3)
+    "capability_token": rf"^[a-z][a-z0-9-]{{0,63}}{_END}",
+    "warning_id": rf"^[a-z][a-z0-9_-]{{0,63}}{_END}",
+    # one line and not blank, exactly as `description` (readings (12)); the
+    # 120 code point bound is the schema's maxLength and the validator's
+    "warning_title": rf"^[^{_LB}]*[^{_BLANK}][^{_LB}]*{_END}",
+    # not blank, no control character other than line feed
+    "warning_text": rf"^[^{_CC_NO_LF}]*[^{_BLANK}{_CC_NO_LF}][^{_CC_NO_LF}]*{_END}",
     "standard_questions": (r"^(?![/\\])(?![A-Za-z]:)"
                            r"(?!(?:[\s\S]*[/\\])?\.\.(?:[/\\]|(?![\s\S])))[\s\S]+" + _END),
 }
@@ -441,11 +463,35 @@ NO_PACKAGE: Any = _NoPackage()
 
 
 @dataclass(frozen=True)
+class Advisory:
+    """One advisory of the validation result ([CXC-PC-V03-GRANT-FREE-CONFIG]
+    rule (2)): ``code`` is ``config-grant-bearing``, ``field`` the pointer of
+    the property (for example ``config_schema/properties/target_host``) and
+    ``message`` says which test matched. An advisory never refuses."""
+
+    code: str
+    field: str
+    message: str
+
+
+@dataclass(frozen=True)
 class Manifest:
     """A manifest that passed :func:`validate_manifest`. ``data`` is the parsed
-    JSON, unchanged."""
+    JSON, unchanged. (0.3) ``advisories`` is a read-only tuple of
+    :class:`Advisory`, empty unless the manifest states contract 0.3."""
 
     data: dict
+    advisories: "tuple[Advisory, ...]" = field(default=(), compare=False, repr=False)
+
+    @property
+    def capabilities(self) -> "tuple[str, ...]":
+        """The declared capability tokens, in declared order; () when none."""
+        return tuple(self.data.get("capabilities", ()))
+
+    @property
+    def warnings(self) -> "tuple[dict, ...]":
+        """The plug-in's declared warnings ``{id, title, text}``; () when none."""
+        return tuple(self.data.get("warnings", ()))
 
     @property
     def domain(self) -> str:
@@ -535,6 +581,14 @@ def validate_manifest(manifest: Any, *, host: str,
     for key in FIELDS_FROM_0_2:
         if key in manifest and not from_0_2:
             refuse(key, f"defined from contract 0.2; this manifest states contract "
+                        f"{stated!r}, which does not define it (a manifest is read by "
+                        "the contract it states)")
+
+    # (0.3) [CXC-PC-V03-VERSION-0-3] rule (3): the same reading for the 0.3 keys
+    from_0_3 = parse_contract(stated) >= (0, 3) if stated is not None else False
+    for key in FIELDS_FROM_0_3:
+        if key in manifest and not from_0_3:
+            refuse(key, f"defined from contract 0.3; this manifest states contract "
                         f"{stated!r}, which does not define it (a manifest is read by "
                         "the contract it states)")
 
@@ -700,6 +754,12 @@ def validate_manifest(manifest: Any, *, host: str,
             except ManifestRefused as exc:
                 out.extend(exc.refusals)
 
+    if "capabilities" in manifest and from_0_3:
+        _validate_capabilities(manifest["capabilities"], refuse)
+
+    if "warnings" in manifest and from_0_3:
+        _validate_warnings(manifest["warnings"], refuse)
+
     if "hosts" in manifest:
         v = manifest["hosts"]
         if not isinstance(v, dict):
@@ -722,7 +782,8 @@ def validate_manifest(manifest: Any, *, host: str,
 
     if out:
         raise ManifestRefused(out)
-    return Manifest(data=manifest)
+    advisories = config_advisories(manifest.get("config_schema")) if from_0_3 else ()
+    return Manifest(data=manifest, advisories=advisories)
 
 
 def _is_exact_topic(ns: str) -> bool:
@@ -965,16 +1026,171 @@ def _validate_permissions(perms: Any, refuse) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# (0.3) ``capabilities`` and ``warnings`` ([CXC-PC-V03-CAPABILITIES],
+# [CXC-PC-V03-WARNINGS]): declared, shown and never enforced.
+# --------------------------------------------------------------------------- #
+def _validate_capabilities(value: Any, refuse) -> None:
+    if not isinstance(value, list):
+        refuse("capabilities", f"{value!r} must be a list of capability tokens")
+        return
+    if len(value) > CAPABILITIES_MAX:
+        refuse("capabilities", f"{len(value)} entries; at most {CAPABILITIES_MAX} are allowed")
+    seen: "set[str]" = set()
+    for i, tok in enumerate(value):
+        path = f"capabilities[{i}]"
+        if not isinstance(tok, str):
+            refuse(path, f"{tok!r} must be a string")
+        elif not matches("capability_token", tok):
+            refuse(path, f"{tok!r} is not a capability token (^[a-z][a-z0-9-]{{0,63}}$)")
+        elif tok in seen:
+            refuse(path, f"duplicate capability {tok!r}")
+        else:
+            seen.add(tok)
+
+
+def warning_problem(entry: Any) -> "list[tuple[str, str]]":
+    """The refusals of ONE warning object under the grammar of
+    [CXC-PC-V03-WARNINGS] rules (2) to (5), as (relative field, message); the
+    same grammar binds a HOST warning ([CXC-PC-V03-HOST-POLICY-HOOK])."""
+    out: "list[tuple[str, str]]" = []
+    if not isinstance(entry, dict):
+        return [("", f"{entry!r} must be an object with the keys id, title and text")]
+    for k in entry:
+        if k not in WARNING_KEYS:
+            out.append((str(k), "unknown key — a warning has only id, title and text"))
+    for k in WARNING_KEYS:
+        if k not in entry:
+            out.append((k, "required key missing"))
+    if "id" in entry and not matches("warning_id", entry["id"]):
+        out.append(("id", f"{entry['id']!r} must be a string matching ^[a-z][a-z0-9_-]{{0,63}}$"))
+    if "title" in entry:
+        t = entry["title"]
+        if not isinstance(t, str) or not matches("warning_title", t):
+            out.append(("title", f"{t!r} must be a non-empty one-line string"))
+        elif len(t) > WARNING_TITLE_MAX:
+            out.append(("title", f"{len(t)} code points; at most {WARNING_TITLE_MAX} are allowed"))
+    if "text" in entry:
+        t = entry["text"]
+        if not isinstance(t, str) or not matches("warning_text", t):
+            out.append(("text", "must be a non-blank string with no control character "
+                                "other than line feed"))
+        elif len(t) > WARNING_TEXT_MAX:
+            out.append(("text", f"{len(t)} code points; at most {WARNING_TEXT_MAX} are allowed"))
+    return out
+
+
+def _validate_warnings(value: Any, refuse) -> None:
+    if not isinstance(value, list):
+        refuse("warnings", f"{value!r} must be a list of {{id, title, text}} objects")
+        return
+    if len(value) > WARNINGS_MAX:
+        refuse("warnings", f"{len(value)} entries; at most {WARNINGS_MAX} are allowed")
+    seen: "set[str]" = set()
+    for i, entry in enumerate(value):
+        for rel, msg in warning_problem(entry):
+            refuse(f"warnings[{i}]" + (f".{rel}" if rel else ""), msg)
+        wid = entry.get("id") if isinstance(entry, dict) else None
+        if isinstance(wid, str) and matches("warning_id", wid):
+            if wid in seen:
+                refuse(f"warnings[{i}].id", f"duplicate warning id {wid!r}")
+            seen.add(wid)
+
+
+# --------------------------------------------------------------------------- #
+# (0.3) The grant-free config advisory ([CXC-PC-V03-GRANT-FREE-CONFIG]): a
+# structural author aid over the DECLARED names and formats of ``config_schema``.
+# It never refuses and proves nothing.
+# --------------------------------------------------------------------------- #
+#: rule "Name tokens": compared by exact equality, never as a substring
+GRANT_NAME_TOKENS = ("namespace", "topic", "host", "hostname", "ip", "url", "uri",
+                     "endpoint", "path", "dir", "directory", "folder", "filename",
+                     "filepath", "grant", "permission", "permissions")
+#: rule "Formats"
+GRANT_FORMATS = ("hostname", "idn-hostname", "ipv4", "ipv6", "uri", "uri-reference",
+                 "iri", "iri-reference", "uri-template")
+ADVISORY_CODE = "config-grant-bearing"
+ADVISORY_TEXT = "this config field looks grant-bearing"
+#: [CXC-PC-V03-RULING-TOKENIZER]: split at each lower-to-upper boundary AND at each
+#: upper-to-upper-then-lower boundary (IPAddress gives IP and Address), THEN lower-case
+_CAMEL_RE = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_NAME_SPLIT_RE = re.compile(r"[_\-. ]+")
+
+
+def name_tokens(name: str) -> "list[str]":
+    """A property name split at ``_``, ``-``, ``.``, spaces, each lower-to-upper
+    boundary and each upper-to-upper-then-lower boundary, THEN lower-cased
+    ([CXC-PC-V03-RULING-TOKENIZER])."""
+    return [t.lower() for t in _NAME_SPLIT_RE.split(_CAMEL_RE.sub(" ", name)) if t]
+
+
+def _pointer(base: str, *parts: str) -> str:
+    esc = (p.replace("~", "~0").replace("/", "~1") for p in parts)
+    return "/".join([base, *esc])
+
+
+def config_advisories(config_schema: Any) -> "tuple[Advisory, ...]":
+    """One :class:`Advisory` per grant-bearing property or format found by
+    walking ``config_schema`` (rule "Walk"); in walk order, never duplicated."""
+    found: "dict[str, list[str]]" = {}
+
+    def note(pointer: str, why: str) -> None:
+        found.setdefault(pointer, [])
+        if why not in found[pointer]:
+            found[pointer].append(why)
+
+    def walk(schema: Any, pointer: str) -> None:
+        if not isinstance(schema, dict):
+            return
+        fmt = schema.get("format")
+        if isinstance(fmt, str) and fmt in GRANT_FORMATS:
+            note(pointer, f"format {fmt!r}")
+        props = schema.get("properties")
+        if isinstance(props, dict):
+            for name, sub in props.items():
+                p = _pointer(pointer, "properties", str(name))
+                for tok in name_tokens(str(name)):
+                    if tok in GRANT_NAME_TOKENS:
+                        note(p, f"name token {tok!r}")
+                walk(sub, p)
+        # a patternProperties key is a pattern, not a name: its schema is walked only
+        pp = schema.get("patternProperties")
+        if isinstance(pp, dict):
+            for pat_, sub in pp.items():
+                walk(sub, _pointer(pointer, "patternProperties", str(pat_)))
+        for key in ("additionalProperties", "items", "not", "if", "then", "else"):
+            walk(schema.get(key), _pointer(pointer, key))
+        for key in ("prefixItems", "allOf", "anyOf", "oneOf"):
+            lst = schema.get(key)
+            if isinstance(lst, list):
+                for i, sub in enumerate(lst):
+                    walk(sub, _pointer(pointer, key, str(i)))
+        for key in ("$defs", "definitions"):
+            defs = schema.get(key)
+            if isinstance(defs, dict):
+                for name, sub in defs.items():
+                    walk(sub, _pointer(pointer, key, str(name)))
+        if isinstance(schema.get("items"), list):          # draft-07 tuple form
+            for i, sub in enumerate(schema["items"]):
+                walk(sub, _pointer(pointer, "items", str(i)))
+
+    walk(config_schema, "config_schema")
+    return tuple(Advisory(ADVISORY_CODE, ptr, f"{ADVISORY_TEXT}: {'; '.join(why)}")
+                 for ptr, why in found.items())
+
+
+# --------------------------------------------------------------------------- #
 # The shipped JSON Schema, BUILT from the same constants as the validator.
 # --------------------------------------------------------------------------- #
 #: one shipped schema per contract, chosen by a manifest's OWN ``contract``
 #: (a manifest is read by the contract it states). The 0.1 file is
 #: byte-identical to compose-plugins 0.1.0's.
-SCHEMA_RESOURCES = {"0.1": "manifest-0.1.schema.json", "0.2": "manifest-0.2.schema.json"}
+SCHEMA_RESOURCES = {"0.1": "manifest-0.1.schema.json", "0.2": "manifest-0.2.schema.json",
+                    "0.3": "manifest-0.3.schema.json"}
 #: the schema of the contract this library implements
 SCHEMA_RESOURCE = SCHEMA_RESOURCES[HOST_CONTRACT]
 #: the fields each shipped schema carries beyond contract 0.1's
-_SCHEMA_FIELDS_FROM = {"0.1": (), "0.2": FIELDS_FROM_0_2}
+_SCHEMA_FIELDS_FROM = {"0.1": (), "0.2": FIELDS_FROM_0_2,
+                       "0.3": FIELDS_FROM_0_2 + FIELDS_FROM_0_3}
 
 #: the rules a JSON Schema cannot express; the validator alone enforces them
 SCHEMA_INEXPRESSIBLE = (
@@ -1005,15 +1221,23 @@ SCHEMA_INEXPRESSIBLE = (
     "text with no byte-order mark, no control character other than tab, line feed "
     "and carriage return, no bidirectional control character, and not only "
     "whitespace (needs the package)",
+    # ---- (0.3) the rules below are in the 0.3 schema only ----
+    "capabilities and warnings are defined from contract 0.3: a manifest that "
+    "states an earlier contract and carries either is refused naming the key (a "
+    "cross-field rule)",
+    "a warning title of at most 120 code points and a warning text of at most 2000 "
+    "code points (maxLength counts code points; the validator counts them the same "
+    "way), a warning id unique within warnings (uniqueItems compares whole "
+    "objects), and a capability token not repeated",
 )
 
 
 #: how many SCHEMA_INEXPRESSIBLE entries each contract's schema lists
-_INEXPRESSIBLE_COUNT = {"0.1": 8, "0.2": len(SCHEMA_INEXPRESSIBLE)}
+_INEXPRESSIBLE_COUNT = {"0.1": 8, "0.2": 11, "0.3": len(SCHEMA_INEXPRESSIBLE)}
 
 
 def build_schema(contract: str = HOST_CONTRACT) -> dict:
-    """The manifest JSON Schema of ``contract`` ("0.1" or "0.2"), from
+    """The manifest JSON Schema of ``contract`` ("0.1", "0.2" or "0.3"), from
     :data:`PATTERNS` and the field tuples. The 0.1 schema is exactly the one
     compose-plugins 0.1.0 shipped."""
     if contract not in SCHEMA_RESOURCES:
@@ -1094,7 +1318,18 @@ def build_schema(contract: str = HOST_CONTRACT) -> dict:
                   "filesystemPermission": filesystem_entry},
     }
     new = {"license": {"type": "string", "minLength": 1, "maxLength": LICENSE_MAX_CHARS},
-           "eula": pat("eula")}
+           "eula": pat("eula"),
+           "capabilities": {"type": "array", "maxItems": CAPABILITIES_MAX,
+                            "uniqueItems": True, "items": pat("capability_token")},
+           "warnings": {"type": "array", "maxItems": WARNINGS_MAX,
+                        "items": {"type": "object", "additionalProperties": False,
+                                  "required": list(WARNING_KEYS),
+                                  "properties": {
+                                      "id": pat("warning_id"),
+                                      "title": pat("warning_title",
+                                                   maxLength=WARNING_TITLE_MAX),
+                                      "text": pat("warning_text",
+                                                  maxLength=WARNING_TEXT_MAX)}}}}
     if extra_fields:
         # after standard_questions, as the 0.2 schema has always placed them
         props = {}
@@ -1152,7 +1387,9 @@ def schema_for(manifest: Any) -> dict:
 __all__ = [
     "BUS_TYPES_ALLOWED", "BUS_TYPES_RESERVED", "CORE_FIELDS", "GENERATED_FIELDS",
     "HA_OTHER_NAMES_RESERVED", "HA_RESERVED_KEYS", "HOST_PROVIDED_PACKAGES",
-    "FIELDS_FROM_0_2", "LICENSE_MAX_CHARS", "LICENSE_RESERVED_WORDS", "license_problem",
+    "FIELDS_FROM_0_2", "FIELDS_FROM_0_3", "Advisory", "config_advisories", "warning_problem",
+    "name_tokens", "GRANT_NAME_TOKENS", "GRANT_FORMATS", "CAPABILITY_AGENT_MESSAGING",
+    "CAPABILITIES_MAX", "WARNINGS_MAX", "WARNING_KEYS", "LICENSE_MAX_CHARS", "LICENSE_RESERVED_WORDS", "license_problem",
     "Manifest", "NO_PACKAGE", "OPTIONAL_FIELDS", "OTHER_RESERVED_KEYS",
     "PATTERNS", "REQUIRED_FIELDS", "SCHEMA_INEXPRESSIBLE", "SectionValidator",
     "BUS_GRANT_RE", "CODE_GRANT_RE", "RESERVED_HOST_NAMES", "build_schema",

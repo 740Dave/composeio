@@ -56,7 +56,7 @@ def test_the_0_2_schema_file_is_shipped_and_reports_0_2():
     assert "license" in s["properties"] and "eula" in s["properties"]
 
 
-@pytest.mark.parametrize("contract", ["0.1", "0.2"])
+@pytest.mark.parametrize("contract", ["0.1", "0.2", "0.3"])
 def test_each_shipped_file_is_exactly_its_generated_schema(contract):
     """define-once ([ruling S1]) for every shipped contract."""
     assert _file(M.SCHEMA_RESOURCES[contract]).decode("utf-8") == \
@@ -88,11 +88,12 @@ def test_selection_is_by_the_manifests_own_contract():
     assert M.schema_for({"contract": "0.0"})["x-compose-plugins-contract"] == "0.1"
     assert M.schema_for({"contract": "0.1"})["x-compose-plugins-contract"] == "0.1"
     assert M.schema_for({"contract": "0.2"})["x-compose-plugins-contract"] == "0.2"
+    assert M.schema_for({"contract": "0.3"})["x-compose-plugins-contract"] == "0.3"
     # no contract, or one this library does not ship: the host's own schema,
     # whose contract enum then refuses it
-    for m in ({}, {"contract": "0.3"}, {"contract": 2}):
+    for m in ({}, {"contract": "0.4"}, {"contract": 2}):
         s = M.schema_for(m)
         assert s["x-compose-plugins-contract"] == M.HOST_CONTRACT
     assert M.schema() == M.schema(M.HOST_CONTRACT)
     with pytest.raises(ValueError):
-        M.schema("0.3")
+        M.schema("0.4")

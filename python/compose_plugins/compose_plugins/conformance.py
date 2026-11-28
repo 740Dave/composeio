@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from .errors import HostNameRefused, ManifestRefused, ManifestShaMismatch
+from .errors import HostNameRefused, ManifestRefused, ManifestShaMismatch, OperatorDeclined
 from .fixtures import package_dir
 from .lifecycle import ConsentDenied
 from .manifest import check_host_name
@@ -71,7 +71,7 @@ class Fail(AssertionError):
 #: the script's own fixture ids, the only values ``host_section`` is called with
 #: ([CXC-PC-CONFORMANCE-SCRIPT] ``host-section-hook``, spec 95 r24)
 FIXTURE_IDS = ("hello-world-v1", "hello-world-v2",
-               "NC1", "NC2", "NC3", "NC4", "NC5", "NC6", "NC7", "NC8")
+               "NC1", "NC2", "NC3", "NC4", "NC5", "NC6", "NC7", "NC8", "NC9", "NC10")
 
 
 class ConformanceRefused(Exception):
@@ -601,6 +601,154 @@ def nc8(r: Run, t) -> None:
     check(t.manager.state(DOMAIN) == "installed", "hello-world's own manifest did not install")
 
 
+def _web_decide(t, path: str, form: dict, decision: str) -> "tuple[str, str]":
+    """POST ``form`` plus ``decision`` to the library's web manager mounted on the target's
+    manager under an empty prefix, as a same-origin request with a valid CSRF token and a
+    script-only identity (the target's own auth hook is replaced on the instance for the
+    call and put back). Returns (status, Location)."""
+    import io
+    from urllib.parse import urlencode
+    from .web import PluginManagerApp
+    host = t.host
+    had = "auth_hook" in vars(host)
+    old = vars(host).get("auth_hook")
+    host.auth_hook = lambda environ: environ.get("_conformance_operator")
+    try:
+        app = PluginManagerApp(t.manager)
+        ident = "conformance-operator"
+        body = urlencode({**form, "decision": decision, "csrf": app.csrf_token(ident)}).encode()
+        environ = {"REQUEST_METHOD": "POST", "SCRIPT_NAME": "", "PATH_INFO": path,
+                   "CONTENT_LENGTH": str(len(body)), "wsgi.input": io.BytesIO(body),
+                   "wsgi.url_scheme": "http", "HTTP_HOST": "127.0.0.1:8080",
+                   "REMOTE_ADDR": "127.0.0.1", "_conformance_operator": ident}
+        out: dict = {}
+        app(environ, lambda status, headers: out.update(status=status, headers=dict(headers)))
+        return out["status"], out["headers"].get("Location", "")
+    finally:
+        if had:
+            host.auth_hook = old
+        else:
+            del host.auth_hook
+
+
+@_fresh
+def nc9(r: Run, t) -> None:
+    """[CXC-PC-V03-NC-UPGRADE-DECLINED]: a non-widening upgrade with
+    ``accepted=False`` aborts with no change and writes one ``decline`` entry."""
+    m = t.manager
+    r.install(t, r.fixture(t, "v1", "NC9"))
+    m.configure(DOMAIN, {"greeting": "nc9"})
+    m.enable(DOMAIN)
+    check(settle(t, lambda s: s == "running") == "running", "v1 did not reach running")
+    root = Path(t.host.state_root)
+    cfg = root / "config" / f"{DOMAIN}.json"
+    snap = lambda: ((root / "installs.json").read_bytes(),   # noqa: E731
+                    sorted(str(p.relative_to(t.host.install_root))
+                           for p in t.host.install_root.rglob("*") if p.is_file()))
+    v1b = r.fixture(t, "v1", "NC9", lambda d: d.update(version="1.0.1"))
+    p = m.prepare_upgrade(v1b)
+    check(p.gate is False, "a version-only upgrade claims it needs the consent gate")
+    before, n_consent, n_log = snap(), len(m.consent.records()), len(m.install_log.events())
+    cfg_before = cfg.read_bytes()
+    log_before = [(e["seq"], e["consent_basis"], e["consent_id"]) for e in m.install_log.events()]
+    try:
+        m.upgrade(v1b, consented_sha256=p.manifest_sha256, operator=t.operator,
+                  accepted=False)
+    except OperatorDeclined as exc:
+        r.observe("refusal", exc)
+        check("DECLINED by the operator" in str(exc), "the refusal does not say declined")
+    else:
+        raise Fail("a declined upgrade went ahead")
+    check(snap() == before, "installs.json or the install root changed")
+    check(len(m.consent.records()) == n_consent, "a consent record was written")
+    new = m.install_log.events()[n_log:]
+    r.observe("log entries added", [(e["event"], e.get("result")) for e in new])
+    check(len(new) == 1 and new[0]["event"] == "decline" and new[0]["result"] == "declined"
+          and new[0]["consent"] is None, "not exactly one decline entry")
+    check(m.record(DOMAIN)["version"] == "1.0.0" and m.state(DOMAIN) == "enabled",
+          "v1 is not still enabled")
+    # [CXC-PC-V03-RULING-CONFORMANCE-NC9]: the spec's full `expected` list
+    check(cfg.read_bytes() == cfg_before, "the stored config changed")
+    check(m.status(DOMAIN) == "running", f"v1 is not running ({m.status(DOMAIN)})")
+    check(new[0]["consent_basis"] == "none" and new[0]["consent_id"] is None,
+          "the decline entry carries a consent_basis or consent_id")
+    check([(e["seq"], e["consent_basis"], e["consent_id"])
+           for e in m.install_log.events()[:n_log]] == log_before,
+          "an earlier entry's consent_basis or consent_id changed")
+    # [CXC-PC-V03-RULING-CONFORMANCE-NC9] the web half: the web manager's no-gate upgrade
+    # screen, answered with Cancel and with Refuse, redirects to the plug-in's detail page
+    # and changes nothing; each writes one `decline` entry (the library's own half above)
+    for decision in ("cancel", "refuse"):
+        n_before = len(m.install_log.events())
+        st, location = _web_decide(t, f"/plugin/{DOMAIN}/upgrade/decide",
+                                   {"source": str(v1b), "sha256": p.manifest_sha256}, decision)
+        r.observe(f"web decision={decision}", f"{st} -> {location}")
+        check(st.startswith("303") and location == f"/plugin/{DOMAIN}",
+              f"web {decision}: not a 303 to the detail page ({st} {location})")
+        check(snap() == before and cfg.read_bytes() == cfg_before,
+              f"web {decision}: installs.json, the code tree or the config changed")
+        check(len(m.consent.records()) == n_consent, f"web {decision}: a consent record was written")
+        added = m.install_log.events()[n_before:]
+        check(len(added) == 1 and added[0]["event"] == "decline"
+              and added[0]["consent"] is None and added[0]["consent_id"] is None,
+              f"web {decision}: not exactly one decline entry")
+        check(m.record(DOMAIN)["version"] == "1.0.0" and m.status(DOMAIN) == "running",
+              f"web {decision}: v1 is not still running")
+    m.upgrade(v1b, consented_sha256=p.manifest_sha256, operator=t.operator, accepted=True)
+    check(m.record(DOMAIN)["version"] == "1.0.1", "the accepted upgrade did not upgrade")
+    check(len(m.consent.records()) == n_consent, "a no-gate upgrade wrote a consent record")
+
+
+@_fresh
+def nc10(r: Run, t) -> None:
+    """[CXC-PC-V03-NC-GRANT-BEARING-CONFIG]: a 0.3 manifest whose config_schema
+    names a grant-bearing property draws one named advisory and is NOT refused;
+    the same manifest stating 0.2 draws none."""
+    cases = {
+        "target_host": ({"target_host": {"type": "string"}},
+                        "config_schema/properties/target_host"),
+        "site": ({"site": {"type": "string", "format": "uri"}},
+                 "config_schema/properties/site"),
+        "$defs": (None, "config_schema/$defs/endpoint/properties/data_path"),
+    }
+
+    def edit_for(name: str, contract: str):
+        def edit(d: dict) -> None:
+            d["contract"] = contract
+            props, _ = cases[name]
+            if props is not None:
+                d["config_schema"]["properties"].update(props)
+            else:
+                d["config_schema"]["$defs"] = {"endpoint": {"type": "object", "properties": {
+                    "data_path": {"type": "string"}}}}
+        return edit
+    for name, (_, pointer) in cases.items():
+        for contract, want in (("0.3", [pointer]), ("0.2", [])):
+            tt = r.new_target()
+            try:
+                p = tt.manager.prepare_install(
+                    r.fixture(tt, "v1", "NC10", edit_for(name, contract)))
+                got = [a.field for a in p.manifest.advisories]
+                r.observe(f"{name} stating {contract}: advisories", got)
+                check(got == want, f"{name} {contract}: advisories {got} != {want}")
+                line = f"config field {pointer} looks grant-bearing (structural check; not verified)"
+                check((line in p.content.text()) == bool(want), "consent line wrong")
+                tt.manager.install(p.source, consented_sha256=p.manifest_sha256,
+                                   operator=tt.operator, accepted=True)
+                check(tt.manager.state(DOMAIN) == "installed", f"{name} {contract} not installed")
+            finally:
+                tt.close()
+    tt = r.new_target()
+    try:
+        def plain(d: dict) -> None:
+            d["contract"] = "0.3"
+            d["config_schema"]["properties"]["repeat"] = {"type": "integer"}
+        p = tt.manager.prepare_install(r.fixture(tt, "v1", "NC10", plain))
+        check(list(p.manifest.advisories) == [], "greeting and repeat drew an advisory")
+    finally:
+        tt.close()
+
+
 @_fresh
 def nc_r15(r: Run, t) -> None:
     _refused_at_install(r, t, "hello-world-v1",
@@ -650,6 +798,8 @@ STEPS: "tuple[Step, ...]" = (
     Step("NC6", "widening-refused", "CXC-PC-NC-WIDENING-REFUSED", nc6),
     Step("NC7", "host-provided-requirement", "CXC-PC-NC-HOST-PROVIDED-REQUIREMENT", nc7),
     Step("NC8", "malformed-permission", "CXC-PC-NC-MALFORMED-PERMISSION", nc8),
+    Step("NC9", "upgrade-declined", "CXC-PC-V03-NC-UPGRADE-DECLINED", nc9),
+    Step("NC10", "grant-bearing-config", "CXC-PC-V03-NC-GRANT-BEARING-CONFIG", nc10),
     Step("R15", "requirements-refused-in-v0.1", "CXC-PC-LIFECYCLE-INSTALL (r15)", nc_r15),
     Step("H1", "degraded-empty-greeting", "CXC-PC-HELLO-V1 / LIFECYCLE-HEALTH", h1_degraded),
     Step("L1", "runner-refuses-non-AF_UNIX", "CXC-PC-RUNNER-LOCAL-ONLY", l1_refuses_non_unix,

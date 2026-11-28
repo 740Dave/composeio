@@ -82,6 +82,18 @@ EVENT_KEYS = ("seq", "at", "host", "event", "domain", "from_state", "to_state", 
 #: ... and an ``abort`` event also exactly these two
 ABORT_KEYS = ("aborts_seq", "reason")
 EVENTS = ("install", "upgrade", "enable", "disable", "uninstall", "abort")
+#: (0.3) [CXC-PC-V03-LIFECYCLE-RECORD]: a 0.3 entry has exactly three more keys
+#: (and ``data`` on an ``uninstall``) and may carry two more event names. A 0.3
+#: reader accepts a valid 0.2 event OR a valid 0.3 entry (never a mixture).
+NEW_KEYS = ("operator", "result", "consent_id")
+DATA_KEY = "data"
+EVENTS_0_3 = EVENTS + ("configure", "decline")
+RESULTS = ("ok", "declined", "aborted")
+DATA_CHOICES = ("kept", "deleted", "none")
+OPERATOR_MAX_CODE_POINTS = 200
+#: events that write no snapshot: the divergence check never expects installs.json
+#: to reflect them ([CXC-PC-V02-INSTALL-LOG-DIVERGENCE] compares snapshot writes)
+NON_SNAPSHOT_EVENTS = ("configure", "decline")
 CONSENT_BASES = ("recorded", "carried", "none")
 LIFECYCLE_STATES = ("available", "installed", "enabled", "disabled", "uninstalled")
 #: [CXC-PC-V02-INSTALL-LOG-MALFORMED-LINES] the reason codes of a malformed line
@@ -91,25 +103,47 @@ _AT_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0
 _SHA_RE = re.compile(r"[0-9a-f]{64}")
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
 _CLASS_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_STAGED_RE = re.compile(r"\.deleting-([a-z][a-z0-9_]*)-([0-9]+)")
 
 
 def _is_int(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def operator_problem(operator: Any) -> "str | None":
+    """[CXC-PC-V03-LIFECYCLE-RECORD] new-keys: ``operator`` is None or a
+    non-blank one-line string of at most 200 code points; else the problem."""
+    if operator is None:
+        return None
+    from .manifest import has_line_break, is_blank
+    if not isinstance(operator, str):
+        return "operator must be a string or None"
+    if is_blank(operator) or has_line_break(operator):
+        return "operator must be a non-blank one-line string"
+    if len(operator) > OPERATOR_MAX_CODE_POINTS:
+        return f"operator is longer than {OPERATOR_MAX_CODE_POINTS} code points"
+    return None
+
+
 def _event_problem(obj: Any) -> "str | None":
     """The reason code for an event object that is NOT a valid event (apart
-    from seq ordering), or None."""
+    from seq ordering), or None. Accepts a valid 0.2 event or a valid 0.3
+    entry ([CXC-PC-V03-LIFECYCLE-RECORD-COMPAT] reader)."""
     if not isinstance(obj, dict):
         return "not-an-object"
-    is_abort = obj.get("event") == "abort"
-    want = set(EVENT_KEYS) | (set(ABORT_KEYS) if is_abort else set())
-    if set(obj) != want:
+    event = obj.get("event")
+    is_abort = event == "abort"
+    base = set(EVENT_KEYS) | (set(ABORT_KEYS) if is_abort else set())
+    if set(obj) == base:
+        v03 = False
+    elif set(obj) == base | set(NEW_KEYS) | ({DATA_KEY} if event == "uninstall" else set()):
+        v03 = True
+    else:
         return "bad-keys"
     ok = (_is_int(obj["seq"]) and obj["seq"] >= 1
           and isinstance(obj["at"], str) and _AT_RE.fullmatch(obj["at"]) is not None
           and isinstance(obj["host"], str) and _NAME_RE.fullmatch(obj["host"]) is not None
-          and obj["event"] in EVENTS
+          and obj["event"] in (EVENTS_0_3 if v03 else EVENTS)
           and isinstance(obj["domain"], str) and _NAME_RE.fullmatch(obj["domain"]) is not None
           and obj["from_state"] in LIFECYCLE_STATES and obj["to_state"] in LIFECYCLE_STATES
           and isinstance(obj["version"], str) and obj["version"] != ""
@@ -127,6 +161,14 @@ def _event_problem(obj: Any) -> "str | None":
         ok = (_is_int(obj["aborts_seq"]) and obj["aborts_seq"] >= 1
               and isinstance(obj["reason"], str) and len(obj["reason"]) <= 200
               and _CLASS_RE.fullmatch(obj["reason"]) is not None)
+    if ok and v03:
+        want_result = ("aborted" if is_abort else "declined" if event == "decline" else "ok")
+        cid = obj["consent_id"]
+        ok = (operator_problem(obj["operator"]) is None
+              and obj["result"] == want_result
+              and (cid is None) == (obj["consent"] is None)
+              and (cid is None or (isinstance(cid, str) and _SHA_RE.fullmatch(cid) is not None))
+              and (event != "uninstall" or obj[DATA_KEY] in DATA_CHOICES))
     return None if ok else "bad-value"
 
 
@@ -232,7 +274,7 @@ class InstallLog:
 @dataclass(frozen=True)
 class InstallLogFinding:
     """One install-log finding ([CXC-PC-V02-INSTALL-LOG-FINDINGS-METHOD]):
-    ``kind`` is unreflected-event, snapshot-ahead, malformed-line, seq-gap or
+    ``kind`` is unreflected-event, snapshot-ahead, malformed-line, seq-gap, (0.3) staged-data-left or
     unreadable. ``message`` never quotes a line or an exception's text."""
 
     kind: str
@@ -274,11 +316,26 @@ def install_log_findings(log_path: Path, installs_path: Path) -> "tuple[InstallL
     for n, seq in gaps:
         out.append(InstallLogFinding("seq-gap", None, seq, n, None,
                                      f"installs.jsonl seq jumps to {seq} at line {n}"))
+    # [CXC-PC-V03-RULING-DATA-DELETE-ORDER] step 4 failed: a staging folder is left
+    try:
+        data_dir = installs_path.parent / "data"
+        left = sorted(p.name for p in data_dir.iterdir()
+                      if p.name.startswith(".deleting-")) if data_dir.is_dir() else []
+    except Exception:                          # noqa: BLE001 - never raises
+        left = []
+    for name in left:
+        m = _STAGED_RE.fullmatch(name)
+        out.append(InstallLogFinding(
+            "staged-data-left", m.group(1) if m else None, int(m.group(2)) if m else None,
+            None, None,
+            f"data/{name} is a data folder staged for deletion by an uninstall that "
+            "succeeded but could not remove it; a host cleanup may remove it"))
     if records is not None:
         aborted = {e["aborts_seq"] for e in events if e["event"] == "abort"}
         last_by_domain: "dict[str, dict]" = {}
         for e in events:
-            if e["event"] != "abort" and e["seq"] not in aborted:
+            if e["event"] != "abort" and e["seq"] not in aborted \
+                    and e["event"] not in NON_SNAPSHOT_EVENTS:
                 last_by_domain[e["domain"]] = e
         for domain, e in last_by_domain.items():
             rec = records.get(domain)

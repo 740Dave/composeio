@@ -186,6 +186,21 @@ def build(package_dir: "str | Path") -> Path:
     return mpath
 
 
+def build_advisories(manifest_path: "str | Path") -> "tuple":
+    """[CXC-PC-V03-GRANT-FREE-CONFIG] Where: the advisories of a BUILT manifest's
+    ``config_schema``, so an author learns at build time. Only a manifest that
+    states contract 0.3 or later has any; never raises on an unreadable file."""
+    from .manifest import config_advisories
+    from .version import parse_contract
+    try:
+        data = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        if parse_contract(data.get("contract")) < (0, 3):
+            return ()
+        return config_advisories(data.get("config_schema"))
+    except Exception:                          # noqa: BLE001 - an aid, never a failure
+        return ()
+
+
 def main(argv: "list[str] | None" = None) -> int:
     ap = argparse.ArgumentParser(prog="compose-plugin",
                                  description="compose-plugins author tools")
@@ -199,6 +214,9 @@ def main(argv: "list[str] | None" = None) -> int:
         print(f"compose-plugin build: {exc}", file=sys.stderr)
         return 1
     print(f"compose-plugin build: wrote {path}")
+    for a in build_advisories(path):
+        print(f"compose-plugin build: advisory {a.code}: {a.field}: {a.message} "
+              "(structural check; not verified)")
     return 0
 
 

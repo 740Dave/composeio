@@ -40,7 +40,7 @@ def test_schema_is_valid_draft_2020_12_and_accepts_the_valid_manifest():
 def test_schema_carries_the_contract_version():
     s = schema()
     assert s["x-compose-plugins-contract"] == HOST_CONTRACT
-    assert s["properties"]["contract"]["enum"] == ["0.0", "0.1", "0.2"]
+    assert s["properties"]["contract"]["enum"] == ["0.0", "0.1", "0.2", "0.3"]
 
 
 def test_schema_field_set_equals_the_validators():
@@ -77,6 +77,11 @@ def test_validator_only_cases_really_pass_the_schema(case_id):
 DEDICATED_TESTS = {
     "license": ("test_v02_license_eula", "test_CXC_PC_V02_T_LICENSE_TABLE_boundary_refused"),
     "eula": ("test_v02_license_eula", "test_CXC_PC_V02_T_EULA_FIELD_TABLE_boundary_refused"),
+    # (0.3) the same reading for the two fields defined from contract 0.3
+    "capabilities": ("test_v03_manifest",
+                     "test_CXC_PC_V03_T_CAPABILITIES_WARNINGS_TABLE_capabilities_refused"),
+    "warnings": ("test_v03_manifest",
+                 "test_CXC_PC_V03_T_CAPABILITIES_WARNINGS_TABLE_warnings_refused"),
 }
 
 

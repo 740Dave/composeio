@@ -23,6 +23,15 @@ WSGI app ([CXC-PC-WEB-UI], [CXC-PC-UI-URL-PREFIX], [CXC-PC-UI-HOST-HOOKS]).
   the permission lines and before the buttons; the forms carry its digest
   ([CXC-PC-V02-EULA-DISPLAY]). The index lists install-log findings, and shows
   nothing extra when there is none ([CXC-PC-V02-INSTALL-LOG-DIVERGENCE]).
+* (0.3) The pages obey rule (2) of [CXC-PC-V03-MOUNTABLE-WEB-MANAGER] unchanged. A
+  decision counts as accepted only when ``decision`` is exactly ONE value and
+  that value is ``accept`` or ``upgrade``; an upgrade that needs no consent gate
+  shows "Upgrade" and "Cancel" and a cancel is answered with a redirect to the
+  plug-in's detail page ([CXC-PC-V03-REFUSE-ALWAYS-STOPS]); each warning of a
+  gated screen has its own ``ack`` checkbox ([CXC-PC-V03-WARNING-ACK]); the
+  uninstall confirm offers keep (default) or delete for the data folder
+  ([CXC-PC-V03-UNINSTALL-DATA-CHOICE]); every state-changing route passes the
+  authenticated identity as the ``operator`` ([CXC-PC-V03-LIFECYCLE-RECORD-WRITE]).
 * (0.2) Uninstall is two steps ([CXC-PC-V02-UNINSTALL-CONFIRM]): a POST to
   ``.../uninstall/prepare`` (or the 0.1 route ``.../uninstall``, which no longer
   uninstalls) changes nothing and renders the confirm screen; a POST to
@@ -34,14 +43,15 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import os
 import secrets
 from typing import Any, Callable
 from urllib.parse import parse_qs, quote
 
 from .consent import EULA_CHANGED, EULA_HEADING, ConsentContent
-from .errors import PluginContractRefusal
+from .errors import OperatorDeclined, PluginContractRefusal, WarningAckRefused
 from .host import Host
-from .lifecycle import ConsentPrompt, PluginManager
+from .lifecycle import ConsentDenied, ConsentPrompt, PluginManager
 from .manifest import Manifest
 from .version import HOST_CONTRACT
 
@@ -155,24 +165,37 @@ class PluginManagerApp:
             return self._consent_screen(prefix, self.manager.prepare_install(form["source"]),
                                         "install/decide", csrf)
         if parts == ["install", "decide"] and method == "POST":
-            self.manager.install(form["source"], consented_sha256=form["sha256"],
-                                 operator=identity, accepted=form.get("decision") == "accept",
-                                 consented_eula_sha256=form.get("eula_sha256") or None)
+            accepted = self._accepted(lists)
+            if not accepted:
+                # [R4 clarification] a refuse on the GATED consent screen is a consent
+                # decision by a person who saw the page: record_decline writes one
+                # `refused` consent line and no lifecycle entry
+                self._refuse_gated(self.manager.prepare_install(form["source"]),
+                                   form["sha256"], identity)       # raises ConsentDenied
+            try:
+                self.manager.install(form["source"], consented_sha256=form["sha256"],
+                                     operator=identity, accepted=accepted,
+                                     consented_eula_sha256=form.get("eula_sha256") or None,
+                                     acknowledged_warnings=self._acks(lists, form, accepted))
+            except WarningAckRefused as exc:
+                self._ack_refused(prefix, exc, self.manager.prepare_install, form["source"],
+                                  "install/decide", csrf)
             self._redirect(prefix, "/")
         if len(parts) >= 3 and parts[0] == "plugin" and method == "POST":
             domain, op = parts[1], "/".join(parts[2:])
             m = self.manager
             if op == "enable":
-                m.enable(domain)
+                m.enable(domain, operator=identity)
             elif op == "disable":
-                m.disable(domain)
+                m.disable(domain, operator=identity)
             elif op in ("uninstall", "uninstall/prepare"):
                 # 0.2: one click changes nothing; the 0.1 route renders the screen
                 return self._uninstall_confirm_screen(prefix, domain, csrf)
             elif op == "uninstall/decide":
                 if lists.get("decision", []) != ["confirm"]:   # cancel, missing, unknown,
                     self._redirect(prefix, f"/plugin/{quote(domain)}")   # or repeated
-                self._uninstall_confirmed(domain, form)
+                self._uninstall_confirmed(domain, form, lists.get("data", []) == ["delete"],
+                                          identity)
                 self._redirect(prefix, "/")
             elif op == "configure":
                 import json
@@ -180,14 +203,26 @@ class PluginManagerApp:
                     cfg = json.loads(form.get("config", "{}"))
                 except ValueError as exc:
                     raise PluginContractRefusal(f"config is not JSON: {exc}")
-                m.configure(domain, cfg)
+                m.configure(domain, cfg, operator=identity)
             elif op == "upgrade/prepare":
                 return self._consent_screen(prefix, m.prepare_upgrade(form["source"]),
                                             f"plugin/{quote(domain)}/upgrade/decide", csrf)
             elif op == "upgrade/decide":
-                m.upgrade(form["source"], consented_sha256=form["sha256"], operator=identity,
-                          accepted=form.get("decision") == "accept",
-                          consented_eula_sha256=form.get("eula_sha256") or None)
+                accepted = self._accepted(lists)
+                if not accepted:
+                    p = m.prepare_upgrade(form["source"])
+                    if p.gate:               # [R4 clarification] the gated refuse
+                        self._refuse_gated(p, form["sha256"], identity)   # raises
+                try:
+                    m.upgrade(form["source"], consented_sha256=form["sha256"],
+                              operator=identity, accepted=accepted,
+                              consented_eula_sha256=form.get("eula_sha256") or None,
+                              acknowledged_warnings=self._acks(lists, form, accepted))
+                except OperatorDeclined:     # a cancel is not a failure
+                    pass
+                except WarningAckRefused as exc:
+                    self._ack_refused(prefix, exc, m.prepare_upgrade, form["source"],
+                                      f"plugin/{quote(domain)}/upgrade/decide", csrf)
             else:
                 raise _Response("404 Not Found", self._page(prefix, "Not found", ""))
             self._redirect(prefix, f"/plugin/{quote(domain)}")
@@ -196,6 +231,57 @@ class PluginManagerApp:
         raise _Response("404 Not Found", self._page(prefix, "Not found", ""))
 
     # ---- helpers ---------------------------------------------------------- #
+    def _ack_refused(self, prefix: str, exc: WarningAckRefused, prepare, source: str,
+                     action: str, csrf: str) -> None:
+        """The 409 page for an accept with a warning unticked: the consent screen
+        again, with each unticked warning NAMED ([CXC-PC-V03-WARNING-ACK] verify-human;
+        [CXC-PC-V03-RULING-REFUSE-BEFORE-GATE]). Never a 2xx; nothing was written."""
+        try:
+            prompt = prepare(source)
+            titles = {w.key: w.title for w in prompt.content.warnings}
+            named = "".join(
+                f"<li class='unticked'>{e(titles.get(k, k))} ({e(k)})</li>" for k in exc.keys)
+            banner = (f"<div class='refusal'><p>Not accepted: "
+                      f"{e('every warning needs its own box ticked')}. Unticked:</p>"
+                      f"<ul class='unticked'>{named}</ul><pre>{e(str(exc))}</pre></div>")
+            body = self._consent_screen(prefix, prompt, action, csrf)
+            body = body.replace("</h1>", "</h1>" + banner, 1)
+        except PluginContractRefusal:
+            body = self._page(prefix, "Refused", f"<pre class='refusal'>{e(str(exc))}</pre>"
+                              f"<p><a href='{e(prefix)}/'>back</a></p>")
+        raise _Response("409 Conflict", body)
+
+    def _refuse_gated(self, prompt: ConsentPrompt, shown_sha256: str, identity: str) -> None:
+        """The refuse of a screen that needed the gate: ``record_decline`` for the
+        prompt just prepared, after checking it is the package that was shown."""
+        if prompt.manifest_sha256 != shown_sha256:
+            raise PluginContractRefusal(
+                f"refuse REFUSED: the package changed since the screen was shown "
+                f"(shown {shown_sha256}, now {prompt.manifest_sha256})")
+        self.manager.record_decline(prompt, decided_by=identity)
+        # the response is the one the gated refuse always had (a 409 refusal page)
+        raise ConsentDenied(f"{prompt.kind} of {prompt.manifest.domain!r} "
+                            f"{prompt.manifest.version} REFUSED by the operator "
+                            f"(decided_by {identity!r}); nothing changed")
+
+    @staticmethod
+    def _accepted(lists: "dict[str, list[str]]") -> bool:
+        """[CXC-PC-V03-REFUSE-ALWAYS-STOPS] rule (5): accepted only when
+        ``decision`` is exactly one value and it is ``accept`` or ``upgrade``; a
+        missing, repeated, ``cancel``, ``refuse`` or unknown value is not."""
+        d = lists.get("decision", [])
+        return len(d) == 1 and d[0] in ("accept", "upgrade")
+
+    @staticmethod
+    def _acks(lists: "dict[str, list[str]]", form: "dict[str, str]",
+              accepted: bool) -> "dict[str, str] | None":
+        """The ``acknowledged_warnings`` mapping of an accept: each ticked ``ack``
+        box (value ``<source>:<id>``) with the digest the page carried for it. A
+        refuse or cancel passes none ([CXC-PC-V03-WARNING-ACK] rule (2))."""
+        if not accepted:
+            return None
+        return {k: form.get(f"wsha:{k}", "") for k in lists.get("ack", [])}
+
     @staticmethod
     def _form(environ: dict) -> "dict[str, str]":
         return {k: v[0] for k, v in PluginManagerApp._form_lists(environ).items()}
@@ -281,6 +367,8 @@ class PluginManagerApp:
         def item(ln) -> str:
             if ln.kind == "heading":        # the permissions heading, shown once
                 return f"<li class='permissions-heading'><strong>{e(ln.value)}</strong></li>"
+            if ln.kind == "advisory":       # (0.3) a grant-bearing config advisory
+                return f"<li class='advisory'>{e(ln.value)}</li>"
             body = e(ln.value) if ln.kind == "permission" else f"{e(ln.label)}: {e(ln.value)}"
             return (f"<li class='{'added' if ln.added else ''}'>"
                     + ("<strong>ADDED</strong> " if ln.added else "") + f"{body}</li>")
@@ -290,16 +378,43 @@ class PluginManagerApp:
                   f"<input type='hidden' name='sha256' value='{e(prompt.manifest_sha256)}'>"
                   + (f"<input type='hidden' name='eula_sha256' value='{e(c.eula.sha256)}'>"
                      if c.eula is not None else ""))
+        # (0.3) the screen the operator answers: an upgrade that needs no gate says
+        # "Upgrade" and "Cancel"; a gated one keeps accept and refuse
+        buttons = ((("accept", "Accept"), ("refuse", "Refuse")) if prompt.gate
+                   else (("upgrade", "Upgrade"), ("cancel", "Cancel")))
+        # (0.3) each warning has its own box in the ACCEPT form, with its digest
+        acks, digests = "", ""
+        if prompt.gate and c.warnings:
+            digests = "".join(
+                f"<input type='hidden' name='{e('wsha:' + w.key)}' value='{w.sha256}'>"
+                for w in c.warnings)
+            acks = "".join(
+                f"<label class='ack'><input type='checkbox' name='ack' value='{e(w.key)}'> "
+                f"I acknowledge: {e(w.title)} ({e(w.label)})</label> " for w in c.warnings)
         decide = "".join(
             f"<form method='post' action='{e(prefix)}/{action}'>{hidden}"
-            f"<input type='hidden' name='decision' value='{v}'><button>{label}</button></form>"
-            for v, label in (("accept", "accept"), ("refuse", "refuse")))
+            + (digests + acks if v in ("accept",) else "")
+            + f"<input type='hidden' name='decision' value='{v}'><button>{label}</button></form>"
+            for v, label in buttons)
         note = ("<p class='widens'>This upgrade WIDENS what the plug-in may do; the ADDED "
                 "items need your consent.</p>" if c.widens else "")
         # [CXC-PC-CONSENT-CONTENT] dialog-title (r21): the shared renderer's title
         return self._page(prefix, c.title, f"<p>{e(prompt.kind)} {e(c.domain)} "
                           f"{e(c.version)}</p>{note}<ul>{items}</ul>{self._eula_block(c)}"
+                          f"{self._warnings_block(c)}"
                           f"<p>manifest_sha256 {e(prompt.manifest_sha256)}</p>{decide}")
+
+    @staticmethod
+    def _warnings_block(c: ConsentContent) -> str:
+        """[CXC-PC-V03-WARNINGS] rule (6): each warning with its title and its
+        text verbatim (escaped, nothing else done to it), after the EULA block,
+        the plug-in's in declared order and then the host's, each labelled."""
+        if not c.warnings:
+            return ""
+        return "".join(
+            f"<section class='warning {w.source}'><h2>{e(w.title)}</h2>"
+            f"<p class='label'>{e(w.label)}</p><pre>{e(w.text)}</pre></section>"
+            for w in c.warnings)
 
     @staticmethod
     def _eula_block(c: ConsentContent) -> str:
@@ -333,12 +448,33 @@ class PluginManagerApp:
                 f"/uninstall/decide'>{self._csrf_input(csrf)}"
                 f"<input type='hidden' name='sha256' value='{e(rec['manifest_sha256'])}'>"
                 f"<input type='hidden' name='version' value='{e(rec['version'])}'>"
+                + self._data_choice(domain) +
                 "<button name='decision' value='cancel'>cancel</button>"
                 "<button name='decision' value='confirm'>confirm uninstall</button></form>")
         title = f"Uninstall {rec['manifest']['name']} {rec['version']}?"
         return self._page(prefix, title, f"<ul class='uninstall-effects'>{items}</ul>{form}")
 
-    def _uninstall_confirmed(self, domain: str, form: "dict[str, str]") -> None:
+    def _data_choice(self, domain: str) -> str:
+        """[CXC-PC-V03-UNINSTALL-DATA-CHOICE] rule (3): the choice ``data``, keep
+        first and set by default, and a line naming the folder relative to the
+        state root. Never a list item, so the 0.2 effect lines are unchanged."""
+        folder = os.path.abspath(self.manager._data_folder(domain))
+        root = os.path.abspath(self.host.state_root)
+        rel = os.path.relpath(folder, root) if folder.startswith(root + os.sep) else None
+        where = (f"the data folder <code>{e(rel)}</code> (relative to the state root)"
+                 if rel is not None else "the data folder (outside the state root: delete "
+                 "would be refused)")
+        exists = os.path.lexists(folder)
+        return (f"<p class='data-folder'>Plug-in data: {where}"
+                f"{'' if exists else ' does not exist'}.</p>"
+                "<fieldset class='data-choice'><legend>Its data</legend>"
+                "<label><input type='radio' name='data' value='keep' checked> "
+                "keep the data folder</label> "
+                "<label><input type='radio' name='data' value='delete'> "
+                "delete the data folder</label></fieldset>")
+
+    def _uninstall_confirmed(self, domain: str, form: "dict[str, str]",
+                             delete_data: bool = False, operator: "str | None" = None) -> None:
         """[CXC-PC-V02-UNINSTALL-CONFIRM-BINDING]: uninstall only the install
         that was shown (same version and manifest_sha256); a state change that
         still allows uninstall is not stale."""
@@ -356,7 +492,7 @@ class PluginManagerApp:
                     f"uninstall confirm is stale: {domain} changed since the screen was "
                     f"shown (shown {form['version']} {form['sha256']}, now {rec['version']} "
                     f"{rec['manifest_sha256']})")
-            m.uninstall(domain)
+            m.uninstall(domain, delete_data=delete_data, operator=operator)
 
     def _consent_records(self, prefix: str) -> str:
         # (0.2) [CXC-PC-V02-EULA-HASH-RECORD] verify-human: the EULA digest beside

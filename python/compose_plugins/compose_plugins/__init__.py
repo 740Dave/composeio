@@ -1,5 +1,6 @@
 """compose_plugins — the shared plug-in contract library ([SPEC:CXC-PLUGIN-CONTRACT],
-contract 0.2: spec 95 r24 plus its v0.2 delta, [DELTA:CXC-PLUGIN-CONTRACT-V0-2-DELTA]).
+contract 0.3: spec 95 r24 plus its v0.2 delta, [DELTA:CXC-PLUGIN-CONTRACT-V0-2-DELTA],
+plus the v0.3 delta, section 18 of spec 95 ([CXC-PC-V03-BASIS])).
 
 The manifest validator and JSON Schema (``manifest``), the no-execution manifest
 and EULA reader and the manifest_sha256 rule (``package``), the version rule
@@ -11,16 +12,20 @@ subprocess runner (``runner``), the registry, config and install-event-log
 stores (``store``), the plain web Plugin Manager (``web``), and the conformance
 script (``conformance``) with its hello-world fixtures. See README.md.
 
-Contract 0.2 adds these exports ([CXC-PC-V02-STORES-COMPAT] manager-signatures).
+Contract 0.2 adds these exports ([CXC-PC-V02-STORES-COMPAT] manager-signatures);
+contract 0.3 adds ``OperatorDeclined``, ``PolicyRefused`` and ``WarningAckRefused``
+([CXC-PC-V03-STORES-COMPAT] manager-signatures).
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .consent import eula_text_shown  # noqa: E402
 from .errors import (  # noqa: E402
-    EulaShaMismatch, InstallLogRefused, PromptNotPrepared, PromptStale,
+    EulaShaMismatch, InstallLogRefused, OperatorDeclined, PolicyRefused, PromptNotPrepared,
+    PromptStale, WarningAckRefused,
 )
 from .store import InstallLog, InstallLogFinding  # noqa: E402
 
 __all__ = ["EulaShaMismatch", "InstallLog", "InstallLogFinding", "InstallLogRefused",
-           "PromptNotPrepared", "PromptStale", "__version__", "eula_text_shown"]
+           "OperatorDeclined", "PolicyRefused", "PromptNotPrepared", "PromptStale",
+           "WarningAckRefused", "__version__", "eula_text_shown"]

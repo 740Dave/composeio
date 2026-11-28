@@ -30,6 +30,22 @@ Contract 0.2 ([DELTA:CXC-PLUGIN-CONTRACT-V0-2-DELTA]):
   append leaves an ``abort`` event ([CXC-PC-V02-INSTALL-LOG-WRITE-ORDER]);
   ``install_log_findings()`` reports what does not agree, and nothing is ever
   repaired or blocked because of it.
+
+Contract 0.3 ([CXC-PC-V03-BASIS]):
+
+* consent is asked at ``install`` and at an ``upgrade`` that widens, changes the
+  EULA, or adds or changes a capability token or a warning
+  ([CXC-PC-V03-CONSENT-TRIGGERS], [CXC-PC-V03-DECLARATION-CHANGE-PREDICATE]);
+  ``enable``, ``disable``, ``configure`` and ``uninstall`` take no gate;
+* a refuse always stops: an ``upgrade`` that needs no gate and is called with
+  ``accepted=False`` raises :class:`OperatorDeclined` before any side effect
+  ([CXC-PC-V03-REFUSE-ALWAYS-STOPS]);
+* every state-changing operation, ``configure`` and a refusal included, appends one
+  operator-attributed entry to ``installs.jsonl`` ([CXC-PC-V03-LIFECYCLE-RECORD]);
+* the host's ``policy`` hook adds host warnings and may refuse; each warning is
+  acknowledged on its own ([CXC-PC-V03-HOST-POLICY-HOOK], [CXC-PC-V03-WARNING-ACK]);
+* ``uninstall(delete_data=True)`` removes the plug-in's data folder, and only that
+  exact path, after a path-safety preflight ([CXC-PC-V03-UNINSTALL-DATA-CHOICE]).
 """
 from __future__ import annotations
 
@@ -51,23 +67,26 @@ from typing import Any
 
 from .config import config_errors
 from .consent import (
-    ConsentContent, ConsentEula, ConsentRecord, ConsentStore, granted_set, make_record,
-    render_consent, upgrade_widens,
+    ConsentContent, ConsentEula, ConsentRecord, ConsentStore, consent_id,
+    declarations_change, granted_set, make_record, render_consent, upgrade_widens,
 )
 from .derive import DriftRefused, check_drift, drift_from, resolve_entry
 from .errors import (
-    EulaShaMismatch, InstallLogRefused, ManifestRefused, PluginContractRefusal,
-    PromptNotPrepared, PromptStale, Refusal, safe_class_name,
+    ConsentDenied, EulaShaMismatch, InstallLogRefused, ManifestRefused, OperatorDeclined,
+    PluginContractRefusal,
+    PolicyRefused, PromptNotPrepared, PromptStale, Refusal, WarningAckRefused,
+    safe_class_name,
 )
-from .host import ConsentRequest, Host
-from .manifest import ISOLATION_LEVELS, Manifest, validate_manifest
+from .host import ConsentRequest, Host, HostPolicy, HostWarning, policy_view
+from .manifest import ISOLATION_LEVELS, Manifest, validate_manifest, warning_problem
+from .version import parse_contract
 from .errors import ManifestShaMismatch
 from .package import ManifestFile, read_eula, read_manifest, verify_manifest_sha256
 from .probe_client import run_probe
 from .runner import InprocessPlugin, SubprocessPlugin
 from .store import (
     ConfigStore, InstallLog, InstallLogFinding, InstallStore,
-    install_log_findings as _install_log_findings,
+    install_log_findings as _install_log_findings, operator_problem,
 )
 
 STATES = ("available", "installed", "enabled", "disabled", "uninstalled")
@@ -95,10 +114,6 @@ class TransitionRefused(PluginContractRefusal):
                          f"{operation} is allowed only from {allowed}")
 
 
-class ConsentDenied(PluginContractRefusal):
-    """The host's gate refused; the refusal is recorded and nothing changed."""
-
-
 @dataclass(frozen=True)
 class ConsentPrompt:
     kind: str
@@ -111,6 +126,11 @@ class ConsentPrompt:
     #: ([CXC-PC-V02-RECORD-DECLINE-PROMPT-VALIDITY]); private, excluded from
     #: repr and comparison. A prompt built by hand carries none.
     _token: "str | None" = field(default=None, repr=False, compare=False)
+    #: (0.3) True iff the consent gate will run for this operation: always for an
+    #: install; for an upgrade when it widens, changes the EULA or changes a
+    #: capability or warning ([CXC-PC-V03-CONSENT-TRIGGERS]). The web manager
+    #: labels the screen by it. ``upgrade`` recomputes it from fresh bytes.
+    gate: bool = field(default=True, compare=False)
 
 
 #: [CXC-PC-V02-RECORD-DECLINE-PROMPT-VALIDITY] bounded: issue entries kept
@@ -278,10 +298,14 @@ class PluginManager:
         with self._lock(m.domain):
             self._check(kind, m.domain)
             runs_as = self.actual_level(m.data, m.domain)
+            # (0.3) the host's policy hook, at prepare and again (through _fresh)
+            # inside install and upgrade; it may refuse, and it adds host warnings
+            host_warnings = self._policy(m, kind)
+            gate = True
             if kind == "install":
                 content = render_consent(m, host=self.host.name, runs_as=runs_as,
                                          render_host_section=self.host.render_section,
-                                         eula=eula)
+                                         eula=eula, host_warnings=host_warnings)
             else:
                 rec = self.installs.get(m.domain)
                 content = render_consent(
@@ -289,9 +313,78 @@ class PluginManager:
                     render_host_section=self.host.render_section,
                     previous_granted=rec["granted"], previous_runs_as=rec["runs_as"],
                     eula=eula, eula_changed=eula is not None
-                    and eula.sha256 != rec.get("eula_sha256"))
+                    and eula.sha256 != rec.get("eula_sha256"),
+                    host_warnings=host_warnings)
+                gate = self._upgrade_gate_needed(rec, m, content, runs_as)
             fingerprint = self._fingerprint(m.domain)
-        return ConsentPrompt(kind, str(source), m, mf.sha256, content, runs_as), fingerprint
+        return (ConsentPrompt(kind, str(source), m, mf.sha256, content, runs_as, gate=gate),
+                fingerprint)
+
+    # ---- 0.3: host policy, declarations and the consent triggers ------------- #
+    def _policy(self, m: Manifest, kind: str) -> "tuple[dict, ...]":
+        """[CXC-PC-V03-HOST-POLICY-HOOK]: call ``Host.policy`` and return its
+        warnings as plain dicts, or raise :class:`PolicyRefused` (the host's
+        ``refuse``; a hook that raises, naming the exception CLASS only; a
+        malformed policy or a host warning that breaks the grammar, naming the
+        id). Nothing is written by a refusal."""
+        who = f"{kind} of {m.domain!r} {m.version}"
+        # [CXC-PC-V03-RULING-POLICY-SCOPE]: a 0.1 or 0.2 manifest is read exactly as by
+        # a 0.2 library, so the hook is not asked about it
+        if parse_contract(m.contract) < (0, 3):
+            return ()
+        try:
+            pol = self.host.policy(policy_view(m.data))
+        except Exception as exc:                  # noqa: BLE001 - fails closed
+            raise PolicyRefused(f"{who} REFUSED: the host's policy hook raised "
+                                f"{safe_class_name(exc)}; nothing was written") from None
+        if not isinstance(pol, HostPolicy):
+            raise PolicyRefused(f"{who} REFUSED: the host's policy hook returned "
+                                f"{type(pol).__name__}, not a HostPolicy; nothing was written")
+        if pol.refuse is not None:
+            from .manifest import has_line_break, is_blank
+            r = pol.refuse
+            if not isinstance(r, str) or is_blank(r) or has_line_break(r):
+                raise PolicyRefused(f"{who} REFUSED: the host's policy hook returned a "
+                                    "refusal that is not a non-blank one-line string; "
+                                    "nothing was written")
+            raise PolicyRefused(f"{who} REFUSED by the host's policy: {r}", text=r)
+        out, seen = [], set()
+        for i, w in enumerate(pol.warnings or ()):
+            d = ({"id": w.id, "title": w.title, "text": w.text} if isinstance(w, HostWarning)
+                 else dict(w) if isinstance(w, dict) else None)
+            wid = d.get("id") if d is not None else None
+            label = wid if isinstance(wid, str) else f"#{i}"
+            problems = warning_problem(d if d is not None else w)
+            if problems:
+                raise PolicyRefused(f"{who} REFUSED: the host's warning {label!r} breaks "
+                                    f"the warning grammar ({problems[0][0] or 'entry'}: "
+                                    f"{problems[0][1]}); nothing was written")
+            if wid in seen:
+                raise PolicyRefused(f"{who} REFUSED: the host's policy returned the warning "
+                                    f"id {wid!r} twice; nothing was written")
+            seen.add(wid)
+            out.append({k: d[k] for k in ("id", "title", "text")})
+        return tuple(out)
+
+    @staticmethod
+    def _declared_of(manifest: Manifest, content: ConsentContent) -> dict:
+        """The ``declarations_change`` input of a package: its capabilities and
+        the digest of every warning shown, plug-in's and host's."""
+        return {"capabilities": sorted(manifest.capabilities),
+                "warning_digests": {w.key: w.sha256 for w in content.warnings}}
+
+    def _upgrade_gate_needed(self, old: dict, m: Manifest, content: ConsentContent,
+                             runs_as: str) -> bool:
+        """[CXC-PC-V03-CONSENT-TRIGGERS] rule (1): the gate runs at an upgrade that
+        widens, changes the EULA, or adds or changes a capability or warning."""
+        eula = content.eula
+        eula_changed = eula is not None and eula.sha256 != old.get("eula_sha256")
+        return bool(eula_changed
+                    or upgrade_widens(old["granted"], content.granted, old["runs_as"], runs_as)
+                    or declarations_change(
+                        {"capabilities": old.get("capabilities"),
+                         "warning_digests": old.get("warning_digests")},
+                        self._declared_of(m, content)))
 
     # ---- 0.2: issued prompts and record_decline ---------------------------- #
     def _lock(self, domain) -> "threading.RLock":
@@ -325,7 +418,7 @@ class PluginManager:
                 self._issued.popitem(last=False)          # evict the oldest
         return ConsentPrompt(prompt.kind, prompt.source, prompt.manifest,
                              prompt.manifest_sha256, prompt.content, prompt.runs_as,
-                             _token=token)
+                             _token=token, gate=prompt.gate)
 
     def record_decline(self, prompt: ConsentPrompt, *, decided_by: str) -> ConsentRecord:
         """[CXC-PC-V02-RECORD-DECLINE]: append exactly ONE ``refused`` consent
@@ -364,23 +457,114 @@ class PluginManager:
             entry["consumed"] = True
         return record
 
-    def _gate(self, prompt: ConsentPrompt, operator, accepted) -> ConsentRecord:
+    def _gate(self, prompt: ConsentPrompt, operator, accepted,
+              acks: "tuple[tuple[str, str], ...] | None" = None) -> ConsentRecord:
+        if not accepted:
+            # [CXC-PC-V03-RULING-REFUSE-BEFORE-GATE]: the operator's refusal is
+            # recorded WITHOUT calling the host's gate and without checking any
+            # acknowledgement, so a grant can never be thrown away after the gate ran.
+            # The refusal stays a consent record (CXC-PC-CONSENT-RECORD keeps refusals)
+            # and one `decline` entry; nothing else changes.
+            eula = prompt.content.eula
+            record = make_record(
+                manifest=prompt.manifest, manifest_sha256=prompt.manifest_sha256,
+                granted=prompt.content.granted, decided_by=operator or "unattributed",
+                host=self.host.name, decision="refused",
+                eula_sha256=eula.sha256 if eula is not None else None)
+            self.consent.append(record)
+            self._decline(prompt, operator, record)
+            if prompt.kind == "upgrade":      # rulings r27 F1: the spec's exact message
+                raise OperatorDeclined(
+                    f"upgrade of '{prompt.manifest.domain}' {prompt.manifest.version} "
+                    "DECLINED by the operator; nothing changed")
+            raise ConsentDenied(f"{prompt.kind} of {prompt.manifest.domain!r} "
+                                f"{prompt.manifest.version} REFUSED by the operator "
+                                f"(decided_by {record.decided_by!r}); the consent gate was "
+                                "not called; nothing changed")
         decision = self.host.consent_gate(ConsentRequest(
             kind=prompt.kind, domain=prompt.manifest.domain, version=prompt.manifest.version,
             manifest_sha256=prompt.manifest_sha256, content=prompt.content,
             operator=operator, accepted=accepted))
         eula = prompt.content.eula
+        granted = decision.decision == "granted"
+        if granted and prompt.content.warnings and acks is None:
+            # a gate that waits for a person granted while the caller passed no
+            # valid acknowledgement of the warnings: nothing is recorded
+            first = prompt.content.warnings[0].key
+            raise WarningAckRefused(
+                f"{prompt.kind} REFUSED: the gate granted but no acknowledgement of the "
+                f"warnings was given (first unacknowledged: {first!r}); nothing recorded",
+                key=first)
         record = make_record(
             manifest=prompt.manifest, manifest_sha256=prompt.manifest_sha256,
             granted=prompt.content.granted, decided_by=decision.decided_by,
             host=self.host.name, decision=decision.decision,
-            eula_sha256=eula.sha256 if eula is not None else None)
+            eula_sha256=eula.sha256 if eula is not None else None,
+            acknowledged_warnings=acks if granted else None)
         self.consent.append(record)
-        if decision.decision != "granted":
+        if not granted:
+            # (0.3) [CXC-PC-V03-LIFECYCLE-RECORD] decline entry; a failure to
+            # append it is swallowed so the caller sees ConsentDenied
+            self._decline(prompt, operator, record)
             raise ConsentDenied(f"{prompt.kind} of {prompt.manifest.domain!r} "
                                 f"{prompt.manifest.version} REFUSED at the consent gate "
                                 f"(decided_by {decision.decided_by!r}); nothing changed")
         return record
+
+    @staticmethod
+    def _check_acks(prompt: ConsentPrompt, given: object, accepted: bool, op: str,
+                    gate_runs: bool) -> "tuple[tuple[str, str], ...] | None":
+        """[CXC-PC-V03-WARNING-ACK] rule (3): before the gate, nothing recorded
+        and nothing placed. Returns the (key, sha256) pairs to record, or None
+        when there is nothing to record (no warning, no gate, or a refusal that
+        carries no acknowledgement)."""
+        if not accepted:                     # [CXC-PC-V03-RULING-REFUSE-BEFORE-GATE]
+            return None
+        shown = {w.key: w.sha256 for w in prompt.content.warnings}
+        if not shown:
+            if given:
+                k = sorted(map(str, given))[0]
+                raise WarningAckRefused(
+                    f"{op} REFUSED: acknowledged_warnings was given ({k!r}) but neither the "
+                    "manifest nor the host declares a warning", key=k)
+            return None
+        if not gate_runs:
+            return None
+        if given is None or given == {}:      # D2: an empty mapping counts as none
+            given = {}
+        if not isinstance(given, dict):
+            raise WarningAckRefused(f"{op} REFUSED: acknowledged_warnings must be a mapping "
+                                    "from '<source>:<id>' to the sha256 shown", key=None)
+        missing = [k for k in sorted(shown) if k not in given]
+        if missing:
+            raise WarningAckRefused(
+                f"{op} REFUSED: warning {missing[0]!r} was not acknowledged "
+                "(acknowledged_warnings has no entry for it)"
+                + (f"; also unacknowledged: {missing[1:]!r}" if missing[1:] else ""),
+                key=missing[0], keys=tuple(missing))
+        for key in sorted(given, key=str):
+            if key not in shown:
+                raise WarningAckRefused(
+                    f"{op} REFUSED: acknowledged_warnings names {str(key)!r}, which is not "
+                    "a warning shown to the operator", key=str(key))
+        for key in sorted(shown):
+            digest = given[key]
+            if not isinstance(digest, str) or _SHA_RE.fullmatch(digest) is None:
+                raise WarningAckRefused(
+                    f"{op} REFUSED: the digest for warning {key!r} is not 64 lowercase hex "
+                    "characters", key=key)
+            if digest != shown[key]:
+                raise WarningAckRefused(
+                    f"{op} REFUSED: the digest for warning {key!r} does not match the text "
+                    f"now declared (shown {shown[key]}, given {digest})", key=key)
+        return tuple(sorted(shown.items()))
+
+    def _check_operator(self, operator: object) -> None:
+        """[CXC-PC-V03-LIFECYCLE-RECORD] boundary-case: a blank, multi-line or
+        over-long operator is never written: the operation raises the existing
+        :class:`InstallLogRefused` before any side effect."""
+        if operator_problem(operator) is not None:
+            raise InstallLogRefused(self.install_log.path, "ValueError")
 
     @staticmethod
     def _check_eula(prompt: ConsentPrompt, consented: object, op: str) -> None:
@@ -411,30 +595,59 @@ class PluginManager:
 
     # ---- 0.2: the install event log ------------------------------------- #
     def _event(self, event: str, domain: str, from_state: str, to_state: str,
-               version: str, sha256: str, recorded: "ConsentRecord | None" = None) -> int:
+               version: str, sha256: str, recorded: "ConsentRecord | None" = None,
+               *, operator: "str | None" = None, data: "str | None" = None) -> int:
         """Append one event BEFORE the snapshot write; returns its seq. Any
         failure is :class:`InstallLogRefused` naming the log path and the error's
-        CLASS only ([CXC-PC-V02-INSTALL-LOG-FAILURE-TEXT])."""
+        CLASS only ([CXC-PC-V02-INSTALL-LOG-FAILURE-TEXT]). (0.3) The entry also
+        carries ``operator``, ``result`` and ``consent_id`` (and ``data`` on an
+        ``uninstall``) ([CXC-PC-V03-LIFECYCLE-RECORD])."""
         try:
             if recorded is not None:
-                consent, basis = recorded.to_json(), "recorded"
+                rec_obj, basis = recorded, "recorded"
             else:
                 granted = [r for r in self.consent.records(domain=domain)
                            if r.decision == "granted"]
-                consent, basis = ((granted[-1].to_json(), "carried") if granted
-                                  else (None, "none"))
-            return self.install_log.append({
+                rec_obj, basis = (granted[-1], "carried") if granted else (None, "none")
+            entry = {
                 "at": _now(), "host": self.host.name, "event": event, "domain": domain,
                 "from_state": from_state, "to_state": to_state, "version": version,
-                "manifest_sha256": sha256, "consent": consent, "consent_basis": basis})
+                "manifest_sha256": sha256,
+                "consent": rec_obj.to_json() if rec_obj is not None else None,
+                "consent_basis": basis, "operator": operator, "result": "ok",
+                "consent_id": consent_id(rec_obj) if rec_obj is not None else None}
+            if event == "uninstall":
+                entry["data"] = data
+            return self.install_log.append(entry)
         except InstallLogRefused:
             raise
         except Exception as exc:
             raise InstallLogRefused(self.install_log.path, safe_class_name(exc)) from exc
 
+    def _decline(self, prompt: ConsentPrompt, operator: "str | None",
+                 refused: "ConsentRecord | None") -> None:
+        """Append the ``decline`` entry of an operator's refusal
+        ([CXC-PC-V03-LIFECYCLE-RECORD-WRITE] (2)): after the refusal, with nothing
+        to write ahead of, and a failure to append it is swallowed so the caller
+        sees the original ``ConsentDenied`` or ``OperatorDeclined``. ``refused``
+        is the refused consent record just appended, or None at a no-gate upgrade."""
+        try:
+            m = prompt.manifest
+            st = self.state(m.domain)
+            self.install_log.append({
+                "at": _now(), "host": self.host.name, "event": "decline",
+                "domain": m.domain, "from_state": st, "to_state": st,
+                "version": m.version, "manifest_sha256": prompt.manifest_sha256,
+                "consent": refused.to_json() if refused is not None else None,
+                "consent_basis": "recorded" if refused is not None else "none",
+                "operator": operator, "result": "declined",
+                "consent_id": consent_id(refused) if refused is not None else None})
+        except BaseException:                    # noqa: BLE001 - the original error wins
+            pass
+
     @contextmanager
     def _write_ahead(self, seq: int, domain: str, from_state: str, to_state: str,
-                     version: str, sha256: str):
+                     version: str, sha256: str, operator: "str | None" = None):
         """Between an event's append and the end of its snapshot write: on any
         failure append an ``abort`` event (reason = the exception's CLASS name),
         then re-raise the original error unchanged. A failure to append the
@@ -447,6 +660,7 @@ class PluginManager:
                     "at": _now(), "host": self.host.name, "event": "abort", "domain": domain,
                     "from_state": from_state, "to_state": to_state, "version": version,
                     "manifest_sha256": sha256, "consent": None, "consent_basis": "none",
+                    "operator": operator, "result": "aborted", "consent_id": None,
                     "aborts_seq": seq, "reason": safe_class_name(exc)})
             except BaseException:        # noqa: BLE001 - the original error wins
                 pass
@@ -481,17 +695,21 @@ class PluginManager:
 
     # ---- install ---------------------------------------------------------- #
     def install(self, source, *, consented_sha256: str, operator: "str | None",
-                accepted: bool, consented_eula_sha256: "str | None" = None) -> dict:
+                accepted: bool, consented_eula_sha256: "str | None" = None,
+                acknowledged_warnings: "dict[str, str] | None" = None) -> dict:
+        self._check_operator(operator)
         with self._lock(self._peek_domain(source)):
             prompt = self._fresh("install", source, consented_sha256)
-            self._check_eula(prompt, consented_eula_sha256, "install")
-            record = self._gate(prompt, operator, accepted)
+            if accepted:      # rulings r27 A2: a refuse checks neither the EULA sha nor acks
+                self._check_eula(prompt, consented_eula_sha256, "install")
+            acks = self._check_acks(prompt, acknowledged_warnings, accepted, "install", True)
+            record = self._gate(prompt, operator, accepted, acks)
             m = prompt.manifest
             was = self.state(m.domain)
             seq = self._event("install", m.domain, was, "installed", m.version,
-                              prompt.manifest_sha256, recorded=record)
+                              prompt.manifest_sha256, recorded=record, operator=operator)
             with self._write_ahead(seq, m.domain, was, "installed", m.version,
-                                   prompt.manifest_sha256):
+                                   prompt.manifest_sha256, operator):
                 path = self._place_code(source, m.domain, prompt.manifest_sha256)
                 rec = {"domain": m.domain, "version": m.version, "state": "installed",
                        "manifest_sha256": prompt.manifest_sha256, "manifest": m.data,
@@ -500,8 +718,15 @@ class PluginManager:
                        "path": str(path), "installed_at": _now(), "event_seq": seq}
                 if prompt.content.eula is not None:
                     rec["eula_sha256"] = prompt.content.eula.sha256
+                rec.update(self._declared_keys(m, prompt.content))
                 self.installs.put(m.domain, rec)
             return rec
+
+    def _declared_keys(self, m: Manifest, content: ConsentContent) -> dict:
+        """The two optional record keys of [CXC-PC-V03-STORES-COMPAT] installs-json:
+        ``capabilities`` (sorted) and ``warning_digests``, each omitted when empty."""
+        d = self._declared_of(m, content)
+        return {k: v for k, v in d.items() if v}
 
     def _place_code(self, source, domain: str, sha256: str) -> Path:
         """Copy (directory) or unpack (wheel, zipfile only) into a staging dir,
@@ -549,16 +774,28 @@ class PluginManager:
                                     f"package {top!r} under {p}")
 
     # ---- config ----------------------------------------------------------- #
-    def configure(self, domain: str, config: Any) -> None:
-        self._check("configure", domain)
-        self.configs.put(domain, config)
+    def configure(self, domain: str, config: Any, *, operator: "str | None" = None) -> None:
+        """Store ``config``. (0.3) Like every state-changing operation it appends
+        one ``configure`` entry BEFORE the store write, and takes no consent gate
+        ([CXC-PC-V03-LIFECYCLE-RECORD-WRITE] (1); [CXC-PC-V03-CONSENT-TRIGGERS] (2));
+        the entry records THAT the config changed, never what it became."""
+        self._check_operator(operator)
+        with self._lock(domain):
+            was = self._check("configure", domain)
+            rec = self.installs.get(domain)
+            seq = self._event("configure", domain, was, was, rec["version"],
+                              rec["manifest_sha256"], operator=operator)
+            with self._write_ahead(seq, domain, was, was, rec["version"],
+                                   rec["manifest_sha256"], operator):
+                self.configs.put(domain, config)
 
     # ---- enable / disable ------------------------------------------------- #
-    def enable(self, domain: str) -> str:
+    def enable(self, domain: str, *, operator: "str | None" = None) -> str:
+        self._check_operator(operator)
         with self._lock(domain):
-            return self._enable(domain)
+            return self._enable(domain, operator)
 
-    def _enable(self, domain: str) -> str:
+    def _enable(self, domain: str, operator: "str | None" = None) -> str:
         was = self._check("enable", domain)
         rec = self.installs.get(domain)
         level = self.actual_level(rec["manifest"], domain,
@@ -604,9 +841,9 @@ class PluginManager:
         rec["runs_as"] = level
         try:   # (0.2) the SAME undo covers the event append and the snapshot write
             seq = self._event("enable", domain, was, "enabled", rec["version"],
-                              rec["manifest_sha256"])
+                              rec["manifest_sha256"], operator=operator)
             with self._write_ahead(seq, domain, was, "enabled", rec["version"],
-                                   rec["manifest_sha256"]):
+                                   rec["manifest_sha256"], operator):
                 rec["event_seq"] = seq
                 self.installs.put(domain, rec)
         except BaseException:
@@ -670,14 +907,15 @@ class PluginManager:
                     if code_root in sys.path:
                         sys.path.remove(code_root)
 
-    def disable(self, domain: str) -> str:
+    def disable(self, domain: str, *, operator: "str | None" = None) -> str:
+        self._check_operator(operator)
         with self._lock(domain):
             was = self._check("disable", domain)
             rec = self.installs.get(domain)
             seq = self._event("disable", domain, was, "disabled", rec["version"],
-                              rec["manifest_sha256"])
+                              rec["manifest_sha256"], operator=operator)
             with self._write_ahead(seq, domain, was, "disabled", rec["version"],
-                                   rec["manifest_sha256"]):
+                                   rec["manifest_sha256"], operator):
                 self._stop(domain)
                 rec["state"] = "disabled"
                 rec["event_seq"] = seq
@@ -690,25 +928,37 @@ class PluginManager:
 
     # ---- upgrade (MANUAL only) -------------------------------------------- #
     def upgrade(self, source, *, consented_sha256: str, operator: "str | None",
-                accepted: bool, consented_eula_sha256: "str | None" = None) -> dict:
+                accepted: bool, consented_eula_sha256: "str | None" = None,
+                acknowledged_warnings: "dict[str, str] | None" = None) -> dict:
+        self._check_operator(operator)
         with self._lock(self._peek_domain(source)):
             prompt = self._fresh("upgrade", source, consented_sha256)
-            self._check_eula(prompt, consented_eula_sha256, "upgrade")
+            if accepted:      # rulings r27 A2
+                self._check_eula(prompt, consented_eula_sha256, "upgrade")
             m = prompt.manifest
             old = self.installs.get(m.domain)
             was = old["state"]
             eula = prompt.content.eula
-            # [CXC-PC-V02-EULA-RECONSENT]: a new EULA digest that differs from the
-            # consented one is a second, independent trigger; the gate runs ONCE
-            eula_changed = eula is not None and eula.sha256 != old.get("eula_sha256")
+            # [CXC-PC-V03-CONSENT-TRIGGERS] rule (1): the gate runs ONCE, for a
+            # widening, a changed EULA ([CXC-PC-V02-EULA-RECONSENT]) or a new or
+            # changed capability or warning ([CXC-PC-V03-DECLARATION-CHANGE-PREDICATE])
+            needs_gate = self._upgrade_gate_needed(old, m, prompt.content, prompt.runs_as)
+            acks = self._check_acks(prompt, acknowledged_warnings, accepted, "upgrade",
+                                    needs_gate)
             record = None
-            if eula_changed or upgrade_widens(old["granted"], prompt.content.granted,
-                                              old["runs_as"], prompt.runs_as):
-                record = self._gate(prompt, operator, accepted)  # refused: no change
+            if needs_gate:
+                record = self._gate(prompt, operator, accepted, acks)  # refused: no change
+            elif not accepted:
+                # [CXC-PC-V03-REFUSE-ALWAYS-STOPS] (DEFECT-COMPOSE-PLUGINS-UPGRADE-THAT-
+                # WIDENS-3E963B): no gate ran, so the operator's own refusal governs; it
+                # precedes the write-ahead append and the stop of the running plug-in
+                self._decline(prompt, operator, None)
+                raise OperatorDeclined(f"upgrade of '{m.domain}' {m.version} DECLINED by "
+                                       "the operator; nothing changed")
             seq = self._event("upgrade", m.domain, was, "installed", m.version,
-                              prompt.manifest_sha256, recorded=record)
+                              prompt.manifest_sha256, recorded=record, operator=operator)
             with self._write_ahead(seq, m.domain, was, "installed", m.version,
-                                   prompt.manifest_sha256):
+                                   prompt.manifest_sha256, operator):
                 if was == "enabled":
                     self._stop(m.domain)
                 path = self._place_code(source, m.domain, prompt.manifest_sha256)
@@ -721,20 +971,121 @@ class PluginManager:
                     rec["eula_sha256"] = eula.sha256
                 else:                        # not merged over the old record
                     rec.pop("eula_sha256", None)
+                for k in ("capabilities", "warning_digests"):   # likewise (0.3)
+                    rec.pop(k, None)
+                rec.update(self._declared_keys(m, prompt.content))
                 self.installs.put(m.domain, rec)   # stored config is KEPT
             if was == "enabled":
-                self.enable(m.domain)            # re-validated; invalid config parks
+                self.enable(m.domain, operator=operator)  # re-validated; invalid config parks
             return self.installs.get(m.domain)
 
     # ---- uninstall -------------------------------------------------------- #
-    def uninstall(self, domain: str) -> dict:
+    def _data_folder(self, domain: str) -> Path:
+        d = self.host.data_dir(domain)
+        if not isinstance(d, (str, os.PathLike)):
+            raise PluginContractRefusal(f"uninstall REFUSED: the host's data_dir for "
+                                        f"{domain!r} is {type(d).__name__}, not a path")
+        return Path(d)
+
+    def _data_preflight(self, domain: str, rec: dict, delete_data: bool) -> str:
+        """[CXC-PC-V03-UNINSTALL-DATA-CHOICE] rule (4): the ``data`` value of the
+        entry (``kept``, ``deleted`` or ``none``), decided BEFORE the log entry
+        and any side effect. ``delete`` is refused (the whole uninstall with it,
+        nothing changed), naming the folder and the reason, when the folder is a
+        symlink, has a symlink among its components below the state root, is not
+        strictly inside the real state root, is not a directory, or is or
+        contains the install root, the config store, ``installs.json``,
+        ``installs.jsonl``, ``consent.jsonl`` or this plug-in's installed code."""
+        folder = self._data_folder(domain)
+        if not os.path.lexists(folder):
+            return "none"
+        if not delete_data:
+            return "kept"
+
+        def refuse(why: str):
+            raise PluginContractRefusal(
+                f"uninstall REFUSED: the data folder {str(folder)!r} of {domain!r} cannot be "
+                f"deleted: {why}; nothing changed")
+        state_root = Path(os.path.abspath(self.host.state_root))
+        lexical = Path(os.path.abspath(folder))
+        try:
+            rel = lexical.relative_to(state_root)
+        except ValueError:
+            refuse("it is not inside the host state root")
+        if rel == Path("."):
+            refuse("it is the host state root itself")
+        walk = state_root
+        for part in rel.parts:              # every component BELOW the state root
+            walk = walk / part
+            if os.path.islink(walk):
+                refuse(f"{str(walk)!r} is a symlink")
+        real, real_root = Path(os.path.realpath(folder)), Path(os.path.realpath(state_root))
+        if real == real_root or real_root not in real.parents:
+            refuse("its real path is not strictly inside the real state root")
+        if not os.path.isdir(real):
+            refuse("it is not a directory")
+        # [CXC-PC-V03-RULING-DATA-DELETE-SCOPE]: the folder may not be, contain or lie
+        # inside the install root, the config store or a state file, or be, contain or
+        # lie inside the data folder of ANY OTHER domain the host knows
+        def related(a: Path, b: Path) -> bool:
+            return a == b or a in b.parents or b in a.parents
+        for what, p in (("the install root", self.host.install_root),
+                        ("the config store", self.configs.root),
+                        ("installs.json", self.installs.path),
+                        ("installs.jsonl", self.install_log.path),
+                        ("consent.jsonl", self.consent.path),
+                        ("this plug-in's installed code", Path(rec["path"]))):
+            if related(real, Path(os.path.realpath(p))):
+                refuse(f"it is, contains, or lies inside {what}")
+        # the parent of every plug-in's default data folder (a folder that CONTAINS it
+        # would take every plug-in's data with it, known or not)
+        data_root = Path(os.path.realpath(Path(real_root) / "data"))
+        if real == data_root or real in data_root.parents:
+            refuse("it is, or contains, the state root's data folder (the parent of "
+                   "every plug-in's data)")
+        known = set(self.installs.domains()) | {e["domain"] for e in self.install_log.events()}
+        for other in sorted(known - {domain}):
+            try:
+                od = Path(os.path.realpath(self._data_folder(other)))
+            except Exception:                        # noqa: BLE001 - a hook that fails
+                refuse(f"the host's data_dir for the other plug-in {other!r} cannot be "
+                       "read, so the folder cannot be shown to be separate from it")
+            if related(real, od):
+                refuse(f"it is, contains, or lies inside the data folder of the other "
+                       f"plug-in {other!r}")
+        return "deleted"
+
+    def _stage_data(self, domain: str, seq: int) -> Path:
+        """[CXC-PC-V03-RULING-DATA-DELETE-ORDER] step 2: rename the data folder,
+        atomically and in place, to ``<state_root>/data/.deleting-<domain>-<seq>``."""
+        folder = self._data_folder(domain)
+        parent = Path(self.host.state_root) / "data"
+        parent.mkdir(parents=True, exist_ok=True)
+        staging = parent / f".deleting-{domain}-{seq}"
+        os.rename(folder, staging)
+        return staging
+
+    def uninstall(self, domain: str, *, delete_data: bool = False,
+                  operator: "str | None" = None) -> dict:
+        """Uninstall. (0.3) ``delete_data`` (default False: keep) also removes the
+        plug-in's data folder ``Host.data_dir(domain)`` and nothing else; the
+        choice is recorded as the entry's ``data`` key. No consent gate."""
+        self._check_operator(operator)
         with self._lock(domain):
             was = self._check("uninstall", domain)
             rec = self.installs.get(domain)
+            data = self._data_preflight(domain, rec, bool(delete_data))   # refuses first
             seq = self._event("uninstall", domain, was, "uninstalled", rec["version"],
-                              rec["manifest_sha256"])
+                              rec["manifest_sha256"], operator=operator, data=data)
+            staging = None
             with self._write_ahead(seq, domain, was, "uninstalled", rec["version"],
-                                   rec["manifest_sha256"]):
+                                   rec["manifest_sha256"], operator):
+                if data == "deleted":
+                    # step 1 again (the folder may have changed since), then step 2: a
+                    # failure here aborts with nothing else changed (the plug-in is
+                    # not even stopped yet)
+                    if self._data_preflight(domain, rec, True) == "deleted":
+                        staging = self._stage_data(domain, seq)
                 self._stop(domain)
                 bus = self.host.bus()
                 if bus is not None:
@@ -753,6 +1104,14 @@ class PluginManager:
                                            "uninstalled_at": _now(),
                                            "last_version": rec["version"],
                                            "event_seq": seq})
+            if staging is not None:
+                # step 4: the uninstall has already succeeded; a leftover staging
+                # folder is reported by install_log_findings() as `staged-data-left`.
+                # rmtree never follows a link found inside the folder.
+                try:
+                    shutil.rmtree(staging)
+                except Exception:                    # noqa: BLE001 - reported, not raised
+                    pass
             return self.installs.get(domain)
 
     def close(self) -> None:

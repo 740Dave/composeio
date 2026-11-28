@@ -4,13 +4,17 @@ Members: the consent GATE, the AUTH hook ([CXC-PC-UI-HOST-HOOKS]), the install
 root, the chosen isolation level (>= the plug-in's floor,
 [CXC-PC-HOST-ISOLATION-CHOICE]), the bus the plug-ins run on (optional,
 [CXC-PC-RULE-BUS-OPTIONAL]), the status sink, its own section's validator and
-renderer ([CXC-PC-HOST-SECTIONS]) and ``extra_panels``. Run/stop go through the
+renderer ([CXC-PC-HOST-SECTIONS]) and ``extra_panels``. Contract 0.3 adds two
+OPTIONAL members, each with a base-class default so a host written against 0.2
+runs unchanged: ``policy`` ([CXC-PC-V03-HOST-POLICY-HOOK]) and ``data_dir``
+([CXC-PC-V03-UNINSTALL-DATA-CHOICE]). Run/stop go through the
 library's runtimes (in-process, or the subprocess runner) at the level the host
 chose. The host's name is checked against the host-name rule at construction.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import copy
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
@@ -49,6 +53,43 @@ class Panel:
     slug: str
     title: str
     render: Callable[[dict, str], str]
+
+
+@dataclass(frozen=True)
+class PolicyView:
+    """What the host's ``policy`` hook sees ([CXC-PC-V03-HOST-POLICY-HOOK] (1)):
+    read-only, with a DEEP COPY of the manifest so the hook cannot change it."""
+
+    domain: str
+    version: str
+    capabilities: "tuple[str, ...]"
+    manifest: dict
+
+
+@dataclass(frozen=True)
+class HostWarning:
+    """One host-required warning, under the grammar of [CXC-PC-V03-WARNINGS]
+    (a plain mapping with the same three keys is accepted too)."""
+
+    id: str
+    title: str
+    text: str
+
+
+@dataclass(frozen=True)
+class HostPolicy:
+    """What ``Host.policy`` returns: ``warnings`` (host warnings, shown after
+    the plug-in's, each acknowledged on its own) and ``refuse`` (a one-line
+    string that stops the install or upgrade, or None)."""
+
+    warnings: "tuple[HostWarning | dict, ...]" = field(default=())
+    refuse: "str | None" = None
+
+
+def policy_view(manifest_data: dict) -> PolicyView:
+    caps = tuple(manifest_data.get("capabilities", ()))
+    return PolicyView(domain=manifest_data["domain"], version=manifest_data["version"],
+                      capabilities=caps, manifest=copy.deepcopy(manifest_data))
 
 
 class Host:
@@ -117,3 +158,18 @@ class Host:
 
     def extra_panels(self) -> "list[Panel]":
         return []
+
+    # ---- (0.3) the two optional members ----------------------------------- #
+    def policy(self, view: PolicyView) -> HostPolicy:
+        """[CXC-PC-V03-HOST-POLICY-HOOK]: host-required warnings keyed on the
+        declared capabilities, and an optional refusal by policy. MUST be free
+        of side effects: the library calls it at prepare and again at install
+        or upgrade. Default: no warnings and no refusal."""
+        return HostPolicy()
+
+    def data_dir(self, domain: str) -> Path:
+        """[CXC-PC-V03-UNINSTALL-DATA-CHOICE] / [CXC-PC-V03-RULING-DATA-FOLDER]:
+        the plug-in's data folder, ``<state_root>/data/<domain>`` by default. The
+        library creates, reads and writes nothing in it; it only removes it, at
+        uninstall with ``delete_data``, after a path-safety preflight."""
+        return self.state_root / "data" / domain
