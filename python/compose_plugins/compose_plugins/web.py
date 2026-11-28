@@ -55,8 +55,8 @@ from .lifecycle import ConsentDenied, ConsentPrompt, PluginManager
 from .manifest import Manifest
 from .version import HOST_CONTRACT
 
-#: THE auto-upgrade switch ([CXC-PC-LIFECYCLE-UPGRADE]; pending DSD
-#: dsd-1a215cd8523). Disabled, no behaviour: nothing auto-upgrades in v0.1.
+#: THE auto-upgrade switch ([CXC-PC-LIFECYCLE-UPGRADE]; the decision on
+#: whether to offer it is still pending). Disabled, no behaviour: nothing auto-upgrades in v0.1.
 #: To HIDE it, delete the single line in ``_plugin_row`` that appends it.
 AUTO_UPGRADE_SWITCH = ('<label class="auto-upgrade"><input type="checkbox" '
                        'name="auto_upgrade" disabled> auto-upgrade arrives with '
@@ -316,7 +316,7 @@ class PluginManagerApp:
         cells = [f"<a href='{e(prefix)}/plugin/{e(quote(domain))}'>{e(domain)}</a>",
                  e(str(rec.get("version", rec.get("last_version", "")))),
                  e(self.manager.state(domain)), e(self.manager.status(domain))]
-        cells.append(AUTO_UPGRADE_SWITCH)   # dsd-1a215cd8523: delete this line to hide it
+        cells.append(AUTO_UPGRADE_SWITCH)   # the auto-upgrade switch is pending a decision: delete this line to hide it
         return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
 
     @staticmethod
