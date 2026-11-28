@@ -346,6 +346,13 @@ class PluginManagerApp:
         import json
         cfg = e(json.dumps(m.configs.get(domain)))
         may_not_embed = "true" if (rec.get("manifest") or {}).get("may_not_embed") is True else "false"
+        ui = (rec.get("manifest") or {}).get("ui")
+        if isinstance(ui, dict):
+            ui_text = "; ".join(
+                f"{k}: {json.dumps(ui[k])}" if k in ui else f"{k}: none declared"
+                for k in ("port_arg", "ui_path", "health_path"))
+        else:
+            ui_text = "none declared"
 
         def button(op: str, label: str) -> str:
             return (f"<form method='post' action='{base}/{op}'>{self._csrf_input(csrf)}"
@@ -354,6 +361,8 @@ class PluginManagerApp:
                 f"runs as: {e(str(rec.get('runs_as', '')))}</p>"
                 # (0.4) [CXC-PC-V04-MAY-NOT-EMBED] rule (7): shown, never verified
                 f"<p class='may-not-embed'>may not embed: {e(may_not_embed)}</p>"
+                # (0.5) [CXC-PC-V05-UI] rule (11): the declared ui, shown, never verified
+                f"<p class='ui'>ui: {e(ui_text)}</p>"
                 + button("enable", "enable") + button("disable", "disable")
                 + button("uninstall/prepare", "uninstall")
                 + f"<form method='post' action='{base}/configure'>{self._csrf_input(csrf)}"

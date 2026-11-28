@@ -36,6 +36,7 @@ plug-in ([CXC-PC-MANIFEST-FILE] rule).
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
 from dataclasses import dataclass, field
@@ -56,7 +57,7 @@ REQUIRED_FIELDS = ("contract", "domain", "name", "version", "description",
                    "documentation", "requirements", "run", "hosts")
 OPTIONAL_FIELDS = ("issue_tracker", "codeowners", "isolation_floor", "bus",
                    "standard_questions", "permissions", "license", "eula",
-                   "capabilities", "warnings", "may_not_embed")
+                   "capabilities", "warnings", "may_not_embed", "ui")
 #: [CXC-PC-V02-VERSION-0-2] rule (3): fields defined from contract 0.2. A
 #: manifest is read by the contract it STATES, so one that states an earlier
 #: contract and carries any of these is refused naming the key.
@@ -67,6 +68,14 @@ FIELDS_FROM_0_3 = ("capabilities", "warnings")
 #: [CXC-PC-V04-MAY-NOT-EMBED] rule (3): the one field defined from contract 0.4,
 #: read by the contract the manifest STATES, like the 0.2 and 0.3 fields above
 FIELDS_FROM_0_4 = ("may_not_embed",)
+#: [CXC-PC-V05-UI] rule (3): the one field defined from contract 0.5, read by the
+#: contract the manifest STATES, like the fields above
+FIELDS_FROM_0_5 = ("ui",)
+#: [CXC-PC-V05-UI] rule (5): the only keys inside ``ui``, required first
+UI_REQUIRED_KEYS = ("port_arg", "ui_path")
+UI_KEYS = ("port_arg", "ui_path", "health_path")
+#: [CXC-PC-V05-UI] rule (6): the literal placeholder a ``port_arg`` must contain
+UI_PORT_PLACEHOLDER = "{port}"
 #: [CXC-PC-V03-CAPABILITIES] rule (2) and [CXC-PC-V03-WARNINGS] rules (2) to (5)
 CAPABILITIES_MAX = 16
 WARNINGS_MAX = 8
@@ -499,6 +508,16 @@ class Manifest:
         return self.data.get("may_not_embed", False) is True
 
     @property
+    def ui(self) -> "dict | None":
+        """(0.5) The declared ``ui`` object as authored (a list stays a list, a
+        string stays a string; nothing tokenised, no defaults filled in), as a
+        copy that cannot change the manifest; None when the field is absent.
+        Recorded and exposed, never verified ([CXC-PC-V05-UI] rule (11))."""
+        if "ui" not in self.data:
+            return None
+        return copy.deepcopy(self.data["ui"])
+
+    @property
     def warnings(self) -> "tuple[dict, ...]":
         """The plug-in's declared warnings ``{id, title, text}``; () when none."""
         return tuple(self.data.get("warnings", ()))
@@ -607,6 +626,14 @@ def validate_manifest(manifest: Any, *, host: str,
     for key in FIELDS_FROM_0_4:
         if key in manifest and not from_0_4:
             refuse(key, f"defined from contract 0.4; this manifest states contract "
+                        f"{stated!r}, which does not define it (a manifest is read by "
+                        "the contract it states)")
+
+    # (0.5) [CXC-PC-V05-UI] rule (3): the same reading for the 0.5 key
+    from_0_5 = parse_contract(stated) >= (0, 5) if stated is not None else False
+    for key in FIELDS_FROM_0_5:
+        if key in manifest and not from_0_5:
+            refuse(key, f"defined from contract 0.5; this manifest states contract "
                         f"{stated!r}, which does not define it (a manifest is read by "
                         "the contract it states)")
 
@@ -784,6 +811,13 @@ def validate_manifest(manifest: Any, *, host: str,
         if not isinstance(v, bool):
             refuse("may_not_embed", f"{v!r} must be a JSON boolean (true or false)")
 
+    # (0.5) [CXC-PC-V05-UI] rules (1) to (8)
+    ui_valid = False
+    if "ui" in manifest and from_0_5:
+        before = len(out)
+        _validate_ui(manifest["ui"], refuse)
+        ui_valid = len(out) == before
+
     if "hosts" in manifest:
         v = manifest["hosts"]
         if not isinstance(v, dict):
@@ -803,11 +837,77 @@ def validate_manifest(manifest: Any, *, host: str,
                 field = f"hosts.{host}" + (f".{r.field}" if r.field else "")
                 refuse(field, r.message)
             # every other host's section, and unknown host keys: IGNORED
+            # (0.5) [CXC-PC-V05-HOST-SECTION-AGREEMENT]: the installing host's
+            # OWN section is compared with the core ui; no other section is read
+            if ui_valid and isinstance(v[host], dict):
+                _check_ui_agreement(manifest["ui"], host, v[host], refuse)
 
     if out:
         raise ManifestRefused(out)
     advisories = config_advisories(manifest.get("config_schema")) if from_0_3 else ()
     return Manifest(data=manifest, advisories=advisories)
+
+
+def ui_port_arg_tokens(value: Any) -> "list[str] | None":
+    """[CXC-PC-V05-UI] rule (6): the argv tokens of a ``port_arg`` value, or None
+    when the value is neither a string nor a list. A string splits on runs of
+    space and tab with no quote or escape processing; a list is its elements."""
+    if isinstance(value, str):
+        return re.findall(r"[^ \t]+", value)
+    if isinstance(value, list):
+        return list(value)
+    return None
+
+
+def _validate_ui(ui: Any, refuse) -> None:
+    """[CXC-PC-V05-UI] rules (2) and (4) to (8): the shape of ``ui``."""
+    if not isinstance(ui, dict):
+        refuse("ui", f"{ui!r} must be an object {{port_arg, ui_path, health_path}}")
+        return
+    for key in ui:
+        if key not in UI_KEYS:
+            refuse(f"ui.{key}", f"unknown key {key!r} in ui (the keys are "
+                                f"{', '.join(UI_KEYS)}; names are case-sensitive)")
+    if "port_arg" not in ui:
+        refuse("ui.port_arg", "required in ui")
+    else:
+        pa = ui["port_arg"]
+        tokens = ui_port_arg_tokens(pa)
+        if tokens is None:
+            refuse("ui.port_arg", f"{pa!r} must be a string or a list of strings")
+        elif isinstance(pa, list) and any(not isinstance(t, str) or not t for t in tokens):
+            refuse("ui.port_arg", f"{pa!r} must be a list of non-empty strings")
+        elif not tokens:
+            refuse("ui.port_arg", f"{pa!r} must hold at least one token")
+        elif not any(UI_PORT_PLACEHOLDER in t for t in tokens):
+            refuse("ui.port_arg", f"{pa!r} must contain the literal placeholder "
+                                  f"{UI_PORT_PLACEHOLDER} in some token")
+    for key, needed in (("ui_path", True), ("health_path", False)):
+        if key not in ui:
+            if needed:
+                refuse(f"ui.{key}", "required in ui")
+            continue
+        val = ui[key]
+        if not isinstance(val, str) or not val.startswith("/"):
+            refuse(f"ui.{key}", f"{val!r} must be a string starting with '/'")
+
+
+def _check_ui_agreement(ui: dict, host: str, section: dict, refuse) -> None:
+    """[CXC-PC-V05-HOST-SECTION-AGREEMENT]: for each of the three keys that the
+    installing host's own section holds at its top level and the core ``ui``
+    also holds, the values must agree. ``port_arg`` agrees by token sequence."""
+    for key in UI_KEYS:
+        if key not in ui or key not in section:
+            continue
+        if key == "port_arg":
+            same = ui_port_arg_tokens(ui[key]) == ui_port_arg_tokens(section[key])
+        else:
+            same = ui[key] == section[key]
+        if not same:
+            refuse(f"hosts.{host}.{key}",
+                   f"differs from ui.{key} (host {host}: {section[key]!r}, ui: "
+                   f"{ui[key]!r}); the core ui is the single source, so a host "
+                   f"section that repeats {key} must say the same")
 
 
 def _is_exact_topic(ns: str) -> bool:
@@ -1209,13 +1309,16 @@ def config_advisories(config_schema: Any) -> "tuple[Advisory, ...]":
 #: (a manifest is read by the contract it states). The 0.1 file is
 #: byte-identical to compose-plugins 0.1.0's.
 SCHEMA_RESOURCES = {"0.1": "manifest-0.1.schema.json", "0.2": "manifest-0.2.schema.json",
-                    "0.3": "manifest-0.3.schema.json", "0.4": "manifest-0.4.schema.json"}
+                    "0.3": "manifest-0.3.schema.json", "0.4": "manifest-0.4.schema.json",
+                    "0.5": "manifest-0.5.schema.json"}
 #: the schema of the contract this library implements
 SCHEMA_RESOURCE = SCHEMA_RESOURCES[HOST_CONTRACT]
 #: the fields each shipped schema carries beyond contract 0.1's
 _SCHEMA_FIELDS_FROM = {"0.1": (), "0.2": FIELDS_FROM_0_2,
                        "0.3": FIELDS_FROM_0_2 + FIELDS_FROM_0_3,
-                       "0.4": FIELDS_FROM_0_2 + FIELDS_FROM_0_3 + FIELDS_FROM_0_4}
+                       "0.4": FIELDS_FROM_0_2 + FIELDS_FROM_0_3 + FIELDS_FROM_0_4,
+                       "0.5": FIELDS_FROM_0_2 + FIELDS_FROM_0_3 + FIELDS_FROM_0_4
+                       + FIELDS_FROM_0_5}
 
 #: the rules a JSON Schema cannot express; the validator alone enforces them
 SCHEMA_INEXPRESSIBLE = (
@@ -1258,16 +1361,24 @@ SCHEMA_INEXPRESSIBLE = (
     "may_not_embed is defined from contract 0.4: a manifest that states an "
     "earlier contract and carries it is refused naming the key (a cross-field "
     "rule)",
+    # ---- (0.5) the rules below are in the 0.5 schema only ----
+    "ui is defined from contract 0.5: a manifest that states an earlier contract "
+    "and carries it is refused naming the key (a cross-field rule); a port_arg "
+    "list must hold a {port} placeholder in at least one element, and a port_arg "
+    "string is split into tokens on spaces and tabs; and a value that a host "
+    "section repeats from ui must be the same (a port_arg by token sequence), "
+    "which is checked against the installing host's own section only",
 )
 
 
 #: how many SCHEMA_INEXPRESSIBLE entries each contract's schema lists
-_INEXPRESSIBLE_COUNT = {"0.1": 8, "0.2": 11, "0.3": len(SCHEMA_INEXPRESSIBLE) - 1,
-                        "0.4": len(SCHEMA_INEXPRESSIBLE)}
+_INEXPRESSIBLE_COUNT = {"0.1": 8, "0.2": 11, "0.3": len(SCHEMA_INEXPRESSIBLE) - 2,
+                        "0.4": len(SCHEMA_INEXPRESSIBLE) - 1,
+                        "0.5": len(SCHEMA_INEXPRESSIBLE)}
 
 
 def build_schema(contract: str = HOST_CONTRACT) -> dict:
-    """The manifest JSON Schema of ``contract`` ("0.1" to "0.4"), from
+    """The manifest JSON Schema of ``contract`` ("0.1" to "0.5"), from
     :data:`PATTERNS` and the field tuples. The 0.1 schema is exactly the one
     compose-plugins 0.1.0 shipped."""
     if contract not in SCHEMA_RESOURCES:
@@ -1360,7 +1471,17 @@ def build_schema(contract: str = HOST_CONTRACT) -> dict:
                                                    maxLength=WARNING_TITLE_MAX),
                                       "text": pat("warning_text",
                                                   maxLength=WARNING_TEXT_MAX)}}},
-           "may_not_embed": {"type": "boolean"}}
+           "may_not_embed": {"type": "boolean"},
+           "ui": {"type": "object", "additionalProperties": False,
+                  "required": list(UI_REQUIRED_KEYS),
+                  "properties": {
+                      "port_arg": {"oneOf": [
+                          {"type": "string", "pattern": r"\{port\}"},
+                          {"type": "array", "minItems": 1,
+                           "items": {"type": "string", "minLength": 1},
+                           "contains": {"type": "string", "pattern": r"\{port\}"}}]},
+                      "ui_path": {"type": "string", "pattern": "^/"},
+                      "health_path": {"type": "string", "pattern": "^/"}}}}
     if extra_fields:
         # after standard_questions, as the 0.2 schema has always placed them
         props = {}
@@ -1418,7 +1539,7 @@ def schema_for(manifest: Any) -> dict:
 __all__ = [
     "BUS_TYPES_ALLOWED", "BUS_TYPES_RESERVED", "CORE_FIELDS", "GENERATED_FIELDS",
     "HA_OTHER_NAMES_RESERVED", "HA_RESERVED_KEYS", "HOST_PROVIDED_PACKAGES",
-    "FIELDS_FROM_0_2", "FIELDS_FROM_0_3", "FIELDS_FROM_0_4", "Advisory", "config_advisories", "warning_problem",
+    "FIELDS_FROM_0_2", "FIELDS_FROM_0_3", "FIELDS_FROM_0_4", "FIELDS_FROM_0_5", "UI_KEYS", "ui_port_arg_tokens", "Advisory", "config_advisories", "warning_problem",
     "name_tokens", "GRANT_NAME_TOKENS", "GRANT_FORMATS", "CAPABILITY_AGENT_MESSAGING",
     "CAPABILITIES_MAX", "WARNINGS_MAX", "WARNING_KEYS", "LICENSE_MAX_CHARS", "LICENSE_RESERVED_WORDS", "license_problem",
     "Manifest", "NO_PACKAGE", "OPTIONAL_FIELDS", "OTHER_RESERVED_KEYS",

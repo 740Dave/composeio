@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.5.0 (not uploaded)
+
+Implements the Shared Plug-in Contract v0.5 (ComposeIO spec 95, section 21,
+`[CXC-PC-V05-BASIS]`; base: compose-plugins 0.4.0, composeio main 028cb64). Contract 0.5 is
+an additive MINOR over 0.4 that adds ONE optional manifest field, `ui`, and changes nothing
+else. `HOST_CONTRACT` is `"0.5"`: the library reads manifests that state 0.1, 0.2, 0.3, 0.4
+or 0.5 and refuses a newer MINOR (`"0.6"`) naming both versions. A 0.4 library refuses a 0.5
+manifest, so a plug-in that declares a UI is never installed where the declaration would be
+ignored.
+
+### Added
+
+- **`ui`**, an optional top-level object in which a plug-in says once, for every host, how
+  its UI is reached. It holds `port_arg` (required: the command-line words a host adds when
+  it starts the plug-in's UI, as a string split on spaces and tabs with no quote handling,
+  or as a non-empty list of non-empty strings; at least one word must contain the literal
+  `{port}`, which the host replaces with the port it assigns), `ui_path` (required: a path
+  that starts with `/`) and `health_path` (optional: a path that starts with `/`). Any other
+  key inside `ui` is refused. A host builds the address as `http://127.0.0.1:{port}{ui_path}`.
+  The field is valid only in a manifest that states `contract: "0.5"`; a "0.1" to "0.4"
+  manifest that carries it is refused naming `ui` and "defined from contract 0.5". Every
+  refusal names the field, for example `ui.port_arg`. The library records and exposes the
+  value (`Manifest.ui`, a copy as the author wrote it, or `None` when absent; the web manager
+  shows it on the installed plug-in's page) and never starts the UI or checks that it
+  answers. It is not a grant: it adds nothing to the granted set or the consent content,
+  and `manifest_sha256` stays the digest of the shipped bytes.
+- **Agreement with the host's own section.** If the installing host's own section
+  (`hosts.<name>`, the one passed to that host's validator) repeats `port_arg`, `ui_path` or
+  `health_path` from `ui` with a different value, the manifest is refused, naming the field
+  (`hosts.<name>.<key>`) and the host. The same value is accepted, and a `port_arg` written
+  as a string and as a list agrees when the words are the same. Only the installing host's
+  own section is compared; another host's section is not read.
+- **`manifest-0.5.schema.json`**, reporting `x-compose-plugins-contract: "0.5"`: the 0.4
+  schema plus the optional `ui` object. The 0.1 to 0.4 schema files are byte-identical to the
+  ones compose-plugins 0.4.0 shipped.
+- `FIELDS_FROM_0_5`, `UI_KEYS` and `ui_port_arg_tokens` (in `compose_plugins.manifest`).
+
+### Changed
+
+- The 0.3 and 0.4 features (`capabilities`, `warnings`, the grant-free config advisory, the
+  host policy hook, and `may_not_embed`) apply to a manifest that states that contract or a
+  later one, as the 0.3 freeze rule says. `may_not_embed` may now sit beside `ui`: when it is
+  `true` a host opens the declared UI in a separate window.
+- An upgrade whose only change in the manifest (besides `version` and `contract`) is `ui`
+  calls no consent gate and writes no consent record: the port is on the loopback address and
+  the host assigns it. An upgrade that also widens a grant is gated by that other change.
+- Conformance script: the negative control for a newer MINOR now sends "0.6" (the host's
+  MINOR plus one), so a 0.5 host is not sent a manifest it accepts.
+
+### Compatibility
+
+- Manifests that state 0.1 to 0.4 validate, hash and install exactly as under 0.4.0: the
+  same refusals naming the same fields, the same granted set, the same `manifest_sha256`. The
+  hello-world fixtures are unchanged, byte for byte.
+- The only 0.4.0 test assertions that no longer hold are the ones about the library's own
+  contract constant ("0.4"), about "0.5" being refused, the next-minor input of the
+  conformance negative control, the page footer's contract version, and the field-set pins
+  (which now have the one added field).
+
 ## 0.4.0 (not uploaded)
 
 Implements the Shared Plug-in Contract v0.4 (ComposeIO spec 95, section 20,

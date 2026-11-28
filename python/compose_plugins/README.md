@@ -1,10 +1,16 @@
 # compose-plugins
 
 The shared plug-in contract library for ComposeIO's ComposeServer and for
-Gnomon, implementing the Shared Plug-in Contract v0.4 (ComposeIO spec 95,
-`[SPEC:CXC-PLUGIN-CONTRACT]`, revision r24 plus its v0.2 delta plus the v0.3 and v0.4 deltas,
-sections 18 and 20). It is the layer a plug-in is INSTALLED and CONSENTED to, plus the shared
-manager that drives it. See `CHANGELOG.md` for what 0.4.0 changes and what was measured.
+Gnomon, implementing the Shared Plug-in Contract v0.5 (ComposeIO spec 95,
+`[SPEC:CXC-PLUGIN-CONTRACT]`, revision r24 plus its v0.2 delta plus the v0.3, v0.4 and v0.5 deltas,
+sections 18, 20 and 21). It is the layer a plug-in is INSTALLED and CONSENTED to, plus the shared
+manager that drives it. See `CHANGELOG.md` for what 0.5.0 changes and what was measured.
+
+Contract 0.5 is an additive MINOR over 0.4 that adds one optional manifest field, `ui` (an
+object with `port_arg`, `ui_path` and optional `health_path`; valid only in a manifest that
+states 0.5): the plug-in declares once, for every host, how its UI is reached. The library
+records and shows it and never starts or checks the UI; the installing host's own section may
+repeat a value only if it is the same; changing it in an upgrade asks for no consent.
 
 Contract 0.4 is an additive MINOR over 0.3 that adds one optional manifest field,
 `may_not_embed` (a boolean, default false; valid only in a manifest that states 0.4): when
@@ -42,7 +48,7 @@ that is not ComposeIO can use the library on its own.
 
 | module | what |
 |---|---|
-| `compose_plugins.manifest` | the v0.1 manifest validator (authoritative) and the shipped JSON Schemas, one per contract (`schema/manifest-0.1.schema.json` and `schema/manifest-0.2.schema.json`, both byte-identical to the compose-plugins 0.2.0 files, `schema/manifest-0.3.schema.json`, byte-identical to the compose-plugins 0.3.0 file, and `schema/manifest-0.4.schema.json`, frozen at the tag; `schema_for(manifest)` picks by the manifest's `contract`), generated from the validator's own patterns |
+| `compose_plugins.manifest` | the v0.1 manifest validator (authoritative) and the shipped JSON Schemas, one per contract (`schema/manifest-0.1.schema.json` and `schema/manifest-0.2.schema.json`, both byte-identical to the compose-plugins 0.2.0 files, `schema/manifest-0.3.schema.json`, byte-identical to the compose-plugins 0.3.0 file, and `schema/manifest-0.4.schema.json`, byte-identical to the compose-plugins 0.4.0 file, and `schema/manifest-0.5.schema.json`, frozen at the tag; `schema_for(manifest)` picks by the manifest's `contract`), generated from the validator's own patterns |
 | `compose_plugins.package` | reading `manifest.json` from a directory or a wheel WITHOUT executing anything, and the `manifest_sha256` rule (exact bytes, no canonicalization) |
 | `compose_plugins.version` | the contract version rule: a host accepts the same MAJOR and a MINOR at or below its own, and refuses anything newer, naming both versions |
 | `compose_plugins.consent` | consent content rendered from the manifest alone, the granted set, the widening rule, and the append-only consent-record store |

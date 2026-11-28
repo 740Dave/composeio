@@ -1,0 +1,632 @@
+"""Contract 0.5: the one optional manifest field ``ui``
+([CXC-PC-V05-UI], [CXC-PC-V05-HOST-SECTION-AGREEMENT], [CXC-PC-V05-EMBED-ATTACHES],
+[CXC-PC-V05-UI-NOT-A-CONSENT-TRIGGER], [CXC-PC-V05-VERSION-0-5],
+[CXC-PC-V05-READS-0-4-UNCHANGED], [CXC-PC-V05-MANIFEST-FROZEN-HOLDS] and their tests).
+
+One test function per test node of section 21 of spec 95, each named with the node's
+id. A test function checks every row of its table and fails (non-zero) if any row's
+outcome, named field or exposed value differs. Public names of the 0.5 library are
+imported INSIDE each test, so every test fails on its own against the 0.4 base rather
+than the whole file failing at collection.
+
+Reading of [CXC-PC-V05-HOST-SECTION-AGREEMENT] built here: the installing host
+compares ONLY ITS OWN host section (the one passed to its section validator) with the
+core ``ui``; a foreign host's section is not read.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+import socket
+import subprocess
+from importlib import resources
+from pathlib import Path
+
+import pytest
+
+from v03_helpers import D, consent_lines, do_install, do_upgrade, log_lines, make03, pkg, sha, snapshot
+from v02_helpers import web_app, wsgi
+
+import compose_plugins as _imported_package   # noqa: E402
+
+#: the library the tests actually import (an installed wheel, or this tree): the
+#: library search and the fixture digests inspect THAT package, never a fixed path
+LIB = Path(_imported_package.__file__).resolve().parent
+
+#: sha256 of every fixture file and every earlier schema file at the 0.4 base
+#: commit (028cb649), measured with `git show 028cb649:<path> | shasum -a 256`
+BASE_DIGESTS = {
+    "fixtures/__init__.py": "0684a6d166169b832bbdb927c5f32cf4b397776f77517c41fe003abc953329f0",
+    "fixtures/hello_world_eula/EULA.txt": "9bc1644fa4fe198412e0ef70f44646b00dd13ca5238b2fbf82b3c8494c34bf0b",
+    "fixtures/hello_world_eula/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "fixtures/hello_world_eula/hello_world/__init__.py": "ff9268322da22e54cfc8db1a01bd22b065d3a299b5b2d43f5c8073063b14c360",
+    "fixtures/hello_world_eula/hello_world/plugin.py": "f720ffa6f4526cd214e4fcdb05ed07b25fe1b16b33a47aae28b6fd3fa986d0df",
+    "fixtures/hello_world_eula/manifest.json": "18dbd0d33e92154f0482886bed5b61af462da61b8f0fde9f161ab337a7e1f56d",
+    "fixtures/hello_world_v1/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "fixtures/hello_world_v1/hello_world/__init__.py": "ff9268322da22e54cfc8db1a01bd22b065d3a299b5b2d43f5c8073063b14c360",
+    "fixtures/hello_world_v1/hello_world/plugin.py": "f720ffa6f4526cd214e4fcdb05ed07b25fe1b16b33a47aae28b6fd3fa986d0df",
+    "fixtures/hello_world_v1/manifest.json": "d877dec1a9863eca1007b81cb363841e6932fdd435437972106038e584d49b21",
+    "fixtures/hello_world_v2/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "fixtures/hello_world_v2/hello_world/__init__.py": "ff9268322da22e54cfc8db1a01bd22b065d3a299b5b2d43f5c8073063b14c360",
+    "fixtures/hello_world_v2/hello_world/plugin.py": "d9b67cedbf6e7ab75823a4eb31a2d8cc8d4d3cca9dcd242ab671af743677cdea",
+    "fixtures/hello_world_v2/manifest.json": "f57b34efb08ec25e0bd2530add1892045e2ae01f28207fa326ddda8e0dad5fe0",
+    "schema/__init__.py": "132d05a1ddf92fcbbb9af98e84200a22be995e48f78431b0885ab34c00a72ffc",
+    "schema/manifest-0.1.schema.json": "39a3bd09eab9f0d6dad2854ea5798bb60533dd8a98ef8243dd4a271cd6abd31a",
+    "schema/manifest-0.2.schema.json": "fad673171249745025a0fd4ea504509d49a6516c9ca7b2c999fe021cabecd5a9",
+    "schema/manifest-0.3.schema.json": "a6d1ef546cb225a4fa76a3b52589e1bff5ee6966130591616fe057524d798284",
+    "schema/manifest-0.4.schema.json": "2374bdf97372d96dedbd0bdbab80781ee42b366f759fcfeed7a0d466537b8708",
+}
+
+DEFINED_FROM_0_5 = "defined from contract 0.5"
+_ABSENT = object()
+A2 = {"port_arg": "--port {port}", "ui_path": "/"}
+
+
+def _validate(data: dict, host: str = "testhost", section_validator=None):
+    """The validator alone (no install), for the same manifest dict."""
+    from compose_plugins.manifest import NO_PACKAGE, validate_manifest
+    return validate_manifest(copy.deepcopy(data), host=host,
+                             section_validator=section_validator or (lambda s: []),
+                             package=NO_PACKAGE)
+
+
+def _outcome(call) -> "tuple[bool, str, list[str]]":
+    from compose_plugins.errors import ManifestRefused
+    try:
+        call()
+    except ManifestRefused as exc:
+        return False, str(exc), list(exc.fields)
+    return True, "", []
+
+
+def _shipped_manifest(src: Path) -> dict:
+    return json.loads((Path(src) / "manifest.json").read_text())
+
+
+def _fixture(tmp, name, contract="0.5", ui=_ABSENT, extra=None, hosts_edit=None):
+    from wave2_helpers import fixture_copy
+
+    def edit(d):
+        d["contract"] = contract
+        if ui is not _ABSENT:
+            d["ui"] = copy.deepcopy(ui)
+        d.update(copy.deepcopy(extra or {}))
+        if hosts_edit is not None:
+            hosts_edit(d["hosts"])
+    Path(tmp).mkdir(parents=True, exist_ok=True)
+    return fixture_copy(Path(tmp), "v1", edit=edit, name=name)
+
+
+# =========================================================================== #
+# [CXC-PC-V05-T-UI-FIELD]
+# =========================================================================== #
+def _with(base: dict, **kw) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in kw.items():
+        if v is _ABSENT:
+            out.pop(k, None)
+        else:
+            out[k] = v
+    return out
+
+
+PORT = {"ui.port_arg"}
+UIP = {"ui.ui_path"}
+HLTH = {"ui.health_path"}
+#: id, contract, ui value, extra manifest keys, installs, exact refusal fields
+UI_ROWS = [
+    ("A1", "0.5", _ABSENT, {}, True, set()),
+    ("A2", "0.5", A2, {}, True, set()),
+    ("A3", "0.5", _with(A2, port_arg=["--port", "{port}"]), {}, True, set()),
+    ("A4", "0.5", _with(A2, port_arg=["--port={port}"]), {}, True, set()),
+    ("A5", "0.5", _with(A2, port_arg="--port={port} --quiet"), {}, True, set()),
+    ("A6", "0.5", _with(A2, health_path="/healthz"), {}, True, set()),
+    ("A7", "0.5", _with(A2, ui_path="/app/index.html"), {}, True, set()),
+    ("A8", "0.5", A2, {"may_not_embed": True}, True, set()),
+] + [(f"R1-{c}", c, A2, {}, False, {"ui"}) for c in ("0.1", "0.2", "0.3", "0.4")
+] + [(f"R2-{i}", "0.5", v, {}, False, {"ui"}) for i, v in enumerate((None, [], "x", True, 1))
+] + [
+    ("R3", "0.5", {}, {}, False, PORT | UIP),
+    ("R4", "0.5", _with(A2, port_arg=_ABSENT), {}, False, PORT),
+    ("R5", "0.5", _with(A2, ui_path=_ABSENT), {}, False, UIP),
+] + [(f"R6-{i}", "0.5", _with(A2, port_arg=v), {}, False, PORT) for i, v in enumerate(
+    ("--port 8080", ["--port", "8080"], "--port {PORT}", "--port { port }"))
+] + [(f"R7-{i}", "0.5", _with(A2, port_arg=v), {}, False, PORT) for i, v in enumerate(
+    ("", "   ", [], [""], [1], [None], None, 5, {}))
+] + [(f"R8-{i}", "0.5", _with(A2, ui_path=v), {}, False, UIP) for i, v in enumerate(
+    ("ui", "", 5, None, []))
+] + [(f"R9-{i}", "0.5", _with(A2, health_path=v), {}, False, HLTH) for i, v in enumerate(
+    ("healthz", "", 5, None))
+] + [
+    ("R10-title", "0.5", _with(A2, title="x"), {}, False, {"ui.title"}),
+    ("R10-Port_Arg", "0.5", {"Port_Arg": "--port {port}", "ui_path": "/"}, {}, False,
+     {"ui.Port_Arg", "ui.port_arg"}),
+]
+
+
+def test_CXC_PC_V05_T_UI_FIELD(tmp_path, monkeypatch):
+    import html
+    from compose_plugins.manifest import Manifest
+    problems: "list[str]" = []
+    spy_log: "list[str]" = []
+    for rid, contract, ui, extra, ok, want_fields in UI_ROWS:
+        src = _fixture(tmp_path / rid, "pkg", contract, ui, extra)
+        data = _shipped_manifest(src)
+        host, pm = make03(tmp_path / rid / "st")
+        v_ok, v_text, v_fields = _outcome(lambda: _validate(data))
+        i_ok, i_text, i_fields = _outcome(lambda: pm.prepare_install(src))
+        if v_ok != i_ok:
+            problems.append(f"{rid}: validator ok={v_ok} but install ok={i_ok}")
+        if i_ok != ok:
+            problems.append(f"{rid}: outcome ok={i_ok}, want {ok}: {i_text}")
+            continue
+        if not ok:
+            if set(i_fields) != want_fields or set(v_fields) != want_fields:
+                problems.append(f"{rid}: refusal fields {sorted(i_fields)} (validator "
+                                f"{sorted(v_fields)}), want {sorted(want_fields)}")
+            if rid.startswith("R1-") and DEFINED_FROM_0_5 not in i_text:
+                problems.append(f"{rid}: refusal lacks {DEFINED_FROM_0_5!r}: {i_text}")
+            if pm.state(D) != "available":
+                problems.append(f"{rid}: refused but state is {pm.state(D)}")
+            continue
+        # accepted: install, then read the parsed Manifest and the page
+        p = do_install(pm, src)
+        declared = ui if ui is not _ABSENT else None
+        got = p.manifest.ui
+        if got != declared or json.dumps(got, sort_keys=True) != json.dumps(declared, sort_keys=True):
+            problems.append(f"{rid}: Manifest.ui={got!r}, want {declared!r}")
+        if declared is None and got is not None:
+            problems.append(f"{rid}: absent ui must report None")
+        if got is not None:
+            got["port_arg"] = "mutated"          # a copy: the manifest must not change
+            if p.manifest.ui != declared:
+                problems.append(f"{rid}: Manifest.ui is not a copy")
+        rec = pm.record(D)
+        if Manifest(data=rec["manifest"]).ui != declared:
+            problems.append(f"{rid}: installed record's Manifest.ui differs")
+        _, _, app = web_app(tmp_path / rid / "web")
+        do_install(app.manager, src)
+        status, _, page = wsgi(app, "/plugins", f"/plugin/{D}")
+        m = re.search(r"<p class='ui'>ui: (.*?)</p>", page)
+        shown = html.unescape(m.group(1)) if m else None
+        if not status.startswith("200") or shown is None:
+            problems.append(f"{rid}: web page does not show ui: {status}")
+        elif declared is None:
+            if shown != "none declared":
+                problems.append(f"{rid}: page shows {shown!r} for an absent ui")
+        else:
+            for k in ("port_arg", "ui_path", "health_path"):
+                want = (f"{k}: {json.dumps(declared[k])}" if k in declared
+                        else f"{k}: none declared")
+                if want not in shown:
+                    problems.append(f"{rid}: page lacks {want!r}: {shown!r}")
+        if p.manifest_sha256 != sha((Path(src) / "manifest.json").read_bytes()):
+            problems.append(f"{rid}: manifest_sha256 is not the sha256 of the shipped bytes")
+        # consent content and granted are identical with and without ui
+        ref_src = _fixture(tmp_path / rid / "ref", "pkg", contract, _ABSENT, extra)
+        _, ref_pm = make03(tmp_path / rid / "ref" / "st")
+        ref = ref_pm.prepare_install(ref_src)
+        if (p.content.text(), tuple(p.content.granted)) != (ref.content.text(),
+                                                            tuple(ref.content.granted)):
+            problems.append(f"{rid}: consent content or granted differs from the same "
+                            "manifest without ui")
+        if rid == "A8" and not (got is not None and p.manifest.may_not_embed is True):
+            problems.append("A8: ui and may_not_embed are not reported together")
+    # no socket and no process while validating, installing and rendering a ui row
+    src = _fixture(tmp_path / "spy", "pkg", "0.5", A2)
+
+    def _no_socket(*a, **k):
+        spy_log.append("socket")
+        raise AssertionError("a socket was created")
+
+    class _NoPopen:
+        def __init__(self, *a, **k):
+            spy_log.append("process")
+            raise AssertionError("a process was created")
+    host, pm = make03(tmp_path / "spy" / "st")
+    _, _, app = web_app(tmp_path / "spy" / "web")
+    monkeypatch.setattr(socket, "socket", _no_socket)
+    monkeypatch.setattr(subprocess, "Popen", _NoPopen)
+    _validate(_shipped_manifest(src))
+    do_install(pm, src)
+    do_install(app.manager, src)
+    wsgi(app, "/plugins", f"/plugin/{D}")
+    monkeypatch.undo()
+    if spy_log:
+        problems.append(f"sockets or processes were created: {spy_log}")
+    # no library code reads ui except the validator, the schema, the Manifest, the
+    # web manager page and the agreement check (all in manifest.py and web.py)
+    pat = re.compile(r"""["']ui["']|\.ui\b|\bui_path\b|\bport_arg\b|\bhealth_path\b""")
+    readers = sorted(p.name for p in LIB.glob("*.py") if pat.search(p.read_text()))
+    if readers != ["manifest.py", "web.py"]:
+        problems.append(f"library code naming ui: {readers}")
+    assert not problems, "\n".join(problems)
+
+
+# =========================================================================== #
+# [CXC-PC-V05-T-HOST-SECTION-AGREEMENT]
+# =========================================================================== #
+UI3 = {"port_arg": "--port {port}", "ui_path": "/ui", "health_path": "/health"}
+#: id, contract, ui, composeio section, gnomon section, then the refusal fields the
+#: validator must give when installing AS composeio and AS gnomon (None = accepted).
+#: Only the installing host's OWN section is compared (the narrowed rule).
+AGREE_ROWS = [
+    ("S1", "0.5", UI3, {}, {}, None, None),
+    ("S2", "0.5", UI3, {}, {"ui_path": "/ui"}, None, None),
+    ("S3", "0.5", UI3, {"ui_path": "/ui"}, {}, None, None),
+    ("S4", "0.5", UI3, {}, {"port_arg": ["--port", "{port}"]}, None, None),
+    ("S5", "0.5", UI3, {}, {"health_path": "/health"}, None, None),
+    ("D1", "0.5", UI3, {}, {"ui_path": "/app"}, None, ["hosts.gnomon.ui_path"]),
+    ("D2", "0.5", UI3, {"ui_path": "/app"}, {}, ["hosts.composeio.ui_path"], None),
+    ("D3", "0.5", UI3, {}, {"port_arg": ["--listen", "{port}"]}, None, ["hosts.gnomon.port_arg"]),
+    ("D4", "0.5", UI3, {}, {"health_path": "/healthz"}, None, ["hosts.gnomon.health_path"]),
+    ("D5", "0.5", UI3, {}, {"port_arg": 5}, None, ["hosts.gnomon.port_arg"]),
+    ("D6", "0.5", UI3, {}, {"ui_path": "/app", "health_path": "/healthz"}, None,
+     ["hosts.gnomon.ui_path", "hosts.gnomon.health_path"]),
+    ("E1", "0.5", _with(UI3, health_path=_ABSENT), {}, {"health_path": "/anything"}, None, None),
+    ("E2", "0.5", _ABSENT, {}, {"port_arg": "anything"}, None, None),
+    ("E3", "0.4", _ABSENT, {}, {"ui_path": "/app"}, None, None),
+    ("E4", "0.5", UI3, {}, {"ui_pathx": "/other"}, None, None),
+    ("E5", "0.5", UI3, {}, "a string", None, None),
+    ("E6", "0.5", _with(UI3, ui_path=_ABSENT), {}, {"ui_path": "/app"},
+     ["ui.ui_path"], ["ui.ui_path"]),
+]
+
+
+def _agree_data(contract, ui, comp, gno):
+    src_data = json.loads((Path(_imported_package.__file__).parent / "fixtures"
+                           / "hello_world_v1" / "manifest.json").read_text())
+    src_data["contract"] = contract
+    if ui is not _ABSENT:
+        src_data["ui"] = copy.deepcopy(ui)
+    src_data["hosts"] = {"composeio": copy.deepcopy(comp), "gnomon": copy.deepcopy(gno)}
+    return src_data
+
+
+def test_CXC_PC_V05_T_HOST_SECTION_AGREEMENT(tmp_path):
+    problems: "list[str]" = []
+    for rid, contract, ui, comp, gno, want_comp, want_gno in AGREE_ROWS:
+        data = _agree_data(contract, ui, comp, gno)
+        for host, want in (("composeio", want_comp), ("gnomon", want_gno)):
+            ok, text, fields = _outcome(lambda: _validate(data, host=host))
+            if want is None:
+                if not ok:
+                    problems.append(f"{rid} as {host}: refused, want accepted: {text}")
+                continue
+            if ok:
+                problems.append(f"{rid} as {host}: accepted, want refused with {want}")
+                continue
+            if sorted(fields) != sorted(want):
+                problems.append(f"{rid} as {host}: fields {sorted(fields)}, want {sorted(want)}")
+            for f in want:
+                if f.startswith("hosts."):
+                    _, who, key = f.split(".")
+                    if who != host or f"ui.{key}" not in text or who not in text:
+                        problems.append(f"{rid} as {host}: text does not name ui.{key} "
+                                        f"and host {who}: {text}")
+    # the same through install, with the installing host's own section (testhost):
+    # a refused row leaves the state root byte for byte unchanged and writes no
+    # consent record and no log line; a foreign section that differs is never read
+    def own(section):
+        return lambda hosts: hosts.__setitem__("testhost", section)
+
+    def foreign(section):
+        return lambda hosts: hosts.__setitem__("gnomon", section)
+    install_rows = [
+        ("own-same", UI3, own({"ui_path": "/ui", "port_arg": ["--port", "{port}"],
+                               "health_path": "/health"}), None),
+        ("own-different-path", UI3, own({"ui_path": "/app"}), ["hosts.testhost.ui_path"]),
+        ("own-different-port", UI3, own({"port_arg": ["--listen", "{port}"]}),
+         ["hosts.testhost.port_arg"]),
+        ("own-two", UI3, own({"ui_path": "/app", "health_path": "/healthz"}),
+         ["hosts.testhost.ui_path", "hosts.testhost.health_path"]),
+        ("own-key-core-lacks", _with(UI3, health_path=_ABSENT), own({"health_path": "/x"}), None),
+        ("foreign-different", UI3, foreign({"ui_path": "/app", "port_arg": "no", "health_path": "x"}),
+         None),
+    ]
+    for rid, ui, edit, want in install_rows:
+        src = _fixture(tmp_path / rid, "pkg", "0.5", ui, hosts_edit=edit)
+        host, pm = make03(tmp_path / rid / "st")
+        before = snapshot(host.state_root)
+        ok, text, fields = _outcome(lambda: pm.prepare_install(src))
+        if want is None:
+            if not ok:
+                problems.append(f"install {rid}: refused: {text}")
+            else:
+                do_install(pm, src)
+            continue
+        if ok or sorted(fields) != sorted(want):
+            problems.append(f"install {rid}: ok={ok} fields={fields}, want {want}")
+        if snapshot(host.state_root) != before:
+            problems.append(f"install {rid}: the state root changed on a refusal")
+        if consent_lines(pm) or log_lines(pm):
+            problems.append(f"install {rid}: a refusal wrote a consent or log line")
+    assert not problems, "\n".join(problems)
+
+
+# =========================================================================== #
+# [CXC-PC-V05-T-UI-NO-CONSENT]
+# =========================================================================== #
+NET = {"permissions": {"network": [{"direction": "outbound", "target": "any",
+                                    "purpose": "fetches things"}]}}
+
+
+def test_CXC_PC_V05_T_UI_NO_CONSENT(tmp_path):
+    from compose_plugins.manifest import Manifest
+    problems: "list[str]" = []
+
+    def scenario(name, first, second, want_calls, want_ui):
+        (tmp_path / name).mkdir()
+        host, pm = make03(tmp_path / name)
+        spy = host.gate_calls
+        v1 = pkg(tmp_path / name, "v1", contract=first[0], **first[1])
+        do_install(pm, v1)
+        if len(spy) != 1:
+            problems.append(f"{name}: install called the gate {len(spy)} times")
+        consent0, log0 = len(consent_lines(pm)), len(log_lines(pm))
+        v2 = pkg(tmp_path / name, "v2", contract=second[0], version_str="1.0.1", **second[1])
+        before = len(spy)
+        do_upgrade(pm, v2)
+        calls = len(spy) - before
+        if calls != want_calls:
+            problems.append(f"{name}: upgrade called the gate {calls} times, want {want_calls}")
+        if want_calls == 0 and len(consent_lines(pm)) != consent0:
+            problems.append(f"{name}: a ui-only upgrade wrote a consent line")
+        if len(log_lines(pm)) <= log0 or log_lines(pm)[-1]["event"] != "upgrade":
+            problems.append(f"{name}: the upgrade appended no lifecycle entry")
+        got = Manifest(data=pm.record(D)["manifest"]).ui
+        if got != want_ui:
+            problems.append(f"{name}: Manifest.ui={got!r}, want {want_ui!r}")
+
+    scenario("U1", ("0.5", {}), ("0.5", {"ui": A2}), 0, A2)
+    scenario("U2", ("0.5", {"ui": A2}), ("0.5", {"ui": _with(A2, ui_path="/other")}), 0,
+             _with(A2, ui_path="/other"))
+    scenario("U3", ("0.5", {"ui": A2}), ("0.5", {"ui": _with(A2, port_arg="--p {port}")}), 0,
+             _with(A2, port_arg="--p {port}"))
+    scenario("U4", ("0.5", {"ui": A2}), ("0.5", {"ui": _with(A2, health_path="/h")}), 0,
+             _with(A2, health_path="/h"))
+    scenario("U5", ("0.5", {"ui": A2}), ("0.5", {}), 0, None)
+    scenario("U6", ("0.4", {}), ("0.5", {"ui": A2}), 0, A2)
+    scenario("C1", ("0.5", {}), ("0.5", dict(NET, ui=A2)), 1, A2)
+    scenario("C2", ("0.5", {}), ("0.5", {"ui": A2, "capabilities": ["agent-messaging"]}), 1, A2)
+    assert not problems, "\n".join(problems)
+
+
+# =========================================================================== #
+# [CXC-PC-V05-T-VERSION-TABLE-0-5]
+# =========================================================================== #
+def test_CXC_PC_V05_T_VERSION_TABLE_0_5(tmp_path):
+    import compose_plugins.manifest as M
+    from compose_plugins.version import HOST_CONTRACT
+    cap = {"capabilities": ["agent-messaging"],
+           "warnings": [{"id": "w", "title": "t", "text": "x"}]}
+    rows = [
+        # id, contract, ui, extra, installs, words the refusal must hold
+        ("0.4-plain", "0.4", _ABSENT, {}, True, ()),
+        ("0.4-ui", "0.4", A2, {}, False, ("ui", DEFINED_FROM_0_5)),
+        ("0.4-embed", "0.4", _ABSENT, {"may_not_embed": True}, True, ()),
+        ("0.5-plain", "0.5", _ABSENT, {}, True, ()),
+        ("0.5-ui", "0.5", A2, {}, True, ()),
+        ("0.5-all", "0.5", A2, dict(cap, may_not_embed=True), True, ()),
+        ("0.3-ui", "0.3", A2, {}, False, ("ui", DEFINED_FROM_0_5)),
+        ("0.2-ui", "0.2", A2, {}, False, ("ui", DEFINED_FROM_0_5)),
+        ("0.1-ui", "0.1", A2, {}, False, ("ui", DEFINED_FROM_0_5)),
+        ("0.3-embed", "0.3", _ABSENT, {"may_not_embed": True}, False,
+         ("may_not_embed", "defined from contract 0.4")),
+        ("0.2-caps", "0.2", _ABSENT, {"capabilities": ["agent-messaging"]}, False,
+         ("capabilities", "defined from contract 0.3")),
+        ("0.6-plain", "0.6", _ABSENT, {}, False, ("0.6", "0.5")),
+    ]
+    problems: "list[str]" = []
+    from wave2_helpers import fixture_copy
+    for rid, contract, ui, extra, ok, words in rows:
+        (tmp_path / rid).mkdir()
+
+        def edit(d, contract=contract, ui=ui, extra=extra, rid=rid):
+            d["contract"] = contract
+            if ui is not _ABSENT:
+                d["ui"] = copy.deepcopy(ui)
+            d.update(copy.deepcopy(extra))
+            if rid == "0.5-all":
+                d["config_schema"]["properties"]["path"] = {"type": "string"}
+        src = fixture_copy(tmp_path / rid, "v1", edit=edit, name="pkg")
+        host, pm = make03(tmp_path / rid / "st")
+        v_ok, _, _ = _outcome(lambda: _validate(_shipped_manifest(src)))
+        i_ok, text, _ = _outcome(lambda: pm.prepare_install(src))
+        if (v_ok, i_ok) != (ok, ok):
+            problems.append(f"{rid}: validator ok={v_ok}, install ok={i_ok}, want {ok}: {text}")
+            continue
+        for w in words:
+            if w not in text:
+                problems.append(f"{rid}: refusal lacks {w!r}: {text}")
+        if ok:
+            p = do_install(pm, src)
+            if rid == "0.5-all":
+                adv = p.manifest.advisories
+                if [(a.code, a.field) for a in adv] != [
+                        ("config-grant-bearing", "config_schema/properties/path")]:
+                    problems.append(f"{rid}: advisories {adv!r}")
+    # the library constant, the shipped schema and the four earlier schema files
+    shipped5 = json.loads(resources.files("compose_plugins.schema")
+                          .joinpath("manifest-0.5.schema.json").read_text())
+    if not (HOST_CONTRACT == "0.5" == shipped5["x-compose-plugins-contract"]):
+        problems.append(f"constant {HOST_CONTRACT!r} vs schema "
+                        f"{shipped5['x-compose-plugins-contract']!r}")
+    if M.schema()["x-compose-plugins-contract"] != "0.5":
+        problems.append("schema() is not the 0.5 schema")
+    if "ui" not in shipped5["properties"]:
+        problems.append("the 0.5 schema has no ui property")
+    for c in ("0.1", "0.2", "0.3", "0.4"):
+        got = hashlib.sha256(resources.files("compose_plugins.schema")
+                             .joinpath(f"manifest-{c}.schema.json").read_bytes()).hexdigest()
+        if got != BASE_DIGESTS[f"schema/manifest-{c}.schema.json"]:
+            problems.append(f"manifest-{c}.schema.json changed: {got}")
+    # the version table itself
+    from compose_plugins.errors import ContractVersionRefused
+    from compose_plugins.version import check_contract
+    for c in ("0.0", "0.1", "0.2", "0.3", "0.4", "0.5"):
+        check_contract(c)
+    with pytest.raises(ContractVersionRefused) as ei:
+        check_contract("0.6")
+    if not ("contract 0.6" in str(ei.value) and "contract 0.5" in str(ei.value)):
+        problems.append(f"0.6 refusal does not name both versions: {ei.value}")
+    # a 0.4 library refuses a 0.5 manifest by the same rule, naming both
+    with pytest.raises(ContractVersionRefused) as ei4:
+        check_contract("0.5", host_contract="0.4")
+    if not ("0.5" in str(ei4.value) and "0.4" in str(ei4.value)):
+        problems.append("a 0.4 host does not refuse 0.5 naming both")
+    assert not problems, "\n".join(problems)
+
+
+# =========================================================================== #
+# [CXC-PC-V05-T-READS-0-4] and [CXC-PC-V05-MANIFEST-FROZEN-HOLDS]
+# =========================================================================== #
+#: field -> (requiredness, JSON type, defined from): the 21 fields of the 0.4 table
+#: plus ui (22), as a literal ([CXC-PC-V05-MANIFEST-FROZEN-HOLDS])
+FROZEN_0_5 = {
+    "contract": ("required", "string", "0.1"), "domain": ("required", "string", "0.1"),
+    "name": ("required", "string", "0.1"), "version": ("required", "string", "0.1"),
+    "description": ("required", "string", "0.1"), "documentation": ("required", "string", "0.1"),
+    "requirements": ("required", "array", "0.1"), "run": ("required", "object", "0.1"),
+    "hosts": ("required", "object", "0.1"),
+    "issue_tracker": ("optional", "string", "0.1"), "codeowners": ("optional", "array", "0.1"),
+    "isolation_floor": ("optional", "string", "0.1"), "bus": ("optional", "object", "0.1"),
+    "standard_questions": ("optional", "string", "0.1"),
+    "permissions": ("optional", "object", "0.1"),
+    "license": ("optional", "string", "0.2"), "eula": ("optional", "string", "0.2"),
+    "capabilities": ("optional", "array", "0.3"), "warnings": ("optional", "array", "0.3"),
+    "may_not_embed": ("optional", "boolean", "0.4"),
+    "ui": ("optional", "object", "0.5"),
+    "config_schema": ("required", "object", "0.1"),
+}
+#: the three keys inside ui and their requiredness
+FROZEN_UI_KEYS = {"port_arg": "required", "ui_path": "required", "health_path": "optional"}
+
+
+def _schema(c) -> dict:
+    return json.loads(resources.files("compose_plugins.schema")
+                      .joinpath(f"manifest-{c}.schema.json").read_text())
+
+
+def _type_of(prop: dict) -> str:
+    if "type" in prop:
+        return prop["type"]
+    vals = prop.get("enum") or [prop.get("const")]
+    return {str: "string"}[type(vals[0])]
+
+
+def _check_pinned(s5: dict, validator_core, validator_optional, validator_required) -> "list[str]":
+    bad = []
+    if set(s5["properties"]) != set(FROZEN_0_5) or set(validator_core) != set(FROZEN_0_5):
+        bad.append("field set differs")
+    if set(s5["required"]) != {f for f, (r, _, _) in FROZEN_0_5.items() if r == "required"}:
+        bad.append("required set differs")
+    if set(validator_optional) != {f for f, (r, _, _) in FROZEN_0_5.items() if r == "optional"}:
+        bad.append("validator optional set differs")
+    for field, (_, typ, _) in FROZEN_0_5.items():
+        if field in s5["properties"] and _type_of(s5["properties"][field]) != typ:
+            bad.append(f"{field} retyped")
+    uis = s5["properties"].get("ui", {})
+    if set(uis.get("properties", {})) != set(FROZEN_UI_KEYS):
+        bad.append("ui key set differs")
+    if set(uis.get("required", ())) != {k for k, r in FROZEN_UI_KEYS.items() if r == "required"}:
+        bad.append("ui required set differs")
+    if uis.get("additionalProperties") is not False:
+        bad.append("ui allows further keys")
+    return bad
+
+
+def test_CXC_PC_V05_MANIFEST_FROZEN_HOLDS_field_set_is_pinned():
+    import compose_plugins.manifest as M
+    assert len(FROZEN_0_5) == 22
+    s5 = _schema("0.5")
+    assert _check_pinned(s5, M.CORE_FIELDS, M.OPTIONAL_FIELDS, M.REQUIRED_FIELDS) == []
+    assert tuple(M.UI_KEYS) == tuple(FROZEN_UI_KEYS) or set(M.UI_KEYS) == set(FROZEN_UI_KEYS)
+    assert s5["additionalProperties"] is False
+    # the shipped 0.5 schema equals the generated one
+    assert (resources.files("compose_plugins.schema").joinpath("manifest-0.5.schema.json")
+            .read_text() == M.render_schema_file("0.5"))
+    # no required field was ever added after 0.1
+    assert set(_schema("0.1")["required"]) == set(_schema("0.2")["required"]) == set(
+        _schema("0.3")["required"]) == set(_schema("0.4")["required"]) == set(s5["required"])
+    # negative control: a dropped, retyped or newly required field or ui key is caught
+    broken = copy.deepcopy(s5)
+    del broken["properties"]["standard_questions"]
+    assert _check_pinned(broken, M.CORE_FIELDS, M.OPTIONAL_FIELDS, M.REQUIRED_FIELDS)
+    broken = copy.deepcopy(s5)
+    broken["required"].append("ui")
+    assert _check_pinned(broken, M.CORE_FIELDS, M.OPTIONAL_FIELDS, M.REQUIRED_FIELDS)
+    broken = copy.deepcopy(s5)
+    broken["properties"]["ui"]["type"] = "string"
+    assert _check_pinned(broken, M.CORE_FIELDS, M.OPTIONAL_FIELDS, M.REQUIRED_FIELDS)
+    broken = copy.deepcopy(s5)
+    broken["properties"]["ui"]["required"].append("health_path")
+    assert _check_pinned(broken, M.CORE_FIELDS, M.OPTIONAL_FIELDS, M.REQUIRED_FIELDS)
+    broken = copy.deepcopy(s5)
+    del broken["properties"]["ui"]["properties"]["health_path"]
+    assert _check_pinned(broken, M.CORE_FIELDS, M.OPTIONAL_FIELDS, M.REQUIRED_FIELDS)
+
+
+def test_CXC_PC_V05_T_READS_0_4(tmp_path):
+    from compose_plugins.version import HOST_CONTRACT
+    problems: "list[str]" = []
+    # every fixture file and earlier schema file equals its digest at the 0.4 base
+    for rel, want in BASE_DIGESTS.items():
+        got = hashlib.sha256((LIB / rel).read_bytes()).hexdigest()
+        if got != want:
+            problems.append(f"{rel}: {got} != base {want}")
+    # nothing was added to the fixture directories of the 0.4 suite
+    on_disk = sorted(p.relative_to(LIB).as_posix() for p in (LIB / "fixtures").rglob("*")
+                     if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
+    extra = [p for p in on_disk if p not in BASE_DIGESTS]
+    if extra:
+        problems.append(f"files added under fixtures/: {extra}")
+    if HOST_CONTRACT != "0.5":
+        problems.append(f"HOST_CONTRACT is {HOST_CONTRACT!r}")
+    # a manifest of contract 0.1 to 0.4 reads on a 0.5 host as before: same
+    # manifest_sha256 of the shipped bytes, no ui
+    from wave2_helpers import fixture_copy
+    for contract in ("0.1", "0.2", "0.3", "0.4"):
+        (tmp_path / contract).mkdir()
+        src = fixture_copy(tmp_path / contract, "v1",
+                           edit=lambda d, c=contract: d.update(contract=c), name="pkg")
+        host, pm = make03(tmp_path / contract / "st")
+        p = do_install(pm, src)
+        if p.manifest.ui is not None:
+            problems.append(f"{contract}: ui is not None")
+        if p.manifest_sha256 != sha((src / "manifest.json").read_bytes()):
+            problems.append(f"{contract}: manifest_sha256 changed")
+        if contract in ("0.3", "0.4") and p.manifest.advisories != ():
+            problems.append(f"{contract} plain manifest drew an advisory")
+    # a 0.4 manifest whose config_schema has a property named `path` carries the
+    # same advisory on a 0.5 host as under 0.4 (the 0.3 features apply to 0.3 and later)
+    (tmp_path / "path").mkdir()
+    src = fixture_copy(tmp_path / "path", "v1", name="pkg", edit=lambda d: (
+        d.update(contract="0.4"), d["config_schema"]["properties"].update(path={"type": "string"})))
+    host, pm = make03(tmp_path / "path" / "st")
+    adv = pm.prepare_install(src).manifest.advisories
+    if [(a.code, a.field) for a in adv] != [("config-grant-bearing",
+                                              "config_schema/properties/path")]:
+        problems.append(f"0.4 `path` advisory under a 0.5 host: {adv!r}")
+    # a 0.4 manifest whose host section repeats ui_path with any value installs
+    for n, val in enumerate(("/anything", 5)):
+        d = tmp_path / f"rep{n}"
+        d.mkdir()
+        src = _fixture(d, "pkg", "0.4",
+                       hosts_edit=lambda h, v=val: h.__setitem__("testhost", {"ui_path": v}))
+        host, pm = make03(d / "st")
+        ok, text, _ = _outcome(lambda: pm.prepare_install(src))
+        if not ok:
+            problems.append(f"a 0.4 manifest repeating ui_path={val!r} was refused: {text}")
+    # the 0.3 and 0.4 features are valid under 0.5
+    (tmp_path / "caps").mkdir()
+    src = fixture_copy(tmp_path / "caps", "v1", name="pkg", edit=lambda d: d.update(
+        contract="0.5", capabilities=["agent-messaging"], may_not_embed=True,
+        warnings=[{"id": "w", "title": "t", "text": "x"}]))
+    host, pm = make03(tmp_path / "caps" / "st")
+    p = pm.prepare_install(src)
+    if p.manifest.capabilities != ("agent-messaging",) or p.manifest.may_not_embed is not True:
+        problems.append("0.5 manifest lost its capabilities or may_not_embed")
+    assert not problems, "\n".join(problems)

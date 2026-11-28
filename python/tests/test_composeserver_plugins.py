@@ -248,9 +248,9 @@ def test_tenant_manifest_domain_with_an_install_record_is_enabled(tmp_path, leve
         assert wait_for(lambda: bus.get_state("plugins/hello_world/greeting")
                         == "from tenant manifest")
         status = bus.get_state("_server/plugins/hello_world/status")
-        # the host reports the contract its compose_plugins implements: 0.4
-        # since compose-plugins 0.4.0 ([CXC-PC-V04-VERSION-0-4] rule (1))
-        assert status["status"] == "running" and status["contract"] == "0.4"
+        # the host reports the contract its compose_plugins implements: 0.5
+        # since compose-plugins 0.5.0 ([CXC-PC-V05-VERSION-0-5] rule (1))
+        assert status["status"] == "running" and status["contract"] == "0.5"
     finally:
         host.manager.disable("hello_world")
 
@@ -271,7 +271,7 @@ def test_conformance_passes_on_composeserver(tmp_path, level):
     assert rc == 0, text
     # spec 95 r24: foreign_host "gnomon", and no host_section, so every manifest
     # the runner installs carries hosts.composeio == {}
-    assert f"isolation={level} contract=0.4 foreign_host=gnomon " in text
+    assert f"isolation={level} contract=0.5 foreign_host=gnomon " in text
     written = [ln for ln in text.splitlines() if "observed hosts.composeio written" in ln]
     assert written and all(ln.endswith(": {}") for ln in written), written
     assert "unknown key in hosts.gnomon -> state: installed" in text
