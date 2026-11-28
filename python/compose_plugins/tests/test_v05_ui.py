@@ -64,11 +64,19 @@ _ABSENT = object()
 A2 = {"port_arg": "--port {port}", "ui_path": "/"}
 
 
+def permissive_stub_section_validator(section):
+    """The named permissive stub host's section validator: it accepts every section
+    and refuses nothing (the in-tree ComposeIO validator refuses any non-empty
+    section, which would hide the agreement rows S3 and D2)."""
+    return []
+
+
 def _validate(data: dict, host: str = "testhost", section_validator=None):
     """The validator alone (no install), for the same manifest dict."""
     from compose_plugins.manifest import NO_PACKAGE, validate_manifest
     return validate_manifest(copy.deepcopy(data), host=host,
-                             section_validator=section_validator or (lambda s: []),
+                             section_validator=section_validator
+                             or permissive_stub_section_validator,
                              package=NO_PACKAGE)
 
 
@@ -125,9 +133,15 @@ UI_ROWS = [
     ("A6", "0.5", _with(A2, health_path="/healthz"), {}, True, set()),
     ("A7", "0.5", _with(A2, ui_path="/app/index.html"), {}, True, set()),
     ("A8", "0.5", A2, {"may_not_embed": True}, True, set()),
+    # a tab is a token separator ([CXC-PC-V05-UI] rule (6))
+    ("A9-tab", "0.5", _with(A2, port_arg="\t--port\t{port}\t\t--quiet "), {}, True, set()),
 ] + [(f"R1-{c}", c, A2, {}, False, {"ui"}) for c in ("0.1", "0.2", "0.3", "0.4")
 ] + [(f"R2-{i}", "0.5", v, {}, False, {"ui"}) for i, v in enumerate((None, [], "x", True, 1))
 ] + [
+    # rule (3): the value of ui is NOT checked in a manifest that states 0.1 to 0.4
+    ("R1b-0.4-bogus", "0.4", {"bogus": 1}, {}, False, {"ui"}),
+    ("R1b-0.3-bogus", "0.3", {"bogus": 1}, {}, False, {"ui"}),
+    ("R1b-0.4-null", "0.4", None, {}, False, {"ui"}),
     ("R3", "0.5", {}, {}, False, PORT | UIP),
     ("R4", "0.5", _with(A2, port_arg=_ABSENT), {}, False, PORT),
     ("R5", "0.5", _with(A2, ui_path=_ABSENT), {}, False, UIP),
@@ -151,6 +165,9 @@ def test_CXC_PC_V05_T_UI_FIELD(tmp_path, monkeypatch):
     from compose_plugins.manifest import Manifest
     problems: "list[str]" = []
     spy_log: "list[str]" = []
+    from compose_plugins.manifest import ui_port_arg_tokens
+    if ui_port_arg_tokens("--a\t{port}  --b") != ["--a", "{port}", "--b"]:
+        problems.append("a tab and a space do not both split a port_arg string")
     for rid, contract, ui, extra, ok, want_fields in UI_ROWS:
         src = _fixture(tmp_path / rid, "pkg", contract, ui, extra)
         data = _shipped_manifest(src)
@@ -267,11 +284,23 @@ AGREE_ROWS = [
      ["hosts.gnomon.ui_path", "hosts.gnomon.health_path"]),
     ("E1", "0.5", _with(UI3, health_path=_ABSENT), {}, {"health_path": "/anything"}, None, None),
     ("E2", "0.5", _ABSENT, {}, {"port_arg": "anything"}, None, None),
-    ("E3", "0.4", _ABSENT, {}, {"ui_path": "/app"}, None, None),
+    ("E3a", "0.4", _ABSENT, {}, {"ui_path": "/app"}, None, None),
+    # E3 corrected: a 0.4 manifest with an INVALID ui and an own-section disagreement is
+    # refused naming EXACTLY ui: the value is not checked, nothing is compared
+    ("E3", "0.4", {"bogus": 1}, {"ui_path": "/app"}, {"ui_path": "/app"}, ["ui"], ["ui"]),
+    ("E3b", "0.4", UI3, {"ui_path": "/app"}, {"ui_path": "/app"}, ["ui"], ["ui"]),
     ("E4", "0.5", UI3, {}, {"ui_pathx": "/other"}, None, None),
     ("E5", "0.5", UI3, {}, "a string", None, None),
     ("E6", "0.5", _with(UI3, ui_path=_ABSENT), {}, {"ui_path": "/app"},
      ["ui.ui_path"], ["ui.ui_path"]),
+    # E6b: own port_arg differs while ui is invalid: only the ui refusal is reported
+    ("E6b", "0.5", _with(UI3, ui_path=_ABSENT), {"port_arg": ["--x", "{port}"]},
+     {"port_arg": ["--x", "{port}"]}, ["ui.ui_path"], ["ui.ui_path"]),
+    # tab splitting inside agreement: a tab-separated core string equals the split list
+    ("S6-tab", "0.5", _with(UI3, port_arg="--port\t{port}"), {}, {"port_arg": ["--port", "{port}"]},
+     None, None),
+    ("D7-tab", "0.5", _with(UI3, port_arg="--port\t{port}"), {}, {"port_arg": ["--port\t{port}"]},
+     None, ["hosts.gnomon.port_arg"]),
 ]
 
 
@@ -286,6 +315,11 @@ def _agree_data(contract, ui, comp, gno):
 
 
 def test_CXC_PC_V05_T_HOST_SECTION_AGREEMENT(tmp_path):
+    """Every row runs against the named permissive stub host
+    (`permissive_stub_section_validator` for the `composeio` and `gnomon` validator
+    rows; the test host, whose section validator also accepts everything, for the
+    install rows). It is NOT the in-tree ComposeIO section validator, which refuses
+    any non-empty section and so cannot show rows S3 and D2."""
     problems: "list[str]" = []
     for rid, contract, ui, comp, gno, want_comp, want_gno in AGREE_ROWS:
         data = _agree_data(contract, ui, comp, gno)
