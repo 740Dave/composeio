@@ -92,6 +92,10 @@ def policy_view(manifest_data: dict) -> PolicyView:
                       capabilities=caps, manifest=copy.deepcopy(manifest_data))
 
 
+#: [CXC-PC-V05-UI-EXPOSURE] the values of ``Host.ui_exposure``
+UI_EXPOSURES = ("loopback", "beyond-loopback")
+
+
 class Host:
     """Base class of a host. Subclasses override the protocol members."""
 
@@ -104,11 +108,21 @@ class Host:
     #: subprocess}. Without subprocess, an in-process collision is refused;
     #: without inprocess, every plug-in runs at subprocess.
     isolation_levels: "frozenset[str]" = frozenset(ISOLATION_LEVELS)
+    #: (0.5) [CXC-PC-V05-UI-EXPOSURE]: where this host exposes plug-in UIs,
+    #: "loopback" (default) or "beyond-loopback". A host that exposes plug-in UIs
+    #: beyond loopback MUST set "beyond-loopback"; an upgrade that adds, changes or
+    #: removes ``ui`` is then a consent trigger.
+    ui_exposure: str = "loopback"
 
     def __init__(self, name: str, *, state_root: "str | Path",
                  minimum_isolation: str = "inprocess",
-                 isolation_levels: "Iterable[str] | None" = None):
+                 isolation_levels: "Iterable[str] | None" = None,
+                 ui_exposure: str = "loopback"):
         self.name = check_host_name(name)
+        if ui_exposure not in UI_EXPOSURES:
+            raise PluginContractRefusal(f"ui_exposure {ui_exposure!r} must be one of "
+                                        f"{list(UI_EXPOSURES)}")
+        self.ui_exposure = ui_exposure
         if minimum_isolation not in ISOLATION_LEVELS:
             raise PluginContractRefusal(f"minimum_isolation {minimum_isolation!r} must "
                                         f"be one of {list(ISOLATION_LEVELS)}")

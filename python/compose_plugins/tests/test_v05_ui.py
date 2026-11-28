@@ -257,7 +257,8 @@ def test_CXC_PC_V05_T_UI_FIELD(tmp_path, monkeypatch):
     # web manager page and the agreement check (all in manifest.py and web.py)
     pat = re.compile(r"""["']ui["']|\.ui\b|\bui_path\b|\bport_arg\b|\bhealth_path\b""")
     readers = sorted(p.name for p in LIB.glob("*.py") if pat.search(p.read_text()))
-    if readers != ["manifest.py", "web.py"]:
+    # (+ lifecycle.py: the one read of [CXC-PC-V05-UI-EXPOSURE], the upgrade-gate predicate)
+    if readers != ["lifecycle.py", "manifest.py", "web.py"]:
         problems.append(f"library code naming ui: {readers}")
     assert not problems, "\n".join(problems)
 
@@ -674,4 +675,49 @@ def test_CXC_PC_V05_T_READS_0_4(tmp_path):
     p = pm.prepare_install(src)
     if p.manifest.capabilities != ("agent-messaging",) or p.manifest.may_not_embed is not True:
         problems.append("0.5 manifest lost its capabilities or may_not_embed")
+    assert not problems, "\n".join(problems)
+
+
+# =========================================================================== #
+# [CXC-PC-V05-T-UI-EXPOSURE]
+# =========================================================================== #
+def test_CXC_PC_V05_T_UI_EXPOSURE(tmp_path):
+    from compose_plugins.errors import PluginContractRefusal
+    from compose_plugins.host import Host
+    problems: "list[str]" = []
+    # an unknown value is refused at host construction, naming the member
+    for bad in ("beyond", "LOOPBACK", "", None, 1):
+        try:
+            Host("testhost", state_root=tmp_path / "bad", ui_exposure=bad)
+            problems.append(f"ui_exposure={bad!r} was accepted")
+        except PluginContractRefusal as exc:
+            if "ui_exposure" not in str(exc):
+                problems.append(f"refusal for {bad!r} does not name ui_exposure: {exc}")
+    for good in ("loopback", "beyond-loopback"):
+        if Host("testhost", state_root=tmp_path / good, ui_exposure=good).ui_exposure != good:
+            problems.append(f"{good}: not recorded")
+    if Host("testhost", state_root=tmp_path / "dflt").ui_exposure != "loopback":
+        problems.append("the default is not loopback")
+
+    def run(name, exposure, first, second):
+        (tmp_path / name).mkdir()
+        host, pm = make03(tmp_path / name)
+        host.ui_exposure = exposure           # the test host sets the member after construction
+        do_install(pm, pkg(tmp_path / name, "v1", contract="0.5", **first))
+        before = len(host.gate_calls)
+        do_upgrade(pm, pkg(tmp_path / name, "v2", contract="0.5", version_str="1.0.1", **second))
+        return len(host.gate_calls) - before
+
+    changes = [("add", {}, {"ui": A2}), ("change", {"ui": A2}, {"ui": _with(A2, ui_path="/o")}),
+               ("remove", {"ui": A2}, {})]
+    for label, first, second in changes:
+        n = run(f"b-{label}", "beyond-loopback", first, second)
+        if n != 1:
+            problems.append(f"beyond-loopback {label}: gate called {n} times, want exactly 1")
+        n = run(f"l-{label}", "loopback", first, second)
+        if n != 0:
+            problems.append(f"loopback {label}: gate called {n} times, want 0")
+    # beyond-loopback with no change to ui does not gate
+    if run("b-same", "beyond-loopback", {"ui": A2}, {"ui": A2}) != 0:
+        problems.append("beyond-loopback gated an upgrade that left ui unchanged")
     assert not problems, "\n".join(problems)

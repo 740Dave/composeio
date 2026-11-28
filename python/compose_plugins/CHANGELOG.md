@@ -46,6 +46,10 @@ ignored.
 - An upgrade whose only change in the manifest (besides `version` and `contract`) is `ui`
   calls no consent gate and writes no consent record: the port is on the loopback address and
   the host assigns it. An upgrade that also widens a grant is gated by that other change.
+- A host that exposes plug-in UIs beyond loopback must set `Host.ui_exposure` to
+  `"beyond-loopback"` (default `"loopback"`; an unknown value is refused at host
+  construction). On such a host, adding, changing or removing `ui` in an upgrade asks for
+  consent like a declaration change.
 - Conformance script: the negative control for a newer MINOR now sends "0.6" (the host's
   MINOR plus one), so a 0.5 host is not sent a manifest it accepts.
 

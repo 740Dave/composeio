@@ -379,7 +379,11 @@ class PluginManager:
         widens, changes the EULA, or adds or changes a capability or warning."""
         eula = content.eula
         eula_changed = eula is not None and eula.sha256 != old.get("eula_sha256")
-        return bool(eula_changed
+        # (0.5) [CXC-PC-V05-UI-EXPOSURE]: on a host that exposes plug-in UIs beyond
+        # loopback, adding, changing or removing `ui` is a declaration change
+        ui_changed = (getattr(self.host, "ui_exposure", "loopback") == "beyond-loopback"
+                      and (old.get("manifest") or {}).get("ui") != m.data.get("ui"))
+        return bool(eula_changed or ui_changed
                     or upgrade_widens(old["granted"], content.granted, old["runs_as"], runs_as)
                     or declarations_change(
                         {"capabilities": old.get("capabilities"),
