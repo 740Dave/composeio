@@ -12,8 +12,8 @@ from conftest import empty_section, valid_manifest
 
 
 def test_host_contract_is_0_3():
-    # contract 0.4 ([CXC-PC-V04-VERSION-0-4] rule (1)); 0.3 through compose-plugins 0.3.0
-    assert HOST_CONTRACT == "0.4"
+    # contract 0.5 ([CXC-PC-V05-VERSION-0-5] rule (1)); 0.3 through compose-plugins 0.3.0
+    assert HOST_CONTRACT == "0.5"
 
 
 # ---- positive controls ----------------------------------------------------- #
@@ -75,12 +75,12 @@ def test_nc_contract_mismatch_through_the_validator_is_the_only_refusal():
     """A newer-MINOR manifest is never half-read: its unknown keys are NOT also
     reported, only the contract, with both versions."""
     m = valid_manifest()
-    # [CXC-PC-V04-VERSION-0-4] consequence: the newer-MINOR input is "0.5" from 0.4
-    m["contract"] = "0.5"                       # one MINOR newer than a 0.4 host
-    m["some_0_4_field"] = True
+    # [CXC-PC-V05-VERSION-0-5] consequence: the newer-MINOR input is "0.6" from 0.5
+    m["contract"] = "0.6"                       # one MINOR newer than a 0.5 host
+    m["some_0_5_field"] = True
     with pytest.raises(ManifestRefused) as ei:
         validate_manifest(m, host="composeio", section_validator=empty_section,
                           package=NO_PACKAGE)
     print(ei.value)
     assert ei.value.fields == ["contract"]
-    assert "0.5" in str(ei.value) and "0.4" in str(ei.value)
+    assert "0.6" in str(ei.value) and "0.5" in str(ei.value)

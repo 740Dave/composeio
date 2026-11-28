@@ -188,7 +188,8 @@ def test_CXC_PC_V04_T_VERSION_TABLE_0_4(tmp_path):
         ("0.1-embed", "0.1", {"may_not_embed": True}, False, ("may_not_embed", DEFINED_FROM_0_4)),
         ("0.2-caps", "0.2", {"capabilities": ["agent-messaging"]}, False,
          ("capabilities", "defined from contract 0.3")),
-        ("0.5-plain", "0.5", {}, False, ("0.5", "0.4")),
+        # [CXC-PC-V05-VERSION-0-5] rule (4): the refused newer MINOR is "0.6" from 0.5
+        ("0.6-plain", "0.6", {}, False, ("0.6", "0.5")),
     ]
     problems: "list[str]" = []
     from wave2_helpers import fixture_copy
@@ -217,14 +218,15 @@ def test_CXC_PC_V04_T_VERSION_TABLE_0_4(tmp_path):
                 if [(a.code, a.field) for a in adv] != [
                         ("config-grant-bearing", "config_schema/properties/path")]:
                     problems.append(f"{rid}: advisories {adv!r}")
-    # the library constant, the shipped schema and the three earlier schema files
+    # the library constant, the shipped 0.4 schema and the three earlier schema files
     shipped4 = json.loads(resources.files("compose_plugins.schema")
                           .joinpath("manifest-0.4.schema.json").read_text())
-    if not (HOST_CONTRACT == "0.4" == shipped4["x-compose-plugins-contract"]):
+    # [CXC-PC-V05-VERSION-0-5] rule (1): the library now reports 0.5; the 0.4 file stays 0.4
+    if not (HOST_CONTRACT == "0.5" and shipped4["x-compose-plugins-contract"] == "0.4"):
         problems.append(f"constant {HOST_CONTRACT!r} vs schema "
                         f"{shipped4['x-compose-plugins-contract']!r}")
-    if M.schema()["x-compose-plugins-contract"] != "0.4":
-        problems.append("schema() is not the 0.4 schema")
+    if M.schema()["x-compose-plugins-contract"] != "0.5":
+        problems.append("schema() is not the 0.5 schema")
     for c in ("0.1", "0.2", "0.3"):
         got = hashlib.sha256(resources.files("compose_plugins.schema")
                              .joinpath(f"manifest-{c}.schema.json").read_bytes()).hexdigest()
@@ -233,12 +235,12 @@ def test_CXC_PC_V04_T_VERSION_TABLE_0_4(tmp_path):
     # the version table itself
     from compose_plugins.errors import ContractVersionRefused
     from compose_plugins.version import check_contract
-    for c in ("0.0", "0.1", "0.2", "0.3", "0.4"):
+    for c in ("0.0", "0.1", "0.2", "0.3", "0.4", "0.5"):
         check_contract(c)
     with pytest.raises(ContractVersionRefused) as ei:
-        check_contract("0.5")
-    if not ("contract 0.5" in str(ei.value) and "contract 0.4" in str(ei.value)):
-        problems.append(f"0.5 refusal does not name both versions: {ei.value}")
+        check_contract("0.6")
+    if not ("contract 0.6" in str(ei.value) and "contract 0.5" in str(ei.value)):
+        problems.append(f"0.6 refusal does not name both versions: {ei.value}")
     # a 0.3 library (the base commit's package, copied by the runner) refuses a
     # 0.4 manifest: checked in the 0.3 library by check_contract's own rule
     with pytest.raises(ContractVersionRefused) as ei3:
@@ -325,6 +327,16 @@ def _type_of(prop: dict) -> str:
     return {str: "string"}[type(vals[0])]
 
 
+def _core04(M):
+    # [CXC-PC-V05-MANIFEST-FROZEN-HOLDS] rule (2): the validator now also carries `ui`,
+    # the one field 0.5 adds; this 0.4 pin is on the 0.4 field set without it
+    return tuple(f for f in M.CORE_FIELDS if f != "ui")
+
+
+def _opt04(M):
+    return tuple(f for f in M.OPTIONAL_FIELDS if f != "ui")
+
+
 def _check_pinned(s4: dict, validator_core, validator_optional, validator_required) -> "list[str]":
     bad = []
     if set(s4["properties"]) != set(FROZEN_0_4) or set(validator_core) != set(FROZEN_0_4):
@@ -343,7 +355,7 @@ def test_CXC_PC_V04_MANIFEST_FROZEN_HOLDS_field_set_is_pinned():
     import compose_plugins.manifest as M
     assert len(FROZEN_0_4) == 21
     s4 = _schema("0.4")
-    assert _check_pinned(s4, M.CORE_FIELDS, M.OPTIONAL_FIELDS, M.REQUIRED_FIELDS) == []
+    assert _check_pinned(s4, _core04(M), _opt04(M), M.REQUIRED_FIELDS) == []
     assert s4["additionalProperties"] is False
     # the shipped 0.4 schema equals the generated one
     assert (resources.files("compose_plugins.schema").joinpath("manifest-0.4.schema.json")
@@ -354,13 +366,13 @@ def test_CXC_PC_V04_MANIFEST_FROZEN_HOLDS_field_set_is_pinned():
     # negative control: a dropped, retyped or newly required field is caught
     broken = copy.deepcopy(s4)
     del broken["properties"]["standard_questions"]
-    assert _check_pinned(broken, M.CORE_FIELDS, M.OPTIONAL_FIELDS, M.REQUIRED_FIELDS)
+    assert _check_pinned(broken, _core04(M), _opt04(M), M.REQUIRED_FIELDS)
     broken = copy.deepcopy(s4)
     broken["required"].append("may_not_embed")
-    assert _check_pinned(broken, M.CORE_FIELDS, M.OPTIONAL_FIELDS, M.REQUIRED_FIELDS)
+    assert _check_pinned(broken, _core04(M), _opt04(M), M.REQUIRED_FIELDS)
     broken = copy.deepcopy(s4)
     broken["properties"]["may_not_embed"]["type"] = "string"
-    assert _check_pinned(broken, M.CORE_FIELDS, M.OPTIONAL_FIELDS, M.REQUIRED_FIELDS)
+    assert _check_pinned(broken, _core04(M), _opt04(M), M.REQUIRED_FIELDS)
 
 
 def test_CXC_PC_V04_T_READS_0_3(tmp_path):
@@ -377,7 +389,7 @@ def test_CXC_PC_V04_T_READS_0_3(tmp_path):
     extra = [p for p in on_disk if p not in BASE_DIGESTS]
     if extra:
         problems.append(f"files added under fixtures/: {extra}")
-    if HOST_CONTRACT != "0.4":
+    if HOST_CONTRACT != "0.5":      # [CXC-PC-V05-VERSION-0-5] rule (1)
         problems.append(f"HOST_CONTRACT is {HOST_CONTRACT!r}")
     # the same manifest of contract 0.1, 0.2 or 0.3 reads on a 0.4 host as before:
     # same granted set, manifest_sha256 of the shipped bytes, no may_not_embed

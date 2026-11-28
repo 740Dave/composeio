@@ -291,6 +291,17 @@ def test_CXC_PC_V05_T_HOST_SECTION_AGREEMENT(tmp_path):
         data = _agree_data(contract, ui, comp, gno)
         for host, want in (("composeio", want_comp), ("gnomon", want_gno)):
             ok, text, fields = _outcome(lambda: _validate(data, host=host))
+            # [CXC-PC-V05-HOST-SECTION-AGREEMENT] rule (7): the check adds no call to
+            # the section validator, and no foreign section is ever handed to it
+            seen, seen_ref = [], []
+            _outcome(lambda: _validate(data, host=host,
+                                       section_validator=lambda s: seen.append(s) or []))
+            ref_data = {k: v for k, v in data.items() if k != "ui"}
+            _outcome(lambda: _validate(ref_data, host=host,
+                                       section_validator=lambda s: seen_ref.append(s) or []))
+            if seen != seen_ref or len(seen) != 1:
+                problems.append(f"{rid} as {host}: section validator calls differ "
+                                f"with and without ui: {seen} vs {seen_ref}")
             if want is None:
                 if not ok:
                     problems.append(f"{rid} as {host}: refused, want accepted: {text}")

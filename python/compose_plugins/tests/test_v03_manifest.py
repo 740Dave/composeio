@@ -44,8 +44,8 @@ ROWS = [
     ("r6-0.3-warnings", "0.3", {"warnings": [{"id": "w", "title": "t", "text": "x"}]}, True, ()),
     ("r7-0.3-both", "0.3", {"capabilities": [AGENT],
                             "warnings": [{"id": "w", "title": "t", "text": "x"}]}, True, ()),
-    # [CXC-PC-V04-VERSION-0-4] rule (4): the refused newer MINOR is "0.5" from 0.4
-    ("r8-0.5-plain", "0.5", {}, False, ("0.5", "0.4")),
+    # [CXC-PC-V05-VERSION-0-5] rule (4): the refused newer MINOR is "0.6" from 0.5
+    ("r8-0.6-plain", "0.6", {}, False, ("0.6", "0.5")),
     ("r9-0.1-warnings", "0.1", {"warnings": [{"id": "w", "title": "t", "text": "x"}]}, False,
      ("warnings", "defined from contract 0.3")),
 ]
@@ -96,7 +96,7 @@ def test_CXC_PC_V03_T_VERSION_TABLE_path_property(tmp_path, contract, n_advisori
 def test_CXC_PC_V03_T_VERSION_TABLE_constants_and_schema_files():
     import compose_plugins.manifest as M
     from compose_plugins.version import HOST_CONTRACT
-    assert HOST_CONTRACT == "0.4"      # [CXC-PC-V04-VERSION-0-4] rule (1)
+    assert HOST_CONTRACT == "0.5"      # [CXC-PC-V05-VERSION-0-5] rule (1)
     s3 = json.loads(_schema_bytes("manifest-0.3.schema.json"))
     assert s3["x-compose-plugins-contract"] == "0.3"     # the 0.3 file stays 0.3 (rule (6))
     assert s3["properties"]["contract"]["enum"] == ["0.0", "0.1", "0.2", "0.3"]
@@ -108,20 +108,20 @@ def test_CXC_PC_V03_T_VERSION_TABLE_constants_and_schema_files():
         assert json.loads(_schema_bytes(f"manifest-{c}.schema.json"))[
             "x-compose-plugins-contract"] == c
     assert M.schema_for({"contract": "0.3"})["x-compose-plugins-contract"] == "0.3"
-    # [CXC-PC-V04-VERSION-0-4] rule (6): the host's own schema is the 0.4 file
-    assert M.schema()["x-compose-plugins-contract"] == HOST_CONTRACT == "0.4"
+    # [CXC-PC-V05-VERSION-0-5] rule (6): the host's own schema is the 0.5 file
+    assert M.schema()["x-compose-plugins-contract"] == HOST_CONTRACT == "0.5"
 
 
 def test_CXC_PC_V03_VERSION_0_3_reads_0_1_0_2_0_3_and_refuses_0_4_naming_both():
     from compose_plugins.errors import ContractVersionRefused
     from compose_plugins.version import check_contract
-    # [CXC-PC-V04-VERSION-0-4] rules (2) and (4): 0.4 is read, "0.5" is refused naming both
-    for c in ("0.0", "0.1", "0.2", "0.3", "0.4"):
+    # [CXC-PC-V05-VERSION-0-5] rules (2) and (4): 0.5 is read, "0.6" is refused naming both
+    for c in ("0.0", "0.1", "0.2", "0.3", "0.4", "0.5"):
         check_contract(c)
     with pytest.raises(ContractVersionRefused) as ei:
-        check_contract("0.5")
-    assert "contract 0.5" in str(ei.value) and "contract 0.4" in str(ei.value)
-    assert ei.value.manifest == "0.5" and ei.value.host == "0.4"
+        check_contract("0.6")
+    assert "contract 0.6" in str(ei.value) and "contract 0.5" in str(ei.value)
+    assert ei.value.manifest == "0.6" and ei.value.host == "0.5"
 
 
 # =========================================================================== #
@@ -267,8 +267,8 @@ def test_CXC_PC_V03_T_CAPABILITIES_WARNINGS_TABLE_no_declarations_render_as_0_2(
         pages.append(re.sub(r"manifest_sha256 [0-9a-f]{64}", "manifest_sha256", page))
     assert texts[0] == texts[1]
     assert pages[0] == pages[1]
-    # the footer is the library's constant, 0.4 ([CXC-PC-V04-READS-0-3-UNCHANGED] rule (3))
-    assert "contract 0.4</footer>" in pages[1]
+    # the footer is the library's constant, 0.5 ([CXC-PC-V05-READS-0-4-UNCHANGED] rule (3))
+    assert "contract 0.5</footer>" in pages[1]
 
 
 # =========================================================================== #
