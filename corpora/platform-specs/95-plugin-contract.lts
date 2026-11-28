@@ -12,7 +12,7 @@ updated: 2026-11-28
 ---
 # Shared Plug-in Contract v0.3 — runtime, package manifest and host; repo placement decided by HoP, path set at publication [SPEC:CXC-PLUGIN-CONTRACT]
 
-> One host-neutral plug-in contract, living in ComposeIO's public repo, that both ComposeIO and Gnomon implement. A plug-in is declared at three layers: R (runtime, spec 85 `ComposePlugin`, unchanged), P (a static `manifest.json` a host reads and renders for consent BEFORE any plug-in code is imported), H (the host: it owns consent, owns its own manifest section, and mounts a shared plain-web Plugin Manager). The contract is authoritative: when two hosts disagree, the host whose behaviour differs has the bug, and the arbiter is a hello-world conformance script both hosts run against their pinned contract version. v0.1 is exactly the size hello-world exercises. (0.3) Contract 0.3 is an additive MINOR that freezes the manifest schema, adds optional `capabilities` and `warnings`, asks consent only at grant changes, makes a refuse always stop, and records every state-changing operation with its operator; section 18 is the delta and section 19 holds its open decisions and the rulings made on independent QA of the built library (r27: built, not yet released).
+> One host-neutral plug-in contract, living in ComposeIO's public repo, that both ComposeIO and Gnomon implement. A plug-in is declared at three layers: R (runtime, spec 85 `ComposePlugin`, unchanged), P (a static `manifest.json` a host reads and renders for consent BEFORE any plug-in code is imported), H (the host: it owns consent, owns its own manifest section, and mounts a shared plain-web Plugin Manager). The contract is authoritative: when two hosts disagree, the host whose behaviour differs has the bug, and the arbiter is a hello-world conformance script both hosts run against their pinned contract version. v0.1 is exactly the size hello-world exercises. (0.3) Contract 0.3 is an additive MINOR that freezes the manifest schema, adds optional `capabilities` and `warnings`, asks consent only at grant changes, makes a refuse always stop, and records every state-changing operation with its operator; section 18 is the delta and section 19 holds its open decisions and the rulings made on independent QA of the built library (r27: built, not yet released). (0.4, r28) Contract 0.4 is an additive MINOR that adds one optional manifest field, `may_not_embed`, with which a plug-in declares that its app must not be embedded in a host's UI; section 20 is the delta (r28: built and independently checked, not yet released; one human check stays pending).
 
 ---
 
@@ -2644,6 +2644,170 @@ updated: 2026-11-28
 
 ---
 
+## 20. Contract 0.4: may_not_embed
+
+### [CXC-PC-V04-BASIS] Contract 0.4 is an additive MINOR over 0.3 that adds one optional manifest field, `may_not_embed`, and changes nothing else; ruled by composeux-architect, 2026-11-28
+
+- claim: contract 0.4 changes one thing and no more: a plug-in may declare in its manifest that its app must not be embedded in a host's own UI. The field is optional, defaults to false, and is valid only in a manifest that states contract "0.4". Every node of this section is a requirement, a ruling or a test of that one change.
+- rule: Freeze rule. The change is made under CXC-PC-V03-MANIFEST-FROZEN rule (2): the new field is optional, is valid only in a manifest that states that contract or a later one, and makes no existing field required. No existing field is removed, renamed, retyped or reworded, and no existing check is narrowed. The freeze itself is not restated here (CXC-PC-V04-MANIFEST-FROZEN-HOLDS).
+- note: Base. spec 95 r27 (contract 0.3) at public main bd79b21. The library of contract 0.3 is built and not yet released at r27. The release this delta describes is tag `plugin-contract-v0.4` with `compose-plugins` 0.4.0, cut under CXC-PC-RELEASE-TAGS.
+- note: The owner's words. The project owner's own words, typed 2026-11-28T20:28:19Z, verbatim: "An app's manifest can block viewing in an iFrame", and "the embed option should be an opt-out/refusal, e.g. "may not embed" with the assumption it's OK to embed unless the developer sets true for that manifest setting." The direction is that embedding is allowed by default and the plug-in developer opts out. The field name, its type, its validity gate and its consent reading are the writer's, within that direction.
+- note: Built, not yet released. the library is built (compose-plugins 0.4.0 candidate) and has been checked by one independent QA run, verdict PASS_WITH_NOTES; it is not released and the tag is not cut. Every requirement and test node of this section carries an `evidence` slot and an `evidence-fills-with` line. EMPTY is the sentinel for "never run"; an absent key would mean nobody thought to write it. A slot is filled only from the independent QA run. The one human check, that an app of a plug-in declaring `may_not_embed: true` opens only in a separate window, is not covered by that run and stays pending on CXC-PC-V04-MAY-NOT-EMBED (`evidence-pending`).
+- note: How edited. this delta adds section 20, relationship lines at the end of the file, and one sentence at the end of the header summary. No existing node, key or line of r27 is edited or removed; in particular the r27 nodes that say a capability or a check applies to "a manifest that states 0.3" are NOT amended, and CXC-PC-V04-VERSION-0-4 rule (8) states how they read under 0.4.
+- note: Out of scope. How a host embeds an app (frames, sandbox attributes, headers) is the host's own mechanism and is not specified here. Plugin Discovery stays out, as CXC-PC-V03-BASIS records. The library never checks whether an app can in fact be framed.
+- evidence: QA-verified 2026-11-28 against compose-plugins 0.4.0 candidate (the library landed with this revision): the diff bd79b21..ee0853d touches only the field, the version constant, the 0.4 schema and the page line; independent verdict PASS_WITH_NOTES
+- evidence-fills-with: the 0.4.0 release commit, the full suite output and its sha256, and the independent review verdict
+- status: ratified
+- status-detail: ratified 2026-11-28 by composeux-architect, contract owner
+- provenance: architect-synthesis — the one-field direction is the project owner's, ruled by composeux-architect, 2026-11-28; the node shapes are the writer's
+- basis: owner-decided (project owner)
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-V03-MANIFEST-FROZEN], [CXC-PC-V03-BASIS], [CXC-PC-VERSION-RULE], [CXC-PC-RELEASE-TAGS], [CXC-PC-V04-MAY-NOT-EMBED], [CXC-PC-V04-VERSION-0-4], [CXC-PC-V04-RULING-EMBED-NOT-A-CONSENT-TRIGGER], [CXC-PC-V04-READS-0-3-UNCHANGED], [CXC-PC-V04-MANIFEST-FROZEN-HOLDS]
+
+### [CXC-PC-V04-MAY-NOT-EMBED] `may_not_embed` is an optional top-level boolean, default false; when true, a host that embeds plug-in apps opens this plug-in's app only in a separate window; the library records and exposes it and never verifies it
+
+- rule: (1) `may_not_embed` is an optional top-level manifest field. (2) Its value is a JSON boolean, `true` or `false`, and nothing else. (3) It is valid only in a manifest that states `contract: "0.4"`. In a manifest that states "0.1", "0.2" or "0.3" it is REFUSED at install naming `may_not_embed` and stating "defined from contract 0.4", for any value, because a manifest is read by the contract it states (the same reading as CXC-PC-V03-VERSION-0-3 rule (3) for `capabilities`). (4) In a "0.4" manifest a value that is not a boolean (a string such as "true", a number, null, a list, an object) is REFUSED at install naming `may_not_embed`. (5) When the value is `true`, a host that embeds plug-in apps in its own UI (for example in a sandboxed frame) MUST open that plug-in's app only in a separate window, never inside any element of the host's own UI. (6) When the value is `false` or the field is absent, the host MAY embed the plug-in's app; it is not required to. (7) The field is a declaration the host honours. The library RECORDS it and EXPOSES it: the parsed `Manifest` carries `may_not_embed` as a boolean that is `False` when the field is absent, and the web manager shows the value on the page for the installed plug-in. The library never verifies it: no library code checks what the app serves, and no library code opens, embeds or blocks an app. (8) It is not a grant: it adds nothing to `granted`, it adds no line to the consent content (CXC-PC-CONSENT-CONTENT), and `manifest_sha256` stays the digest of the exact bytes of the shipped file. (9) It is read at the top level only; its position in the manifest and every other field are unchanged.
+- claim: Field table row. `may_not_embed` | optional | boolean | defined from 0.4. This is the one row appended to the table of CXC-PC-V03-MANIFEST-FROZEN; no other row changes.
+- default: false. Absent means false, which means the plug-in's app may be embedded.
+- boundary-case: each is REFUSED at install naming `may_not_embed`: `"may_not_embed": "true"`, `"may_not_embed": 1`, `"may_not_embed": 0`, `"may_not_embed": null`, `"may_not_embed": []`, and the field with any value in a manifest stating "0.1", "0.2" or "0.3". ACCEPTED in a manifest stating "0.4": the field absent, `true`, `false`.
+- verify-machine: CXC-PC-V04-T-MAY-NOT-EMBED-FIELD.
+- verify-human: on each host that embeds plug-in apps, an operator opens the app of a plug-in that declares `may_not_embed: true` and sees it in a separate window, then opens one that does not declare it and sees it where the host embeds apps. No conformance step can see this, so each embedding host carries this check itself.
+- tested-by: [CXC-PC-V04-T-MAY-NOT-EMBED-FIELD]
+- evidence: QA-verified 2026-11-28 against compose-plugins 0.4.0 candidate (the library landed with this revision): absent, true and false accepted under 0.4 with `Manifest.may_not_embed` False/True/False and shown on the plug-in page; 7 non-booleans and 6 pre-0.4 rows refused naming the field; consent and granted unchanged; read only by manifest.py, web.py and the 0.4 schema (probe output sha256 e7ad6472…e132); the host glass check is handed to embedding hosts
+- evidence-pending: each embedding host must verify a may_not_embed: true app opens only in a separate window
+- evidence-fills-with: the raw output of the table-driven test with the library commit and the sha256 of the output file, and for each embedding host the glass check result
+- status: ratified
+- status-detail: ratified 2026-11-28 by composeux-architect, contract owner
+- provenance: architect-synthesis — the opt-out field, its default and the host duty are the project owner's direction, ruled by composeux-architect, 2026-11-28; the grammar, the refusals, the exposure points and the not-a-grant reading are the writer's
+- basis: owner-decided (project owner)
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-MANIFEST-FIELDS], [CXC-PC-UNKNOWN-KEYS], [CXC-PC-CONSENT-CONTENT], [CXC-PC-WEB-UI], [CXC-PC-V03-CAPABILITIES], [CXC-PC-V03-VERSION-0-3], [CXC-PC-V04-VERSION-0-4], [CXC-PC-V04-RULING-EMBED-NOT-A-CONSENT-TRIGGER]
+
+### [CXC-PC-V04-T-MAY-NOT-EMBED-FIELD] Test: `may_not_embed` is accepted under 0.4, refused outside 0.4 and as a non-boolean, defaults to false and is exposed
+
+- procedure: build manifests from the hello-world v1 manifest. Under "0.4": (field absent), (`true`), (`false`), and one row per non-boolean value (`"true"`, `"false"`, `1`, `0`, `null`, `[]`, `{}`). Under each of "0.1", "0.2" and "0.3": (`true`) and (`false`). Run each through the validator and through install and record the outcome and the refusal text. For each installed row read the parsed `Manifest` and the web manager page for that plug-in. For the three accepted 0.4 rows compare the consent content and the `granted` set with those of the same manifest without the field, and compare `manifest_sha256` with the sha256 of the shipped bytes.
+- asserts: the three accepted 0.4 rows install; every non-boolean row is refused naming `may_not_embed`; the six rows under "0.1", "0.2" and "0.3" are refused naming `may_not_embed` and "defined from contract 0.4"; the validator and install give the same outcome for every row; the parsed `Manifest` reports `may_not_embed` as `False` for the absent row and for every accepted pre-0.4 manifest of the suite, `True` for the `true` row and `False` for the `false` row; the web manager page shows the value for each installed row; consent content and `granted` are identical with and without the field; `manifest_sha256` equals the sha256 of the shipped bytes; a search of the library finds no code that reads `may_not_embed` except the validator, the schema, the `Manifest` and the web manager page.
+- verify-machine: the test exits non-zero if any row's outcome, named field or exposed value differs.
+- verify-human: none required.
+- evidence: QA-verified 2026-11-28 against compose-plugins 0.4.0 candidate (the library landed with this revision): every procedure row run through the validator and install with identical outcomes, 0 mismatches (probe output sha256 e7ad6472…e132); mutants mut1, mut2 and mut4 caught
+- evidence-fills-with: the raw output of the table-driven test with the library commit and the sha256 of the output file
+- status: ratified
+- status-detail: ratified 2026-11-28 by composeux-architect, contract owner
+- basis: contract-owner design call
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-V04-MAY-NOT-EMBED]
+
+### [CXC-PC-V04-VERSION-0-4] A 0.4 library reads 0.1, 0.2, 0.3 and 0.4 manifests and refuses "0.5" naming both versions; a 0.3 library refuses a 0.4 manifest, so a plug-in that needs the flag is never installed where it would be ignored
+
+- rule: (1) the library reports its contract as "0.4". (2) A 0.4 host accepts a manifest whose `contract` is "0.1", "0.2", "0.3" or "0.4", by rule (4) of CXC-PC-VERSION-RULE. (3) A manifest that states "0.1", "0.2" or "0.3" and carries `may_not_embed` is REFUSED at install naming the key and stating "defined from contract 0.4" (CXC-PC-V04-MAY-NOT-EMBED rule (3)). (4) A manifest that states "0.5" is REFUSED at install naming `0.5` and `0.4`, by CXC-PC-VERSION-RULE rule (5). (5) A 0.3 library refuses a "0.4" manifest by the existing newer-minor rule (CXC-PC-VERSION-RULE rule (5), CXC-PC-NC-CONTRACT-MISMATCH), unchanged. Because of this, a plug-in that needs `may_not_embed` honoured can never be installed on a library that would silently ignore it. (6) The library ships a fourth schema file, `manifest-0.4.schema.json`, reporting `x-compose-plugins-contract: "0.4"`; `manifest-0.1.schema.json`, `manifest-0.2.schema.json` and `manifest-0.3.schema.json` stay byte-identical to the files shipped with 0.3.0; the schema is selected by the manifest's own `contract` (CXC-PC-V02-SCHEMA-FILES). (7) The tag is `plugin-contract-v0.4`, cut with `compose-plugins` 0.4.0 (CXC-PC-RELEASE-TAGS). (8) Every 0.3 field and check that r27 ties to a manifest stating "0.3" applies to a manifest stating "0.3" or "0.4": `capabilities`, `warnings`, the grant-free config advisory and the host policy hook. This is the reading of CXC-PC-V03-MANIFEST-FROZEN rule (2) ("that contract or a later one") and of CXC-PC-V03-RULING-POLICY-SCOPE. A manifest stating "0.1" or "0.2" is validated exactly as under 0.3.
+- consequence: Negative control input. CXC-PC-NC-CONTRACT-MISMATCH names a contract one MINOR above the host's. From 0.4 the conformance script MUST send "0.5"; sending "0.4" to a 0.4 host would install it and fail the control.
+- default: a manifest of contract "0.1", "0.2" or "0.3" reads exactly as under 0.3, and is embeddable by default.
+- boundary-case: `contract: "0.3"` with `may_not_embed` is refused naming `may_not_embed`; `contract: "0.2"` with `capabilities` is still refused naming `capabilities`; `contract: "0.4"` with `capabilities`, `warnings` and `may_not_embed` all present installs; `contract: "0.5"` is refused naming `0.5` and `0.4`.
+- verify-machine: CXC-PC-V04-T-VERSION-TABLE-0-4.
+- verify-human: none required — structural.
+- tested-by: [CXC-PC-V04-T-VERSION-TABLE-0-4]
+- evidence: QA-verified 2026-11-28 against compose-plugins 0.4.0 candidate (the library landed with this revision): HOST_CONTRACT and the 0.4 schema both read "0.4"; 0.1 to 0.4 read; 0.5 refused naming 0.5 and 0.4; the 0.3.0 library refuses 0.4; capabilities, warnings, the advisory and the policy hook work under 0.4; earlier schemas byte-identical; the tag is not yet cut
+- evidence-fills-with: the raw output of the table-driven test with the library commit and the sha256 of the output file
+- status: ratified
+- status-detail: ratified 2026-11-28 by composeux-architect, contract owner
+- provenance: architect-synthesis — the MINOR rule is the contract's; applying the manifest-states-its-own-version reading to the new key follows CXC-PC-V03-VERSION-0-3; the schema file, the tag, the negative-control input and rule (8) are the writer's, following the 0.3 pattern, and are flagged for ratify
+- basis: contract-owner design call
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-VERSION-RULE], [CXC-PC-V03-VERSION-0-3], [CXC-PC-V02-SCHEMA-FILES], [CXC-PC-NC-CONTRACT-MISMATCH], [CXC-PC-RELEASE-TAGS], [CXC-PC-V03-MANIFEST-FROZEN], [CXC-PC-V03-RULING-POLICY-SCOPE], [CXC-PC-V04-MAY-NOT-EMBED]
+
+### [CXC-PC-V04-T-VERSION-TABLE-0-4] Test: the version table accepts `may_not_embed` only under "0.4", keeps every 0.3 key valid under "0.4", and refuses "0.5" naming both versions
+
+- procedure: build manifests from the hello-world v1 manifest: (0.3 plain), (0.3 with `may_not_embed`), (0.4 plain), (0.4 with `may_not_embed` true), (0.4 with `capabilities`, `warnings` and a config_schema property named `path`), (0.2 with `may_not_embed`), (0.1 with `may_not_embed`), (0.2 with `capabilities`), (0.5 plain); run each through the validator and through install; record the outcome and the refusal text. Run the (0.4 plain) manifest against a 0.3 library (the 0.3.0 package). Compare the library constant with the shipped 0.4 schema's `x-compose-plugins-contract` and hash the three earlier schema files.
+- asserts: the rows (0.3 plain), (0.4 plain), (0.4 with `may_not_embed` true) and (0.4 with `capabilities`, `warnings` and `path`) install; the last one carries one `config-grant-bearing` advisory naming the property; the rows (0.3 with `may_not_embed`), (0.2 with `may_not_embed`) and (0.1 with `may_not_embed`) are refused naming `may_not_embed` and "defined from contract 0.4"; the row (0.2 with `capabilities`) is refused naming `capabilities` and "defined from contract 0.3"; the row (0.5 plain) is refused naming `0.5` and `0.4`; a 0.3 library refuses the (0.4 plain) manifest naming `0.4` and `0.3`; the library constant equals "0.4" and equals the shipped 0.4 schema's `x-compose-plugins-contract`; the three earlier schema files are byte-identical to their 0.3.0 digests.
+- verify-machine: the test exits non-zero if any row's outcome or named version differs.
+- verify-human: none required.
+- evidence: QA-verified 2026-11-28 against compose-plugins 0.4.0 candidate (the library landed with this revision): all 9 rows plus the 0.3-library row match the asserts, with the validator equal to install on each (probe output sha256 e7ad6472…e132)
+- evidence-fills-with: the raw output of the table-driven test with the library commit and the sha256 of the output file
+- status: ratified
+- status-detail: ratified 2026-11-28 by composeux-architect, contract owner
+- basis: contract-owner design call
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-V04-VERSION-0-4], [CXC-PC-V03-T-VERSION-TABLE]
+
+### [CXC-PC-V04-RULING-EMBED-NOT-A-CONSENT-TRIGGER] Ruled: a change of `may_not_embed` in an upgrade is not a consent trigger, because it is presentation, not reach
+
+- question: consent is asked at install and at an upgrade that widens grants or changes the EULA, a capability or a warning (CXC-PC-V03-CONSENT-TRIGGERS). Should an upgrade that adds, removes or flips `may_not_embed` also ask?
+- rule: NO. `may_not_embed` is not added to the consent triggers, to `upgrade_widens` or to `declarations_change`. An upgrade whose only change in the manifest, besides `version` and `contract`, is `may_not_embed` calls no consent gate, writes no consent record, and follows CXC-PC-V03-CONSENT-TRIGGERS rule (3).
+- why: consent is for what a plug-in may do. `may_not_embed` is about where the host shows the plug-in's app, which is presentation and not reach: it widens no grant, and setting it moves the plug-in only toward MORE isolation, a separate window instead of the host's UI. Clearing it only returns the plug-in to the default every earlier plug-in already has, and what an embedded app can do is bounded by the host's own embedding, not by the plug-in. A consent screen for it would be noise that trains operators to click through the one that matters.
+- applied-in: CXC-PC-V04-T-EMBED-NO-CONSENT
+- if-reopened: add the change of `may_not_embed` to the triggers of CXC-PC-V03-CONSENT-TRIGGERS rule (1) as a third declaration kind, and add a line for it to the consent content.
+- invalidating-assumption: a host's embedding gives an embedded app more reach than the same app has in a separate window, so that clearing the flag widens what the plug-in can do
+- ruled-by: composeux-architect (design authority), 2026-11-28
+- evidence: QA-verified 2026-11-28 against compose-plugins 0.4.0 candidate (the library landed with this revision): flag-only upgrades call no gate and write no consent line, while a widening upgrade still gates; a planted gate-on-flag mutant (mut5) is caught
+- status: decided
+- basis: contract-owner design call
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-V03-CONSENT-TRIGGERS], [CXC-PC-V03-DECLARATION-CHANGE-PREDICATE], [CXC-PC-CONSENT-WIDENING], [CXC-PC-V04-MAY-NOT-EMBED], [CXC-PC-V04-T-EMBED-NO-CONSENT]
+
+### [CXC-PC-V04-T-EMBED-NO-CONSENT] Test: an upgrade that only flips `may_not_embed` calls no consent gate
+
+- procedure: with a host whose `consent_gate` is a counting spy that grants, install a "0.4" plug-in v1 that states no `may_not_embed`; then run these upgrades, each time from the same v1 state: (v2 differing only in `version` and in `may_not_embed` set `true`), (v2 differing only in `version` and in `may_not_embed` set `false`), (v1 with `may_not_embed` `true`, then v2 differing only in `version` and `may_not_embed` set `false`), (a "0.3" v1, then a "0.4" v2 differing only in `version`, `contract` and `may_not_embed` set `true`), and for contrast (v2 that sets `may_not_embed` `true` and also adds a `network` permission). After each, read the consent store, the install log and the parsed `Manifest`.
+- asserts: the spy is called once at the install and zero times at each of the four flag-only upgrades; once at the contrast upgrade, which is gated by the widening and not by the flag; the consent store gains no line at a flag-only upgrade; each upgrade appends its lifecycle entry; the parsed `Manifest` after each flag-only upgrade reports the new value of `may_not_embed`.
+- verify-machine: non-zero exit on any count or value that differs.
+- verify-human: none required.
+- evidence: QA-verified 2026-11-28 against compose-plugins 0.4.0 candidate (the library landed with this revision): counting spy at install 1 / flag-only 0 across 5 flips, including 0.3→0.4 / contrast 1; consent store +0, log +1, parsed flag updated (probe output sha256 e7ad6472…e132)
+- evidence-fills-with: the raw output of the spy run with the library commit and the sha256 of the output file
+- status: ratified
+- status-detail: ratified 2026-11-28 by composeux-architect, contract owner
+- basis: contract-owner design call
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-V04-RULING-EMBED-NOT-A-CONSENT-TRIGGER], [CXC-PC-V03-T-GATE-CALLS]
+
+### [CXC-PC-V04-READS-0-3-UNCHANGED] A 0.4 library reads contract "0.3", "0.2" and "0.1" manifests unchanged, and the 0.3 suite and fixtures stay unmodified
+
+- rule: (1) For a manifest that states "0.1", "0.2" or "0.3", a 0.4 library validates, renders, hashes and installs exactly as a 0.3 library: the same refusals naming the same fields, the same `granted` set, the same `manifest_sha256`. (2) The conformance fixtures of the 0.3 suite, including `hello_world_v1`, `hello_world_v2` and `hello_world_eula` with the digests recorded at CXC-PC-V03-READS-0-2-UNCHANGED and every fixture directory the 0.3 build added, and their plug-in code, stay in the suite UNMODIFIED, byte for byte; a 0.4 fixture is a new directory, never an edit of these. (3) The consent content of each is byte-identical to 0.3's apart from the page footer's contract version, the one exception CXC-PC-V02-STORES-COMPAT `page-identity` already states. (4) The conformance script runs the steps and negative controls of 0.3 against these fixtures, with the negative control for a newer MINOR moved to "0.5" (CXC-PC-V04-VERSION-0-4 `consequence`). (5) The 0.3 test files, UNMODIFIED and taken from the 0.3 base commit, run against the 0.4 library. A failure is excepted only where it is one of these five, each named with its 0.4 node, and nothing else is excepted: (a) the library's own contract constant, CXC-PC-V04-VERSION-0-4 rule (1); (b) the version table, a 0.3 assertion that "0.4" is refused or unshipped, CXC-PC-V04-VERSION-0-4 rules (2), (4) and (6); (c) the next-minor input of the negative control, moved to "0.5", CXC-PC-V04-VERSION-0-4 `consequence`; (d) the page footer reading contract 0.4, rule (3) of this node with CXC-PC-V02-STORES-COMPAT `page-identity`; (e) the field-set and coverage pins gaining `may_not_embed`, CXC-PC-V04-MAY-NOT-EMBED and CXC-PC-V04-MANIFEST-FROZEN-HOLDS rule (2) (CXC-PC-V04-T-READS-0-3).
+- default: none.
+- boundary-case: a 0.3 manifest whose `config_schema` has a property named `path` installs on a 0.4 host and carries the same advisory as under 0.3.
+- verify-machine: CXC-PC-V04-T-READS-0-3.
+- verify-human: none required.
+- tested-by: [CXC-PC-V04-T-READS-0-3]
+- evidence: QA-verified 2026-11-28 against compose-plugins 0.4.0 candidate (the library landed with this revision): 26 fixture and schema files byte-identical to bd79b21; conformance 21/21 inprocess and 23/23 subprocess with the 0.3 step set and NC3 at "0.5"; the unmodified 0.3 tests have 0 unmapped failures
+- evidence-fills-with: the raw output of the compatibility test and of the 0.3 test files run unmodified against the 0.4 library, with the library commit and the sha256 of each output
+- status: ratified
+- status-detail: ratified 2026-11-28 by composeux-architect, contract owner
+- provenance: architect-synthesis — the compatibility rule is the contract's additive rule; the wording follows CXC-PC-V03-READS-0-2-UNCHANGED
+- basis: contract-owner design call
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-V03-READS-0-2-UNCHANGED], [CXC-PC-V03-RULING-READS-0-2-EXCEPTIONS], [CXC-PC-V02-STORES-COMPAT], [CXC-PC-CONFORMANCE-SCRIPT], [CXC-PC-V04-VERSION-0-4], [CXC-PC-V04-MANIFEST-FROZEN-HOLDS]
+
+### [CXC-PC-V04-T-READS-0-3] Test: the 0.3 fixtures are unmodified, every 0.3 test still passes against the 0.4 library, and the field set is pinned
+
+- procedure: hash every fixture file of the 0.3 suite at the 0.3 base commit and again in the 0.4 tree; run the 0.3 test files (test_v03_*.py and the earlier suites), UNMODIFIED and taken from the 0.3 base commit, not an adapted copy, against the 0.4 library, and map every failure to an exception; run the conformance script at both isolation levels; run the field-set pinning test of CXC-PC-V04-MANIFEST-FROZEN-HOLDS.
+- asserts: each fixture digest at the 0.4 tree equals the digest at the base commit; every 0.3 test passes except those that are one of five exceptions, each named in the output with its 0.4 node, and nothing else is excepted: (a) the library's own contract constant (CXC-PC-V04-VERSION-0-4 rule (1)); (b) the version table, where a 0.3 assertion that "0.4" is refused or unshipped is superseded (CXC-PC-V04-VERSION-0-4 rules (2), (4) and (6)); (c) the next-minor input of the negative control, moved from "0.4" to "0.5" (CXC-PC-V04-VERSION-0-4 `consequence`); (d) the page footer reading contract 0.4 (CXC-PC-V04-READS-0-3-UNCHANGED rule (3), CXC-PC-V02-STORES-COMPAT `page-identity`); (e) the field-set and coverage pins, which gain `may_not_embed` (CXC-PC-V04-MAY-NOT-EMBED, CXC-PC-V04-MANIFEST-FROZEN-HOLDS rule (2)); a failure that is none of the five is a regression; the evidence is this unmodified run, not any adapted copy the build keeps; the script passes its steps and negative controls at both isolation levels; the pinning test passes.
+- verify-machine: non-zero exit on any mismatch.
+- verify-human: none required.
+- evidence: QA-verified 2026-11-28 against compose-plugins 0.4.0 candidate (the library landed with this revision): unmodified bd79b21 tests 23 failed / 1647 passed, each failure mapped to one of the five named exceptions (unmodified-run output sha256 ebc894ef…74a4); fixture digests equal; conformance passes at both levels
+- evidence-fills-with: the raw output of the unmodified 0.3 run with its list of mapped exceptions, the fixture digest comparison, the library commit and the sha256 of each output
+- status: ratified
+- status-detail: ratified 2026-11-28 by composeux-architect, contract owner
+- basis: contract-owner design call
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-V04-READS-0-3-UNCHANGED], [CXC-PC-V03-T-READS-0-2], [CXC-PC-V03-RULING-READS-0-2-EXCEPTIONS], [CXC-PC-V04-MANIFEST-FROZEN-HOLDS]
+
+### [CXC-PC-V04-MANIFEST-FROZEN-HOLDS] The manifest stays frozen: CXC-PC-V03-MANIFEST-FROZEN still governs, and 0.4 adds its one field under it
+
+- rule: (1) CXC-PC-V03-MANIFEST-FROZEN governs unchanged. This node does not restate it, amend it or replace it; a reader or an agent cites that node for the rules of the freeze. (2) The one field 0.4 adds is `may_not_embed` (CXC-PC-V04-MAY-NOT-EMBED), added under that node's rule (2). Any further field is a further contract version, never an edit of 0.4 after ratification. (3) The frozen artifact of 0.4 is `manifest-0.4.schema.json`, generated from the validator's patterns, which never changes after the tag; the 0.3 schema file stays as it was (CXC-PC-V04-VERSION-0-4 rule (6)).
+- default: none.
+- boundary-case: a proposal that adds a second field to 0.4 after ratification is a new contract version, not an edit; a proposal that makes `may_not_embed` required is refused by CXC-PC-V03-MANIFEST-FROZEN rule (2).
+- verify-machine: a pinning test holds the field names, requiredness and JSON types of the 0.3 table plus `may_not_embed` (21 fields) as a literal, and fails when the validator or the shipped 0.4 schema drops, renames, retypes or newly requires any of them; the shipped 0.4 schema equals the generated one; CXC-PC-V04-T-READS-0-3.
+- verify-human: none required — structural.
+- tested-by: [CXC-PC-V04-T-READS-0-3]
+- evidence: QA-verified 2026-11-28 against compose-plugins 0.4.0 candidate (the library landed with this revision): 21 core fields equal the 0.4 schema properties; `may_not_embed` is optional and boolean; the shipped 0.4 schema equals the generated one; the 0.3 schema has no `may_not_embed` and its bytes are unchanged
+- evidence-fills-with: the raw output of the pinning test with the library commit and the sha256 of the output file
+- status: ratified
+- status-detail: ratified 2026-11-28 by composeux-architect, contract owner
+- provenance: architect-synthesis — the freeze and its additive rule are CXC-PC-V03-MANIFEST-FROZEN's; this node only records that 0.4 keeps to them
+- basis: contract-owner design call
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-V03-MANIFEST-FROZEN], [CXC-PC-V04-BASIS], [CXC-PC-V04-MAY-NOT-EMBED], [CXC-PC-V04-VERSION-0-4]
+
+---
+
 ## Relationships
 
 ### Semantic
@@ -2880,6 +3044,25 @@ updated: 2026-11-28
 - [CXC-PC-V03-DECLARATION-CHANGE-PREDICATE] RELATED_TO [CXC-PC-V03-T-UPGRADE-ADDS-AGENT-MESSAGING]
 - [CXC-PC-V03-DECLARATION-CHANGE-PREDICATE] EXTENDS [CXC-PC-CONSENT-WIDENING]
 - [CXC-PC-V03-LIFECYCLE-RECORD-COMPAT] EXTENDS [CXC-PC-V02-INSTALL-LOG-MALFORMED-LINES]
+- [CXC-PC-V04-BASIS] PART_OF [SPEC:CXC-PLUGIN-CONTRACT]
+- [CXC-PC-V04-MAY-NOT-EMBED] PART_OF [SPEC:CXC-PLUGIN-CONTRACT]
+- [CXC-PC-V04-T-MAY-NOT-EMBED-FIELD] PART_OF [SPEC:CXC-PLUGIN-CONTRACT]
+- [CXC-PC-V04-VERSION-0-4] PART_OF [SPEC:CXC-PLUGIN-CONTRACT]
+- [CXC-PC-V04-T-VERSION-TABLE-0-4] PART_OF [SPEC:CXC-PLUGIN-CONTRACT]
+- [CXC-PC-V04-RULING-EMBED-NOT-A-CONSENT-TRIGGER] PART_OF [SPEC:CXC-PLUGIN-CONTRACT]
+- [CXC-PC-V04-T-EMBED-NO-CONSENT] PART_OF [SPEC:CXC-PLUGIN-CONTRACT]
+- [CXC-PC-V04-READS-0-3-UNCHANGED] PART_OF [SPEC:CXC-PLUGIN-CONTRACT]
+- [CXC-PC-V04-T-READS-0-3] PART_OF [SPEC:CXC-PLUGIN-CONTRACT]
+- [CXC-PC-V04-MANIFEST-FROZEN-HOLDS] PART_OF [SPEC:CXC-PLUGIN-CONTRACT]
+- [CXC-PC-V04-VERSION-0-4] EXTENDS [CXC-PC-V03-VERSION-0-3]
+- [CXC-PC-V04-READS-0-3-UNCHANGED] EXTENDS [CXC-PC-V03-READS-0-2-UNCHANGED]
+- [CXC-PC-V04-MANIFEST-FROZEN-HOLDS] DEPENDS_ON [CXC-PC-V03-MANIFEST-FROZEN]
+- [CXC-PC-V04-MAY-NOT-EMBED] DEPENDS_ON [CXC-PC-V04-VERSION-0-4]
+- [CXC-PC-V04-RULING-EMBED-NOT-A-CONSENT-TRIGGER] EXTENDS [CXC-PC-V03-CONSENT-TRIGGERS]
+- [CXC-PC-V04-MAY-NOT-EMBED] RELATED_TO [CXC-PC-V04-T-MAY-NOT-EMBED-FIELD]
+- [CXC-PC-V04-VERSION-0-4] RELATED_TO [CXC-PC-V04-T-VERSION-TABLE-0-4]
+- [CXC-PC-V04-RULING-EMBED-NOT-A-CONSENT-TRIGGER] RELATED_TO [CXC-PC-V04-T-EMBED-NO-CONSENT]
+- [CXC-PC-V04-READS-0-3-UNCHANGED] RELATED_TO [CXC-PC-V04-T-READS-0-3]
 
 ---
 
