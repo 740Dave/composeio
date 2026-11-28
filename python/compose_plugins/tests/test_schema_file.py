@@ -40,7 +40,8 @@ def test_schema_is_valid_draft_2020_12_and_accepts_the_valid_manifest():
 def test_schema_carries_the_contract_version():
     s = schema()
     assert s["x-compose-plugins-contract"] == HOST_CONTRACT
-    assert s["properties"]["contract"]["enum"] == ["0.0", "0.1", "0.2", "0.3"]
+    # [CXC-PC-V04-VERSION-0-4] rules (1) and (6): the host schema is the 0.4 one
+    assert s["properties"]["contract"]["enum"] == ["0.0", "0.1", "0.2", "0.3", "0.4"]
 
 
 def test_schema_field_set_equals_the_validators():
@@ -82,6 +83,8 @@ DEDICATED_TESTS = {
                      "test_CXC_PC_V03_T_CAPABILITIES_WARNINGS_TABLE_capabilities_refused"),
     "warnings": ("test_v03_manifest",
                  "test_CXC_PC_V03_T_CAPABILITIES_WARNINGS_TABLE_warnings_refused"),
+    # (0.4) [CXC-PC-V04-MANIFEST-FROZEN-HOLDS] rule (2): the one field 0.4 adds
+    "may_not_embed": ("test_v04_may_not_embed", "test_CXC_PC_V04_T_MAY_NOT_EMBED_FIELD"),
 }
 
 

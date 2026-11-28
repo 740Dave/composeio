@@ -374,7 +374,8 @@ def test_CXC_PC_V02_T_INSTALL_LOG_DIVERGENCE(tmp_path):
     st, h, clean = wsgi(app, "", "/")
     norm = clean.replace(app.csrf_token("op"), "{CSRF}")
     golden = (GOLDEN / "index_hello_world_installed.html").read_text()
-    assert norm == golden.replace(", contract 0.1</footer>", ", contract 0.3</footer>")
+    # [CXC-PC-V04-READS-0-3-UNCHANGED] rule (3): the footer names contract 0.4
+    assert norm == golden.replace(", contract 0.1</footer>", ", contract 0.4</footer>")
     assert "Install log findings" not in clean
     # event N in the log, the record at N-1
     _append_raw(pm, line(2, event="enable", from_state="installed", to_state="enabled",

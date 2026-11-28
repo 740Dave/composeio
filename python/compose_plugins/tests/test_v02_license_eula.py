@@ -56,7 +56,8 @@ VERSION_ROWS = [
     ("0.2-license", "0.2", True, False, "installed", None),
     ("0.2-eula", "0.2", False, True, "installed", None),
     ("0.2-both", "0.2", True, True, "installed", None),
-    ("0.4-plain", "0.4", False, False, "refused", "contract"),
+    # [CXC-PC-V04-VERSION-0-4] rule (4): the refused newer MINOR is "0.5" from 0.4
+    ("0.5-plain", "0.5", False, False, "refused", "contract"),
 ]
 
 
@@ -82,7 +83,7 @@ def test_CXC_PC_V02_T_VERSION_GATES_THE_NEW_KEYS(tmp_path, rid, contract, lic, e
         if named in ("license", "eula"):
             assert "defined from contract 0.2" in str(exc)
         else:
-            assert "0.4" in str(exc) and cp().version.HOST_CONTRACT in str(exc)
+            assert "0.5" in str(exc) and cp().version.HOST_CONTRACT in str(exc)
     else:
         assert pm.state("hello_world") == "installed"
 
@@ -90,13 +91,13 @@ def test_CXC_PC_V02_T_VERSION_GATES_THE_NEW_KEYS(tmp_path, rid, contract, lic, e
 def test_CXC_PC_V02_T_VERSION_GATES_THE_NEW_KEYS_constant_and_schema():
     from compose_plugins.manifest import schema
     from compose_plugins.version import HOST_CONTRACT
-    assert HOST_CONTRACT == "0.3"
+    assert HOST_CONTRACT == "0.4"      # [CXC-PC-V04-VERSION-0-4] rule (1)
     s = schema()
     assert s["x-compose-plugins-contract"] == HOST_CONTRACT
     assert "license" in s["properties"] and "eula" in s["properties"]
     assert "license" not in s["required"] and "eula" not in s["required"]
     assert "defined from contract 0.2" in s["description"]
-    assert cp().__version__ == "0.3.0"
+    assert cp().__version__ == "0.4.0"      # [CXC-PC-V04-VERSION-0-4] rule (7)
 
 
 # =========================================================================== #
@@ -325,7 +326,8 @@ def test_CXC_PC_V02_T_EULA_RENDERED_VERBATIM_absent_is_0_1(tmp_path):
     # (0.3) the two differences: the footer names the contract this library implements,
     # and the gated screen's visible labels read Accept and Refuse
     # ([CXC-PC-V03-RULING-BUTTON-LABELS]); the `decision` values are unchanged
-    assert norm == golden.replace(", contract 0.1</footer>", ", contract 0.3</footer>").replace(
+    # ([CXC-PC-V04-READS-0-3-UNCHANGED] rule (3): the footer names contract 0.4)
+    assert norm == golden.replace(", contract 0.1</footer>", ", contract 0.4</footer>").replace(
         "<button>accept</button>", "<button>Accept</button>").replace(
         "<button>refuse</button>", "<button>Refuse</button>")
 
@@ -582,7 +584,7 @@ SCHEMA_ROWS = [  # (id, contract, license, eula, passes its selected schema)
     ("0.1-plain", "0.1", False, False, True), ("0.1-license", "0.1", True, False, False),
     ("0.1-eula", "0.1", False, True, False), ("0.2-plain", "0.2", False, False, True),
     ("0.2-license", "0.2", True, False, True), ("0.2-eula", "0.2", False, True, True),
-    ("0.2-both", "0.2", True, True, True), ("0.4-plain", "0.4", False, False, False),
+    ("0.2-both", "0.2", True, True, True), ("0.5-plain", "0.5", False, False, False),   # [CXC-PC-V04-VERSION-0-4] rule (4)
 ]
 
 
