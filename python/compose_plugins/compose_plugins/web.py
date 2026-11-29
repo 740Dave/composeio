@@ -330,6 +330,11 @@ class PluginManagerApp:
         found = ("<h2>Install log findings</h2><ul class='install-log-findings'>"
                  + "".join(f"<li>{e(f.message)}</li>" for f in findings) + "</ul>"
                  if findings else "")
+        # (0.5) [CXC-PC-V05-EXPOSURE-WIDENING] rule (2): shown as the install-log findings are,
+        # nothing when none (always none on a loopback host); report only
+        ux = self.manager.ui_exposure_findings()
+        found += ("<h2>UI exposure findings</h2><ul class='ui-exposure-findings'>"
+                  + "".join(f"<li>{e(f.message)}</li>" for f in ux) + "</ul>" if ux else "")
         body = (f"{found}<table><tr><th>plug-in</th><th>version</th><th>state</th><th>status</th>"
                 f"<th>upgrades</th></tr>{rows}</table>"
                 f"<form method='post' action='{e(prefix)}/install/prepare'>"

@@ -822,91 +822,236 @@ def test_CXC_PC_V05_T_UI_EXPOSURE(tmp_path):
     assert not problems, "\n".join(problems)
 
 
-class _ClassBeyond(__import__("v03_helpers").Host03):
-    """A host that declares the member the way the base class does: at class level."""
-    ui_exposure = "beyond-loopback"
+_NODECL = object()
 
 
-class _ClassBad(__import__("v03_helpers").Host03):
-    ui_exposure = "Loopback"
+def _ctor_host(cls_exposure, kw):
+    """A stub host class whose ui_exposure is declared at CLASS level (``cls_exposure``,
+    None = not declared) and whose constructor is then called a second time with the
+    Host keywords ``kw`` (None = no second call), as a real host's constructor would."""
+    from compose_plugins.host import Host
+    from v03_helpers import Host03
+
+    class _H(Host03):
+        def __init__(self, root, level="inprocess", gate=None):
+            super().__init__(root, level, gate=gate)
+            if kw is not None:
+                Host.__init__(self, "testhost", state_root=root, minimum_isolation=level, **kw)
+    if cls_exposure is not _NODECL:
+        _H.ui_exposure = cls_exposure
+    return _H
 
 
 def test_CXC_PC_V05_T_UI_EXPOSURE_class_level_member(tmp_path):
-    """[CXC-PC-V05-T-UI-EXPOSURE]: the member declared as a CLASS attribute is honoured
-    (the base class declares it the same way) and checked, not discarded by __init__."""
+    """[CXC-PC-V05-T-UI-EXPOSURE] X10 to X12 and the bad values, as class attribute and keyword."""
     from compose_plugins.errors import PluginContractRefusal
     from compose_plugins.lifecycle import PluginManager
-    from v03_helpers import Host03
-    # the class-level beyond-loopback host gates a ui-only upgrade once, shows the ui line
-    (tmp_path / "c1").mkdir()
-    host, pm = _exposure_host(tmp_path / "c1", None, cls=_ClassBeyond)
-    assert host.ui_exposure == "beyond-loopback"
-    p = do_install(pm, pkg(tmp_path / "c1", "v1", contract="0.5", ui=UI_X))
-    assert any(ln.label == "ui" for ln in p.content.lines)
+    problems: "list[str]" = []
+
+    def x1_calls(name, cls):
+        (tmp_path / name).mkdir()
+        host, pm = _exposure_host(tmp_path / name, None, cls=cls)
+        p = do_install(pm, pkg(tmp_path / name, "v1", contract="0.5", ui=UI_X))
+        n0 = len(host.gate_calls)
+        do_upgrade(pm, pkg(tmp_path / name, "v2", contract="0.5", version_str="1.0.1",
+                           ui=_with(UI_X, ui_path="/other")))
+        return host.ui_exposure, any(ln.label == "ui" for ln in p.content.lines), \
+            len(host.gate_calls) - n0
+    # X10: class-level beyond-loopback, constructed with no keyword: gated once
+    got = x1_calls("x10", _ctor_host("beyond-loopback", None))
+    if got != ("beyond-loopback", True, 1):
+        problems.append(f"X10 {got}")
+    # X10b: the same through a constructor that calls Host.__init__ with no ui_exposure keyword
+    got = x1_calls("x10b", _ctor_host("beyond-loopback", {}))
+    if got != ("beyond-loopback", True, 1):
+        problems.append(f"X10b {got}")
+    # X11: the keyword "loopback" wins over the class-level value: zero gates
+    got = x1_calls("x11", _ctor_host("beyond-loopback", {"ui_exposure": "loopback"}))
+    if got != ("loopback", False, 0):
+        problems.append(f"X11 {got}")
+    # X12: other keywords only: the class-level value is kept
+    got = x1_calls("x12", _ctor_host("beyond-loopback", {"isolation_levels": ["inprocess"]}))
+    if got != ("beyond-loopback", True, 1):
+        problems.append(f"X12 {got}")
+    # a host with nothing declared is loopback
+    got = x1_calls("none", _ctor_host(_NODECL, {}))
+    if got != ("loopback", False, 0):
+        problems.append(f"undefined {got}")
+    # the six bad values: refused at attach as a class attribute, and as a keyword
+    for n, bad in enumerate(("Loopback", "internet", "", None, 1, ["loopback"])):
+        d = tmp_path / f"bad{n}"
+        d.mkdir()
+        host = _ctor_host(bad, None)(d / "state", "inprocess")
+        files = sorted(q.relative_to(d).as_posix() for q in d.rglob("*") if q.is_file())
+        try:
+            PluginManager(host)
+            problems.append(f"class-level {bad!r} was accepted at attach")
+        except PluginContractRefusal as exc:
+            if "ui_exposure" not in str(exc) or repr(bad) not in str(exc):
+                problems.append(f"class-level {bad!r}: refusal lacks member or value: {exc}")
+        if files != sorted(q.relative_to(d).as_posix() for q in d.rglob("*") if q.is_file()):
+            problems.append(f"class-level {bad!r}: a file was created or written")
+        # keyword form: refused when the host is constructed (earlier than attach) or at attach
+        k = tmp_path / f"kw{n}"
+        k.mkdir()
+        try:
+            h = _ctor_host(_NODECL, {"ui_exposure": bad})(k / "state", "inprocess")
+            PluginManager(h)
+            problems.append(f"keyword {bad!r} was accepted")
+        except PluginContractRefusal as exc:
+            if "ui_exposure" not in str(exc):
+                problems.append(f"keyword {bad!r}: refusal does not name ui_exposure")
+    assert not problems, "\n".join(problems)
+
+
+def test_CXC_PC_V05_T_UI_EXPOSURE_record_has_no_ui_key(tmp_path):
+    """[CXC-PC-V05-UI-EXPOSURE] rule (6): the old ui is read from the stored manifest; a
+    hand-edited record `ui` key changes no gate count."""
+    (tmp_path / "h").mkdir()
+    host, pm = _exposure_host(tmp_path / "h", "beyond-loopback")
+    do_install(pm, pkg(tmp_path / "h", "v1", contract="0.5", ui=UI_X))
+    rec = pm.record(D)
+    assert "ui" not in rec
+    pm.installs.put(D, dict(rec, ui={"port_arg": "--zzz {port}", "ui_path": "/zzz"}))
     n0 = len(host.gate_calls)
-    do_upgrade(pm, pkg(tmp_path / "c1", "v2", contract="0.5", version_str="1.0.1",
-                       ui=_with(UI_X, ui_path="/other")))
+    do_upgrade(pm, pkg(tmp_path / "h", "v2", contract="0.5", version_str="1.0.1", ui=UI_X))
+    assert len(host.gate_calls) - n0 == 0
+    n0 = len(host.gate_calls)
+    do_upgrade(pm, pkg(tmp_path / "h", "v3", contract="0.5", version_str="1.0.2",
+                       ui=_with(UI_X, ui_path="/changed")))
     assert len(host.gate_calls) - n0 == 1
-    # a class-level bad value is refused when the library is constructed, naming the member
-    (tmp_path / "c2").mkdir()
-    bad = _ClassBad(tmp_path / "c2" / "state", "inprocess")
-    files = sorted(q.relative_to(tmp_path / "c2").as_posix()
-                   for q in (tmp_path / "c2").rglob("*") if q.is_file())
-    with pytest.raises(PluginContractRefusal) as ei:
-        PluginManager(bad)
-    assert "ui_exposure" in str(ei.value) and "Loopback" in str(ei.value)
-    assert files == sorted(q.relative_to(tmp_path / "c2").as_posix()
-                           for q in (tmp_path / "c2").rglob("*") if q.is_file())
-    # a plain host (member left to the base class) is loopback
-    (tmp_path / "c3").mkdir()
-    assert _exposure_host(tmp_path / "c3", None)[0].ui_exposure == "loopback"
 
 
 # =========================================================================== #
-# [CXC-PC-V05-UI-EXPOSURE] rule on a host that switches: ui_exposure_findings
+# [CXC-PC-V05-T-EXPOSURE-WIDENING]
 # =========================================================================== #
-def test_CXC_PC_V05_T_UI_EXPOSURE_findings_after_a_switch(tmp_path):
+def test_CXC_PC_V05_T_EXPOSURE_WIDENING(tmp_path):
+    from compose_plugins.consent import ConsentRecord
+    from compose_plugins.errors import ConsentRefused
     from compose_plugins.lifecycle import PluginManager, ui_exposure_findings
     from wave2_helpers import MADE
     from v03_helpers import Host03
+    problems: "list[str]" = []
     root = tmp_path / "state"
-    # install on a loopback host: its consent line records nothing about exposure
+
+    def attach(exposure, gate=None):
+        h = Host03(root, "inprocess", gate=gate)
+        if exposure is not None:
+            h.ui_exposure = exposure
+        pm = PluginManager(h)
+        MADE.append(pm)
+        return h, pm
+
+    def tree():
+        return {q.relative_to(root).as_posix(): q.read_bytes()
+                for q in sorted(root.rglob("*")) if q.is_file()}
+
+    def call(h):
+        before = tree()
+        out = ui_exposure_findings(h)
+        if tree() != before:
+            problems.append("ui_exposure_findings changed the state root")
+        return out
+    h1, pm1 = attach("loopback")
+    # W1: install P (ui) and Q (no ui) on a loopback host
+    do_install(pm1, pkg(tmp_path, "p1", contract="0.5", ui=UI_X))
+    q_src = tmp_path / "q1"
+    from wave2_helpers import fixture_copy
+
+    def q_edit(d):
+        d["contract"] = "0.5"
+        d["domain"] = "quiet"
+        d.pop("bus", None)
+    q = fixture_copy(tmp_path, "v1", edit=q_edit, name="q1")
+    do_install(pm1, q)
+    if call(h1) != ():
+        problems.append("W1: not empty")
+    # W2: a beyond-loopback host over the same state root
+    h2, pm2 = attach("beyond-loopback")
+    f = call(h2)
+    if [(x.domain, x.version, x.ui) for x in f] != [(D, "1.0.0", UI_X)]:
+        problems.append(f"W2: {f}")
+    # W3: upgrade P, nothing but the version changed: gated once, the line carries the key
+    n0 = len(h2.gate_calls)
+    do_upgrade(pm2, pkg(tmp_path, "p2", contract="0.5", version_str="1.0.1", ui=UI_X))
+    if len(h2.gate_calls) - n0 != 1:
+        problems.append("W3: gate not called once")
+    if consent_lines(pm2)[-1].get("ui_exposure") != "beyond-loopback":
+        problems.append("W3: consent line lacks the key")
+    if call(h2) != ():
+        problems.append("W3: finding not cleared")
+    # W4: a further upgrade asks nothing
+    n0 = len(h2.gate_calls)
+    do_upgrade(pm2, pkg(tmp_path, "p3", contract="0.5", version_str="1.0.2", ui=UI_X))
+    if len(h2.gate_calls) - n0 != 0:
+        problems.append("W4: gated again")
+    # W5: a fresh loopback-installed plug-in, beyond host, refused upgrade: stays in
+    root2_before = root
+    root = tmp_path / "state5"
+    h5a, pm5a = attach("loopback")
+    do_install(pm5a, pkg(tmp_path / "w5", "p1", contract="0.5", ui=UI_X)) if (
+        tmp_path / "w5").mkdir() is None else None
+    h5, pm5 = attach("beyond-loopback", gate=lambda r, CD: CD("refused", "gate"))
+    if len(call(h5)) != 1:
+        problems.append("W5: not in findings")
+    try:
+        do_upgrade(pm5, pkg(tmp_path / "w5", "p2", contract="0.5", version_str="1.0.1", ui=UI_X))
+        problems.append("W5: a refusing gate upgraded")
+    except Exception:
+        pass
+    if len(call(h5)) != 1:
+        problems.append("W5: a refusal cleared the finding")
+    if "ui_exposure" in consent_lines(pm5)[-1]:
+        problems.append("W5: the refusal line carries the key")
+    # W6: install R (ui) on the beyond-loopback host: key at install, never a finding
+    root = tmp_path / "state6"
+    h6, pm6 = attach("beyond-loopback")
+    do_install(pm6, pkg(tmp_path / "w6", "p1", contract="0.5", ui=UI_X)) if (
+        tmp_path / "w6").mkdir() is None else None
+    if consent_lines(pm6)[-1].get("ui_exposure") != "beyond-loopback" or call(h6) != ():
+        problems.append("W6: key missing or R found")
+    # no ui: the line has no key even on a beyond-loopback host
+    root = tmp_path / "state6b"
+    h6b, pm6b = attach("beyond-loopback")
+    do_install(pm6b, fixture_copy(tmp_path, "v1", edit=lambda d: d.update(contract="0.5"),
+                                  name="noui"))
+    if "ui_exposure" in consent_lines(pm6b)[-1]:
+        problems.append("a plug-in without ui got the key")
+    # W7: the loopback host over the W3 root sees nothing
+    root = root2_before
+    h7, _ = attach("loopback")
+    if call(h7) != ():
+        problems.append("W7: not empty")
+    # the reader accepts only the exact value, naming the key
+    base = consent_lines(pm2)[-1]
+    try:
+        ConsentRecord.from_json(dict(base, ui_exposure="yes"))
+        problems.append("the reader accepted another value")
+    except ConsentRefused as exc:
+        if "ui_exposure" not in str(exc):
+            problems.append("reader refusal does not name the key")
+    assert not problems, "\n".join(problems)
+
+
+def test_CXC_PC_V05_T_EXPOSURE_WIDENING_web_index_shows_findings(tmp_path):
+    from compose_plugins.lifecycle import PluginManager
+    from compose_plugins.web import PluginManagerApp
+    from wave2_helpers import MADE
+    from v03_helpers import Host03
+    root = tmp_path / "state"
     h1 = Host03(root, "inprocess")
     pm1 = PluginManager(h1)
     MADE.append(pm1)
-    do_install(pm1, pkg(tmp_path, "v1", contract="0.5", ui=UI_X))
-    assert [r.get("ui_exposure") for r in consent_lines(pm1)] == [None]
-    assert ui_exposure_findings(h1) == ()           # loopback: nothing is exposed
-    # the host now exposes UIs beyond loopback
+    do_install(pm1, pkg(tmp_path, "p1", contract="0.5", ui=UI_X))
     h2 = Host03(root, "inprocess")
     h2.ui_exposure = "beyond-loopback"
+    h2.auth_hook = lambda env: env.get("_ident")
     pm2 = PluginManager(h2)
     MADE.append(pm2)
-    found = ui_exposure_findings(h2)
-    assert [(f.domain, f.version) for f in found] == [(D, "1.0.0")]
-    assert pm2.ui_exposure_findings() == found
-    # a plug-in with no ui is never listed
-    # consent: the next upgrade (ui unchanged) now gates once, shows the ui, records it
-    n0 = len(h2.gate_calls)
-    p = do_upgrade(pm2, pkg(tmp_path, "v2", contract="0.5", version_str="1.0.1", ui=UI_X))
-    assert len(h2.gate_calls) - n0 == 1
-    assert any(ln.label == "ui" for ln in p.content.lines)
-    assert consent_lines(pm2)[-1]["ui_exposure"] == "beyond-loopback"
-    assert ui_exposure_findings(h2) == ()
-    # and from then on an unchanged ui does not gate
-    n1 = len(h2.gate_calls)
-    do_upgrade(pm2, pkg(tmp_path, "v3", contract="0.5", version_str="1.0.2", ui=UI_X))
-    assert len(h2.gate_calls) - n1 == 0
-    # a refused consent does not clear it: the latest GRANTED line decides
-    root2 = tmp_path / "state2"
-    h3 = Host03(root2, "inprocess")
-    pm3 = PluginManager(h3)
-    MADE.append(pm3)
-    do_install(pm3, pkg(tmp_path / "b", "v1", contract="0.5", ui=UI_X)) if (tmp_path / "b").mkdir() is None else None
-    h4 = Host03(root2, "inprocess", gate=lambda r, CD: CD("refused", "gate"))
-    h4.ui_exposure = "beyond-loopback"
-    pm4 = PluginManager(h4)
-    MADE.append(pm4)
-    with pytest.raises(Exception):
-        do_upgrade(pm4, pkg(tmp_path / "b", "v2", contract="0.5", version_str="1.0.1", ui=UI_X))
-    assert [f.domain for f in ui_exposure_findings(h4)] == [D]
+    app = PluginManagerApp(pm2)
+    st, hd, page = wsgi(app, "", "/")
+    assert st.startswith("200") and "ui-exposure-findings" in page and D in page
+    h1.auth_hook = lambda env: env.get("_ident")
+    app1 = PluginManagerApp(pm1)
+    st, hd, page1 = wsgi(app1, "", "/")
+    assert "ui-exposure-findings" not in page1

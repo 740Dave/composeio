@@ -216,6 +216,7 @@ class UiExposureFinding:
     granted consent line does not record "beyond-loopback", on a beyond-loopback host."""
     domain: str
     version: str
+    ui: dict
     message: str
 
 
@@ -236,7 +237,7 @@ def ui_exposure_findings(host: Host) -> "tuple[UiExposureFinding, ...]":
         granted = [r for r in consent.records(domain=domain) if r.decision == "granted"]
         if not granted or granted[-1].ui_exposure != "beyond-loopback":
             out.append(UiExposureFinding(
-                domain, rec.get("version", ""),
+                domain, rec.get("version", ""), rec["manifest"]["ui"],
                 f"{domain} {rec.get('version', '')} declares a ui and has no consent that "
                 "records beyond-loopback exposure"))
     return tuple(out)
@@ -409,9 +410,12 @@ class PluginManager:
         return {"capabilities": sorted(manifest.capabilities),
                 "warning_digests": {w.key: w.sha256 for w in content.warnings}}
 
-    def _consent_exposure(self) -> "str | None":
-        """(0.5) the value a consent line records: "beyond-loopback", else the key is omitted."""
-        return "beyond-loopback" if self._ui_exposure == "beyond-loopback" else None
+    def _consent_exposure(self, manifest: Manifest) -> "str | None":
+        """(0.5) [CXC-PC-V05-EXPOSURE-WIDENING] rule (1): "beyond-loopback" when this host is
+        beyond-loopback and the consent page showed a declared ui; otherwise the key is omitted
+        (loopback, no ui, and every refusal line)."""
+        return ("beyond-loopback" if self._ui_exposure == "beyond-loopback"
+                and manifest.ui is not None else None)
 
     def _ui_unconsented(self, manifest: "dict | None", domain: str) -> bool:
         """True iff the plug-in declares a ui and its latest GRANTED consent line does not
@@ -437,7 +441,7 @@ class PluginManager:
         # consented to as beyond-loopback (a host that switched) asks at its next upgrade too.
         ui_changed = self._ui_exposure == "beyond-loopback" and (
             ui_changes((old.get("manifest") or {}).get("ui"), m.ui)
-            or self._ui_unconsented(old.get("manifest"), m.domain))
+            or (m.ui is not None and self._ui_unconsented(old.get("manifest"), m.domain)))
         return bool(eula_changed or ui_changed
                     or upgrade_widens(old["granted"], content.granted, old["runs_as"], runs_as)
                     or declarations_change(
@@ -511,8 +515,7 @@ class PluginManager:
             record = make_record(       # built (and checked) BEFORE the append
                 manifest=entry["manifest"], manifest_sha256=identity[3],
                 granted=entry["granted"], decided_by=decided_by, host=self.host.name,
-                decision="refused", eula_sha256=identity[4],
-                ui_exposure=self._consent_exposure())
+                decision="refused", eula_sha256=identity[4])
             self.consent.append(record)
             entry["consumed"] = True
         return record
@@ -530,8 +533,7 @@ class PluginManager:
                 manifest=prompt.manifest, manifest_sha256=prompt.manifest_sha256,
                 granted=prompt.content.granted, decided_by=operator or "unattributed",
                 host=self.host.name, decision="refused",
-                eula_sha256=eula.sha256 if eula is not None else None,
-                ui_exposure=self._consent_exposure())
+                eula_sha256=eula.sha256 if eula is not None else None)
             self.consent.append(record)
             self._decline(prompt, operator, record)
             if prompt.kind == "upgrade":      # rulings r27 F1: the spec's exact message
@@ -562,7 +564,7 @@ class PluginManager:
             host=self.host.name, decision=decision.decision,
             eula_sha256=eula.sha256 if eula is not None else None,
             acknowledged_warnings=acks if granted else None,
-            ui_exposure=self._consent_exposure())
+            ui_exposure=self._consent_exposure(prompt.manifest) if granted else None)
         self.consent.append(record)
         if not granted:
             # (0.3) [CXC-PC-V03-LIFECYCLE-RECORD] decline entry; a failure to

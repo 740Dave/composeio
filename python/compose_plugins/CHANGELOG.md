@@ -57,12 +57,16 @@ ignored.
   granted set is unchanged. On a loopback host nothing changes. Only the exact lowercase
   strings are accepted: any other value is refused when the library is constructed with the
   host, naming `ui_exposure`, and nothing is written.
-- On a beyond-loopback host, each consent line it writes gains the optional key
-  `ui_exposure: "beyond-loopback"` (omitted on a loopback host). `ui_exposure_findings(host)`
-  (also `PluginManager.ui_exposure_findings()`) lists the installed plug-ins that declare a
-  `ui` whose latest granted consent line does not record it, which is what a host sees after
-  it switches from loopback to beyond-loopback; it is empty on a loopback host. The next
-  upgrade of a listed plug-in asks for consent (even if its `ui` did not change) and clears it.
+- On a beyond-loopback host, an accepted consent line for a plug-in that declares a `ui`
+  gains the optional key `ui_exposure: "beyond-loopback"` (omitted on a loopback host, for a
+  plug-in with no `ui`, and on every refusal line). `ui_exposure_findings(host)` (also
+  `PluginManager.ui_exposure_findings()`) returns, ordered by domain, each installed plug-in
+  whose stored manifest declares a `ui` and whose latest accepted consent line lacks that
+  key (empty on a loopback host), and the web manager index shows the findings like the
+  install-log findings. A host must keep such a plug-in's UI loopback-only until it is
+  consented to. There is no consent-only re-confirm: on a beyond-loopback host an upgrade
+  whose new manifest declares `ui` asks for consent once when the plug-in is in the findings,
+  even if `ui` did not change, and that consent clears it; a refused upgrade leaves it listed.
   The installed record has no separate `ui` key: an upgrade compares against the stored
   manifest, which 0.4.0 also keeps current.
 - `Host.ui_exposure` may be declared as a class attribute or passed to `Host(...)`; the value
