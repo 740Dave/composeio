@@ -96,6 +96,9 @@ def policy_view(manifest_data: dict) -> PolicyView:
 UI_EXPOSURES = ("loopback", "beyond-loopback")
 
 
+_UNSET: Any = object()
+
+
 def check_ui_exposure(value: Any) -> str:
     """[CXC-PC-V05-UI-EXPOSURE] rule (7): exactly "loopback" or "beyond-loopback"
     (lowercase, a str); anything else is REFUSED naming the member and the value."""
@@ -126,10 +129,14 @@ class Host:
     def __init__(self, name: str, *, state_root: "str | Path",
                  minimum_isolation: str = "inprocess",
                  isolation_levels: "Iterable[str] | None" = None,
-                 ui_exposure: str = "loopback"):
+                 ui_exposure: Any = _UNSET):
         self.name = check_host_name(name)
-        check_ui_exposure(ui_exposure)
-        self.ui_exposure = ui_exposure
+        # assigned ONLY when given, like isolation_levels, so that a subclass's class-level
+        # `ui_exposure = "beyond-loopback"` is honoured; the effective value (class or
+        # instance) is checked again when the library is constructed with the host
+        if ui_exposure is not _UNSET:
+            check_ui_exposure(ui_exposure)
+            self.ui_exposure = ui_exposure
         if minimum_isolation not in ISOLATION_LEVELS:
             raise PluginContractRefusal(f"minimum_isolation {minimum_isolation!r} must "
                                         f"be one of {list(ISOLATION_LEVELS)}")

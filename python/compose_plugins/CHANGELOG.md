@@ -57,35 +57,60 @@ ignored.
   granted set is unchanged. On a loopback host nothing changes. Only the exact lowercase
   strings are accepted: any other value is refused when the library is constructed with the
   host, naming `ui_exposure`, and nothing is written.
-- The installed record gains an optional `ui` key (as authored, omitted when absent) so the
-  next upgrade can compare; a record written by 0.4.0 has none and reads as absent.
+- On a beyond-loopback host, each consent line it writes gains the optional key
+  `ui_exposure: "beyond-loopback"` (omitted on a loopback host). `ui_exposure_findings(host)`
+  (also `PluginManager.ui_exposure_findings()`) lists the installed plug-ins that declare a
+  `ui` whose latest granted consent line does not record it, which is what a host sees after
+  it switches from loopback to beyond-loopback; it is empty on a loopback host. The next
+  upgrade of a listed plug-in asks for consent (even if its `ui` did not change) and clears it.
+  The installed record has no separate `ui` key: an upgrade compares against the stored
+  manifest, which 0.4.0 also keeps current.
+- `Host.ui_exposure` may be declared as a class attribute or passed to `Host(...)`; the value
+  in effect is checked when the library is constructed with the host.
 - Conformance script: the negative control for a newer MINOR now sends "0.6" (the host's
   MINOR plus one), so a 0.5 host is not sent a manifest it accepts.
 
 ### Rolling back to 0.4.0
 
-Measured, not assumed. A state root was written with compose-plugins 0.5.0 (a host named
-`testhost`, the hello-world fixture stating contract 0.5 with `ui` `{"port_arg": "--port
-{port}", "ui_path": "/ui", "health_path": "/health"}`), so the installed record carries `ui`.
-Then the released compose-plugins 0.4.0 from PyPI, in a throwaway virtual environment, was run
-against the same state root, with the same host class. Verbatim:
+Measured, not assumed. State roots were written with compose-plugins 0.5.0 (a host named
+`testhost`; the hello-world fixture stating contract 0.5 with `ui` `{"port_arg": "--port
+{port}", "ui_path": "/ui", "health_path": "/health"}`), once on a loopback host and once on a
+beyond-loopback host. Then the released compose-plugins 0.4.0 from PyPI, in a throwaway virtual
+environment, was run against each state root with the same host class: read the state and the
+record, enable, disable, uninstall, read the consent store.
+
+On a LOOPBACK host's state root, 0.4.0 does everything without complaint:
 
 ```
-library: .../site-packages/compose_plugins/__init__.py 0.4.0
 read state: OK -> 'installed'
-read record: OK -> {'version': '1.0.0', 'state': 'installed', 'ui': {'health_path': '/health', 'port_arg': '--port {port}', 'ui_path': '/ui'}, 'manifest_sha256': '253fe07dd882f1fbb65012c231850f6817602ac8d5c39a4fec2a6f7ed1067c4c'}
+read record: OK -> {'version': '1.0.0', 'state': 'installed', 'manifest_sha256': '253fe07d...', 'manifest.ui': {'health_path': '/health', 'port_arg': '--port {port}', 'ui_path': '/ui'}}
 enable: OK -> 'running'
 read state after enable: OK -> 'enabled'
 disable: OK -> 'stopped'
 read state after disable: OK -> 'disabled'
-uninstall: OK -> {'domain': 'hello_world', 'event_seq': 4, 'last_version': '1.0.0', 'state': 'uninstalled', 'uninstalled_at': '2026-11-29T00:01:19.562518Z'}
+uninstall: OK -> {'domain': 'hello_world', 'event_seq': 4, 'last_version': '1.0.0', 'state': 'uninstalled', ...}
+read consent store: OK -> ['granted']
 read state after uninstall: OK -> 'uninstalled'
 ```
 
-So 0.4.0 reads a record that carries `ui` (it keeps the key and ignores it), and enables,
-disables and uninstalls the plug-in without complaint; it does not re-check the stored
-manifest's contract on those operations. It still refuses to install or upgrade to a manifest
-that states 0.5. While rolled back, nothing shows or acts on `ui`.
+On a BEYOND-LOOPBACK host's state root, whose consent line carries `ui_exposure`, 0.4.0
+reads the state and the record but cannot use the consent store, so it cannot enable or
+uninstall (nothing is changed when it refuses):
+
+```
+read state: OK -> 'installed'
+enable: RAISED compose_plugins.errors.InstallLogRefused: install log REFUSED: an event could not be appended to .../installs.jsonl (ConsentRefused); nothing changed
+read state after enable: OK -> 'installed'
+disable: RAISED compose_plugins.lifecycle.TransitionRefused: disable REFUSED for 'hello_world': it is 'installed'; disable is allowed only from ['enabled']
+uninstall: RAISED compose_plugins.errors.InstallLogRefused: install log REFUSED: an event could not be appended to .../installs.jsonl (ConsentRefused); nothing changed
+read consent store: RAISED compose_plugins.errors.ConsentRefused: consent store .../consent.jsonl line 1 is unreadable: consent record REFUSED: keys must be exactly ['domain', 'version', 'manifest_sha256', 'granted', 'decided_by', 'decided_at', 'host', 'decision'], plus optionally ['eula_sha256', 'acknowledged_warnings'] (got [... 'ui_exposure' ...]; unknown key(s) ['ui_exposure'])
+```
+
+So a host that declared `beyond-loopback` and then rolls back to 0.4.0 must first take the
+`ui_exposure` key out of its consent lines (the consent store is append-only, so this is an
+operator action, not something the library does). A loopback host rolls back cleanly. While
+rolled back, nothing shows or acts on `ui`, and 0.4.0 still refuses to install or upgrade to
+a manifest that states 0.5.
 
 ### Compatibility
 

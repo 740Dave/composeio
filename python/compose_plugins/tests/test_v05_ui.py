@@ -688,14 +688,14 @@ def test_CXC_PC_V05_T_READS_0_4(tmp_path):
 UI_X = {"port_arg": "--port {port}", "ui_path": "/ui"}
 
 
-def _exposure_host(root, exposure, gate=None):
+def _exposure_host(root, exposure, gate=None, cls=None):
     """A stub host (the test host with a counting consent gate) whose ``ui_exposure``
     is set BEFORE the library is constructed with it; ``exposure`` None leaves the
     member undefined, so the base class supplies it."""
     from compose_plugins.lifecycle import PluginManager
     from wave2_helpers import MADE
     from v03_helpers import Host03
-    host = Host03(Path(root) / "state", "inprocess", gate=gate)
+    host = (cls or Host03)(Path(root) / "state", "inprocess", gate=gate)
     if exposure is not None:
         host.ui_exposure = exposure
     pm = PluginManager(host)
@@ -760,13 +760,13 @@ def test_CXC_PC_V05_T_UI_EXPOSURE(tmp_path):
                                          **{k: v for k, v in second.items() if k != "ui"}))
             if tuple(prompt.content.granted) != tuple(ref.content.granted):
                 problems.append(f"{tag}: ui changed the granted set")
-            # the installed record carries ui as authored (omitted when absent)
+            # no separate `ui` record key: the stored manifest is the one source, as authored
             rec = pm.record(D)
-            if second.get("ui") is None:
-                if "ui" in rec:
-                    problems.append(f"{tag}: record carries ui although the manifest has none")
-            elif rec.get("ui") != second["ui"]:
-                problems.append(f"{tag}: record ui {rec.get('ui')!r} != {second['ui']!r}")
+            if "ui" in rec:
+                problems.append(f"{tag}: the installed record carries a ui key")
+            if rec["manifest"].get("ui") != second.get("ui"):
+                problems.append(f"{tag}: stored manifest ui {rec['manifest'].get('ui')!r} "
+                                f"!= {second.get('ui')!r}")
             if len(consent_lines(pm)) != consent0 + (1 if want else 0):
                 problems.append(f"{tag}: consent store lines {len(consent_lines(pm)) - consent0}")
     # a record written without the key reads as absent: a 0.4 install, then an upgrade
@@ -791,7 +791,7 @@ def test_CXC_PC_V05_T_UI_EXPOSURE(tmp_path):
              ui=_with(UI_X, ui_path="/other"))
     with pytest.raises(Exception):
         do_upgrade(pm, v2)
-    if pm.record(D)["version"] != "1.0.0" or pm.record(D).get("ui") != UI_X:
+    if pm.record(D)["version"] != "1.0.0" or pm.record(D)["manifest"].get("ui") != UI_X:
         problems.append("X9: a refused ui upgrade did not leave v1 in place")
     if not any("decline" in str(e.get("event")) for e in log_lines(pm)[log0:]):
         problems.append(f"X9: no decline entry: {log_lines(pm)[log0:]}")
@@ -820,3 +820,93 @@ def test_CXC_PC_V05_T_UI_EXPOSURE(tmp_path):
             problems.append(f"Host(ui_exposure={bad!r}) created its state root before refusing")
     assert Host("testhost", state_root=tmp_path / "dflt").ui_exposure == "loopback"
     assert not problems, "\n".join(problems)
+
+
+class _ClassBeyond(__import__("v03_helpers").Host03):
+    """A host that declares the member the way the base class does: at class level."""
+    ui_exposure = "beyond-loopback"
+
+
+class _ClassBad(__import__("v03_helpers").Host03):
+    ui_exposure = "Loopback"
+
+
+def test_CXC_PC_V05_T_UI_EXPOSURE_class_level_member(tmp_path):
+    """[CXC-PC-V05-T-UI-EXPOSURE]: the member declared as a CLASS attribute is honoured
+    (the base class declares it the same way) and checked, not discarded by __init__."""
+    from compose_plugins.errors import PluginContractRefusal
+    from compose_plugins.lifecycle import PluginManager
+    from v03_helpers import Host03
+    # the class-level beyond-loopback host gates a ui-only upgrade once, shows the ui line
+    (tmp_path / "c1").mkdir()
+    host, pm = _exposure_host(tmp_path / "c1", None, cls=_ClassBeyond)
+    assert host.ui_exposure == "beyond-loopback"
+    p = do_install(pm, pkg(tmp_path / "c1", "v1", contract="0.5", ui=UI_X))
+    assert any(ln.label == "ui" for ln in p.content.lines)
+    n0 = len(host.gate_calls)
+    do_upgrade(pm, pkg(tmp_path / "c1", "v2", contract="0.5", version_str="1.0.1",
+                       ui=_with(UI_X, ui_path="/other")))
+    assert len(host.gate_calls) - n0 == 1
+    # a class-level bad value is refused when the library is constructed, naming the member
+    (tmp_path / "c2").mkdir()
+    bad = _ClassBad(tmp_path / "c2" / "state", "inprocess")
+    files = sorted(q.relative_to(tmp_path / "c2").as_posix()
+                   for q in (tmp_path / "c2").rglob("*") if q.is_file())
+    with pytest.raises(PluginContractRefusal) as ei:
+        PluginManager(bad)
+    assert "ui_exposure" in str(ei.value) and "Loopback" in str(ei.value)
+    assert files == sorted(q.relative_to(tmp_path / "c2").as_posix()
+                           for q in (tmp_path / "c2").rglob("*") if q.is_file())
+    # a plain host (member left to the base class) is loopback
+    (tmp_path / "c3").mkdir()
+    assert _exposure_host(tmp_path / "c3", None)[0].ui_exposure == "loopback"
+
+
+# =========================================================================== #
+# [CXC-PC-V05-UI-EXPOSURE] rule on a host that switches: ui_exposure_findings
+# =========================================================================== #
+def test_CXC_PC_V05_T_UI_EXPOSURE_findings_after_a_switch(tmp_path):
+    from compose_plugins.lifecycle import PluginManager, ui_exposure_findings
+    from wave2_helpers import MADE
+    from v03_helpers import Host03
+    root = tmp_path / "state"
+    # install on a loopback host: its consent line records nothing about exposure
+    h1 = Host03(root, "inprocess")
+    pm1 = PluginManager(h1)
+    MADE.append(pm1)
+    do_install(pm1, pkg(tmp_path, "v1", contract="0.5", ui=UI_X))
+    assert [r.get("ui_exposure") for r in consent_lines(pm1)] == [None]
+    assert ui_exposure_findings(h1) == ()           # loopback: nothing is exposed
+    # the host now exposes UIs beyond loopback
+    h2 = Host03(root, "inprocess")
+    h2.ui_exposure = "beyond-loopback"
+    pm2 = PluginManager(h2)
+    MADE.append(pm2)
+    found = ui_exposure_findings(h2)
+    assert [(f.domain, f.version) for f in found] == [(D, "1.0.0")]
+    assert pm2.ui_exposure_findings() == found
+    # a plug-in with no ui is never listed
+    # consent: the next upgrade (ui unchanged) now gates once, shows the ui, records it
+    n0 = len(h2.gate_calls)
+    p = do_upgrade(pm2, pkg(tmp_path, "v2", contract="0.5", version_str="1.0.1", ui=UI_X))
+    assert len(h2.gate_calls) - n0 == 1
+    assert any(ln.label == "ui" for ln in p.content.lines)
+    assert consent_lines(pm2)[-1]["ui_exposure"] == "beyond-loopback"
+    assert ui_exposure_findings(h2) == ()
+    # and from then on an unchanged ui does not gate
+    n1 = len(h2.gate_calls)
+    do_upgrade(pm2, pkg(tmp_path, "v3", contract="0.5", version_str="1.0.2", ui=UI_X))
+    assert len(h2.gate_calls) - n1 == 0
+    # a refused consent does not clear it: the latest GRANTED line decides
+    root2 = tmp_path / "state2"
+    h3 = Host03(root2, "inprocess")
+    pm3 = PluginManager(h3)
+    MADE.append(pm3)
+    do_install(pm3, pkg(tmp_path / "b", "v1", contract="0.5", ui=UI_X)) if (tmp_path / "b").mkdir() is None else None
+    h4 = Host03(root2, "inprocess", gate=lambda r, CD: CD("refused", "gate"))
+    h4.ui_exposure = "beyond-loopback"
+    pm4 = PluginManager(h4)
+    MADE.append(pm4)
+    with pytest.raises(Exception):
+        do_upgrade(pm4, pkg(tmp_path / "b", "v2", contract="0.5", version_str="1.0.1", ui=UI_X))
+    assert [f.domain for f in ui_exposure_findings(h4)] == [D]

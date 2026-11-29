@@ -210,6 +210,38 @@ def refuse_requirements(m: Manifest) -> None:
                                for i, pin in enumerate(reqs)])
 
 
+@dataclass(frozen=True)
+class UiExposureFinding:
+    """[CXC-PC-V05-UI-EXPOSURE]: an installed plug-in that declares a ``ui`` whose latest
+    granted consent line does not record "beyond-loopback", on a beyond-loopback host."""
+    domain: str
+    version: str
+    message: str
+
+
+def ui_exposure_findings(host: Host) -> "tuple[UiExposureFinding, ...]":
+    """List the installed plug-ins with a ``ui`` whose latest granted consent line does not
+    record "beyond-loopback". Empty on a loopback host (nothing is exposed), so it is read
+    for a host whose effective ``ui_exposure`` is "beyond-loopback". Reads the host's stores
+    and changes nothing; the next upgrade of a listed plug-in asks for consent."""
+    if check_ui_exposure(getattr(host, "ui_exposure", "loopback")) != "beyond-loopback":
+        return ()
+    installs = InstallStore(host.state_root / "installs.json")
+    consent = ConsentStore(host.state_root / "consent.jsonl")
+    out = []
+    for domain in sorted(installs.domains()):
+        rec = installs.get(domain)
+        if rec.get("state") == "uninstalled" or not (rec.get("manifest") or {}).get("ui"):
+            continue
+        granted = [r for r in consent.records(domain=domain) if r.decision == "granted"]
+        if not granted or granted[-1].ui_exposure != "beyond-loopback":
+            out.append(UiExposureFinding(
+                domain, rec.get("version", ""),
+                f"{domain} {rec.get('version', '')} declares a ui and has no consent that "
+                "records beyond-loopback exposure"))
+    return tuple(out)
+
+
 class PluginManager:
     """The host-neutral manager. One per host instance."""
 
@@ -377,6 +409,21 @@ class PluginManager:
         return {"capabilities": sorted(manifest.capabilities),
                 "warning_digests": {w.key: w.sha256 for w in content.warnings}}
 
+    def _consent_exposure(self) -> "str | None":
+        """(0.5) the value a consent line records: "beyond-loopback", else the key is omitted."""
+        return "beyond-loopback" if self._ui_exposure == "beyond-loopback" else None
+
+    def _ui_unconsented(self, manifest: "dict | None", domain: str) -> bool:
+        """True iff the plug-in declares a ui and its latest GRANTED consent line does not
+        record "beyond-loopback" ([CXC-PC-V05-UI-EXPOSURE] findings)."""
+        if not (manifest or {}).get("ui"):
+            return False
+        granted = [r for r in self.consent.records(domain=domain) if r.decision == "granted"]
+        return not granted or granted[-1].ui_exposure != "beyond-loopback"
+
+    def ui_exposure_findings(self) -> "tuple[UiExposureFinding, ...]":
+        return ui_exposure_findings(self.host)
+
     def _upgrade_gate_needed(self, old: dict, m: Manifest, content: ConsentContent,
                              runs_as: str) -> bool:
         """[CXC-PC-V03-CONSENT-TRIGGERS] rule (1): the gate runs at an upgrade that
@@ -385,7 +432,12 @@ class PluginManager:
         eula_changed = eula is not None and eula.sha256 != old.get("eula_sha256")
         # (0.5) [CXC-PC-V05-UI-EXPOSURE]: on a host that exposes plug-in UIs beyond
         # loopback, adding, changing or removing `ui` is a declaration change
-        ui_changed = self._ui_exposure == "beyond-loopback" and ui_changes(old.get("ui"), m.ui)
+        # the old `ui` is read from the stored manifest, the one source a 0.4.0 upgrade also keeps
+        # current; no separate record key. A plug-in whose `ui` the operator has not yet
+        # consented to as beyond-loopback (a host that switched) asks at its next upgrade too.
+        ui_changed = self._ui_exposure == "beyond-loopback" and (
+            ui_changes((old.get("manifest") or {}).get("ui"), m.ui)
+            or self._ui_unconsented(old.get("manifest"), m.domain))
         return bool(eula_changed or ui_changed
                     or upgrade_widens(old["granted"], content.granted, old["runs_as"], runs_as)
                     or declarations_change(
@@ -459,7 +511,8 @@ class PluginManager:
             record = make_record(       # built (and checked) BEFORE the append
                 manifest=entry["manifest"], manifest_sha256=identity[3],
                 granted=entry["granted"], decided_by=decided_by, host=self.host.name,
-                decision="refused", eula_sha256=identity[4])
+                decision="refused", eula_sha256=identity[4],
+                ui_exposure=self._consent_exposure())
             self.consent.append(record)
             entry["consumed"] = True
         return record
@@ -477,7 +530,8 @@ class PluginManager:
                 manifest=prompt.manifest, manifest_sha256=prompt.manifest_sha256,
                 granted=prompt.content.granted, decided_by=operator or "unattributed",
                 host=self.host.name, decision="refused",
-                eula_sha256=eula.sha256 if eula is not None else None)
+                eula_sha256=eula.sha256 if eula is not None else None,
+                ui_exposure=self._consent_exposure())
             self.consent.append(record)
             self._decline(prompt, operator, record)
             if prompt.kind == "upgrade":      # rulings r27 F1: the spec's exact message
@@ -507,7 +561,8 @@ class PluginManager:
             granted=prompt.content.granted, decided_by=decision.decided_by,
             host=self.host.name, decision=decision.decision,
             eula_sha256=eula.sha256 if eula is not None else None,
-            acknowledged_warnings=acks if granted else None)
+            acknowledged_warnings=acks if granted else None,
+            ui_exposure=self._consent_exposure())
         self.consent.append(record)
         if not granted:
             # (0.3) [CXC-PC-V03-LIFECYCLE-RECORD] decline entry; a failure to
@@ -733,10 +788,7 @@ class PluginManager:
         """The two optional record keys of [CXC-PC-V03-STORES-COMPAT] installs-json:
         ``capabilities`` (sorted) and ``warning_digests``, each omitted when empty."""
         d = self._declared_of(m, content)
-        out = {k: v for k, v in d.items() if v}
-        if m.ui is not None:      # (0.5) [CXC-PC-V05-UI-EXPOSURE] rule (6): as authored
-            out["ui"] = m.ui
-        return out
+        return {k: v for k, v in d.items() if v}
 
     def _place_code(self, source, domain: str, sha256: str) -> Path:
         """Copy (directory) or unpack (wheel, zipfile only) into a staging dir,
@@ -981,7 +1033,7 @@ class PluginManager:
                     rec["eula_sha256"] = eula.sha256
                 else:                        # not merged over the old record
                     rec.pop("eula_sha256", None)
-                for k in ("capabilities", "warning_digests", "ui"):   # likewise (0.3), (0.5)
+                for k in ("capabilities", "warning_digests"):   # likewise (0.3)
                     rec.pop(k, None)
                 rec.update(self._declared_keys(m, prompt.content))
                 self.installs.put(m.domain, rec)   # stored config is KEPT
@@ -1198,6 +1250,6 @@ def _probe_drift(manifest: dict, probe: dict) -> "list[tuple[str, Any, Any]]":
     return drift_from(manifest, probe["config_schema"], probe["bus"], probe["bus_error"])
 
 
-__all__ = ["ALLOWED", "ConsentDenied", "ConsentPrompt", "MAX_ISSUED_PROMPTS", "OPERATIONS",
+__all__ = ["UiExposureFinding", "ui_exposure_findings", "ALLOWED", "ConsentDenied", "ConsentPrompt", "MAX_ISSUED_PROMPTS", "OPERATIONS",
            "PluginManager",
            "REQUIREMENTS_V01", "STATES", "TransitionRefused", "refuse_requirements"]

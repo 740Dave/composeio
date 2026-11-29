@@ -473,7 +473,7 @@ RECORD_KEYS = ("domain", "version", "manifest_sha256", "granted", "decided_by",
                "decided_at", "host", "decision")
 #: (0.2) [CXC-PC-CONSENT-RECORD] optional-keys: present only for a manifest that
 #: declares ``eula``, never null
-OPTIONAL_RECORD_KEYS = ("eula_sha256", "acknowledged_warnings")
+OPTIONAL_RECORD_KEYS = ("eula_sha256", "acknowledged_warnings", "ui_exposure")
 #: (0.3) [CXC-PC-V03-WARNING-ACK] rule (4): an acknowledged warning's key
 #: ``<source>:<id>`` and its keys inside the record's list
 _ACK_KEY_RE = re.compile(r"(?:plugin|host):[a-z][a-z0-9_-]{0,63}")
@@ -577,9 +577,15 @@ class ConsentRecord:
     #: sorted by key ([CXC-PC-V03-WARNING-ACK] rule (4)); None = none (the key
     #: is then OMITTED from the JSON, never null or empty)
     acknowledged_warnings: "tuple[tuple[str, str], ...] | None" = None
+    #: (0.5) [CXC-PC-V05-UI-EXPOSURE]: "beyond-loopback" when the host that took this
+    #: decision exposed plug-in UIs beyond loopback; None = the key is OMITTED
+    ui_exposure: "str | None" = None
 
     def __post_init__(self) -> None:
         problems = []
+        if self.ui_exposure is not None and self.ui_exposure != "beyond-loopback":
+            problems.append(f"ui_exposure must be 'beyond-loopback' when present, never null "
+                            f"(got {self.ui_exposure!r})")
         if self.acknowledged_warnings is not None:
             p = acknowledged_problem([{"id": k, "sha256": s} for k, s in
                                       self.acknowledged_warnings]
@@ -628,6 +634,8 @@ class ConsentRecord:
         d["granted"] = list(self.granted)
         if self.eula_sha256 is not None:
             d["eula_sha256"] = self.eula_sha256
+        if self.ui_exposure is not None:
+            d["ui_exposure"] = self.ui_exposure
         if self.acknowledged_warnings is not None:
             d["acknowledged_warnings"] = [{"id": k, "sha256": s}
                                           for k, s in self.acknowledged_warnings]
@@ -664,8 +672,8 @@ def make_record(*, manifest: Manifest, manifest_sha256: str, granted: Iterable[s
                 decided_by: str, host: str, decision: str,
                 clock: Callable[[], datetime] = utc_now,
                 eula_sha256: "str | None" = None,
-                acknowledged_warnings: "Iterable[tuple[str, str]] | None" = None
-                ) -> ConsentRecord:
+                acknowledged_warnings: "Iterable[tuple[str, str]] | None" = None,
+                ui_exposure: "str | None" = None) -> ConsentRecord:
     """Build a record; ``decided_at`` is taken from ``clock`` (UTC, ISO 8601)."""
     now = clock()
     if now.tzinfo is None:
@@ -678,7 +686,8 @@ def make_record(*, manifest: Manifest, manifest_sha256: str, granted: Iterable[s
         decided_by=decided_by, decided_at=decided_at, host=host, decision=decision,
         eula_sha256=eula_sha256,
         acknowledged_warnings=(tuple(sorted(acknowledged_warnings))
-                               if acknowledged_warnings else None))
+                               if acknowledged_warnings else None),
+        ui_exposure=ui_exposure)
 
 
 def consent_line(record: ConsentRecord) -> str:
