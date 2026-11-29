@@ -4,7 +4,7 @@ The shared plug-in contract library for ComposeIO's ComposeServer and for
 Gnomon, implementing the Shared Plug-in Contract v0.5 (ComposeIO spec 95,
 `[SPEC:CXC-PLUGIN-CONTRACT]`, revision r24 plus its v0.2 delta plus the v0.3, v0.4 and v0.5 deltas,
 sections 18, 20 and 21). It is the layer a plug-in is INSTALLED and CONSENTED to, plus the shared
-manager that drives it. See `CHANGELOG.md` for what 0.5.0 changes and what was measured.
+manager that drives it. See `CHANGELOG.md` for what 0.5.1 changes and what was measured.
 
 Contract 0.5 is an additive MINOR over 0.4 that adds one optional manifest field, `ui` (an
 object with `port_arg`, `ui_path` and optional `health_path`; valid only in a manifest that

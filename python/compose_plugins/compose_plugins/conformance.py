@@ -31,6 +31,7 @@ import argparse
 import importlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -351,6 +352,15 @@ def _unix_fds(pid: int) -> int:
     return len([ln for ln in out.splitlines()[1:] if ln.strip()])
 
 
+def ui_listener_only(inet: "list[str]", port: int) -> bool:
+    """True iff ``inet`` (the lines of ``_inet_fds``) holds exactly one socket, a LISTEN on
+    127.0.0.1 at ``port``. Connections the listener accepted are not counted here."""
+    pat = re.compile(rf"127\.0\.0\.1\D+{int(port)}\b.*LISTEN")
+    listens = [c for c in inet if "LISTEN" in c]
+    return len(listens) == 1 and bool(pat.search(listens[0])) and \
+        all(c is listens[0] or "ESTABLISHED" in c or "CLOSE" in c or "WAIT" in c for c in inet)
+
+
 def local_only(r: Run, t, listen_before: "set[str]") -> None:
     run = t.manager.running(DOMAIN)
     pid = run.pid if run is not None else None
@@ -361,6 +371,14 @@ def local_only(r: Run, t, listen_before: "set[str]") -> None:
     r.observe("child AF_INET/AF_INET6 descriptors", inet)
     r.observe("child AF_UNIX descriptors (lsof -U)", _unix_fds(pid))
     r.observe("new LISTEN sockets in the host", sorted(new_listen))
+    # [CXC-PC-V05-UI-PROCESS] rule (9): the zero-inet check is taken on a plug-in that
+    # declares no `ui` (every conformance fixture); a runner that serves a declared `ui`
+    # holds exactly its one loopback listener and no other inet socket
+    if ((t.manager.record(DOMAIN) or {}).get("manifest") or {}).get("ui"):
+        port = getattr(run, "ui_port", None)
+        check(port is not None and ui_listener_only(inet, port) and not new_listen,
+              "local-only violated: a `ui` runner may hold only its one loopback listener")
+        return
     check(inet == [] and not new_listen, "local-only violated")
 
 

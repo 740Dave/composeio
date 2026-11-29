@@ -78,7 +78,8 @@ from .errors import (
     safe_class_name,
 )
 from .host import ConsentRequest, Host, HostPolicy, HostWarning, check_ui_exposure, policy_view
-from .manifest import ISOLATION_LEVELS, Manifest, validate_manifest, warning_problem
+from .manifest import (ISOLATION_LEVELS, Manifest, ui_port_arg_tokens, validate_manifest,
+                       warning_problem)
 from .version import parse_contract
 from .errors import ManifestShaMismatch
 from .package import ManifestFile, read_eula, read_manifest, verify_manifest_sha256
@@ -919,17 +920,51 @@ class PluginManager:
             return self.status(domain)
         sink = lambda status, d=domain: self._set_status(d, status)  # noqa: E731
         if level == "inprocess":
-            run = InprocessPlugin(cls, cls.Config(**config), self.host.bus(), sink)
+            run = InprocessPlugin(cls, cls.Config(**config), self.host.bus(), sink,
+                                  ui=bool(rec["manifest"].get("ui")))
         else:
             m = Manifest(rec["manifest"])
+            ui_args = {}
+            if rec["manifest"].get("ui"):
+                # [CXC-PC-V05-UI-PROCESS] rule (2): the HOST assigns the port
+                ui_args = {"ui_port_arg": ui_port_arg_tokens(rec["manifest"]["ui"]["port_arg"]),
+                           "ui_port": self._assigned_ui_port(domain)}
             run = SubprocessPlugin(domain=domain, entry=rec["manifest"]["run"]["entry"],
                                    sys_path=[code_root], config=config, bus=self.host.bus(),
                                    publishes=set(m.publishes), subscribes=set(m.subscribes),
-                                   on_status=sink)
+                                   on_status=sink, **ui_args)
         self.instantiations += 1
         self._running[domain] = run
         run.start()
         return self.status(domain)
+
+    def _assigned_ui_port(self, domain: str) -> int:
+        port = self.host.assign_ui_port(domain)
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise PluginContractRefusal(f"ui port {port!r} REFUSED for {domain!r}: the host "
+                                        "must assign an int from 1 to 65535")
+        return port
+
+    def ui_state(self, domain: str) -> str:
+        """(0.5.1) [CXC-PC-V05-UI-PROCESS] rule (8): "none" (no ``ui`` declared),
+        "not-running" (``ui`` at the subprocess level, no runner up), "running"
+        (``ui`` at the subprocess level, runner up with ``ui_port`` set) or
+        "unavailable-inprocess" (``ui`` at the in-process level). Read-only: it
+        writes nothing, opens nothing and never contacts the plug-in."""
+        rec = self.installs.get(domain)
+        if not rec or rec.get("state") not in ("installed", "enabled", "disabled"):
+            raise PluginContractRefusal(f"ui_state REFUSED for {domain!r}: it is not installed")
+        if not (rec.get("manifest") or {}).get("ui"):
+            return "none"
+        level = rec.get("runs_as") if rec["state"] == "enabled" else None
+        if level not in ISOLATION_LEVELS:
+            level = self.actual_level(rec["manifest"], domain,
+                                      consented=rec.get("consented_runs_as"))
+        if level == "inprocess":
+            return "unavailable-inprocess"
+        run = self._running.get(domain)
+        is_up = getattr(run, "is_up", None)
+        return "running" if callable(is_up) and is_up() else "not-running"
 
     def _import_inprocess(self, rec: dict, code_root: str) -> type:
         top = rec["manifest"]["run"]["entry"].split(":")[0].split(".")[0]

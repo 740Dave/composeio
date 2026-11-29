@@ -260,8 +260,9 @@ def test_CXC_PC_V05_T_UI_FIELD(tmp_path, monkeypatch):
     pat = re.compile(r"""["']ui["']|\.ui\b|\bui_path\b|\bport_arg\b|\bhealth_path\b""")
     readers = sorted(p.name for p in LIB.glob("*.py") if pat.search(p.read_text()))
     # (+ consent.py and lifecycle.py: the reads of [CXC-PC-V05-UI-EXPOSURE], the consent
-    # line, the change predicate, the record key)
-    if readers != ["consent.py", "lifecycle.py", "manifest.py", "web.py"]:
+    # line, the change predicate, the record key; and, from spec 95 r30, runner.py: it reads
+    # `port_arg` to recover the port, [CXC-PC-V05-UI-PROCESS], and `ui_state` is in lifecycle.py)
+    if readers != ["consent.py", "lifecycle.py", "manifest.py", "runner.py", "web.py"]:
         problems.append(f"library code naming ui: {readers}")
     assert not problems, "\n".join(problems)
 

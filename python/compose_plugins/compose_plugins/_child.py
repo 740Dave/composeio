@@ -21,15 +21,18 @@ import traceback
 from composebus.transport import BusMessage
 
 from .derive import resolve_entry
-from .runner import CTL_TO_CHILD, HOST_SOURCE, apply_to_bus, ctl_frame, frame_from_message
+from .runner import (CTL_TO_CHILD, HOST_SOURCE, RunnerRefused, apply_to_bus, ctl_frame,
+                     frame_from_message, recover_ui_port)
 
 HEALTH_POLL_S = 0.2
 
 
 def main(argv: "list[str] | None" = None) -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument("--fd", type=int, required=True)
-    args = ap.parse_args(argv)
+    # the tokens a host appends for a declared ``ui`` are not ours: they are read
+    # once, below, to recover the port, and passed to nothing else
+    args, appended = ap.parse_known_args(argv)
     sock = socket.socket(fileno=args.fd)
     rfile = sock.makefile("rb")
     wlock = threading.Lock()
@@ -60,6 +63,14 @@ def main(argv: "list[str] | None" = None) -> int:
     for p in reversed(cfg["sys_path"]):
         sys.path.insert(0, p)
     publishes = {tuple(x) for x in cfg["publishes"]}
+    template = cfg.get("ui_port_arg")      # None: the manifest declares no ``ui``
+    ui_port = None
+    if template is not None:
+        try:
+            ui_port = recover_ui_port(template, appended)
+        except RunnerRefused as exc:
+            print(str(exc), file=sys.stderr)
+            return 3
 
     from composebus.bus import ComposeIOBus
     bus = ComposeIOBus(bus_id=f"child-{cfg['domain']}")
@@ -74,10 +85,13 @@ def main(argv: "list[str] | None" = None) -> int:
     try:
         cls = resolve_entry(cfg["entry"])
         plugin = cls(config=cfg["config"])
+        if template is not None:
+            plugin.ui_port = ui_port        # an int, set BEFORE start
         plugin.start(bus)
     except Exception as exc:
         traceback.print_exc(file=sys.stderr)
-        print(f"start raised {type(exc).__name__}: {exc}", file=sys.stderr)
+        where = f" (ui_port {ui_port})" if ui_port is not None else ""
+        print(f"start raised {type(exc).__name__}: {exc}{where}", file=sys.stderr)
         return 3
 
     stop = threading.Event()

@@ -187,6 +187,18 @@ class Host:
     def extra_panels(self) -> "list[Panel]":
         return []
 
+    def assign_ui_port(self, domain: str) -> int:
+        """(0.5.1) [CXC-PC-V05-UI-PROCESS] rule (2): the port the HOST assigns to the
+        runner of a plug-in that declares ``ui`` at the subprocess level: an integer
+        from 1 to 65535 that nothing is listening on at the time. Called once at
+        each launch, never at the in-process level. Default: a free loopback port
+        found by binding port 0 and releasing it; a host that keeps its own port
+        table overrides this. The library never opens, connects to or checks it."""
+        import socket
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
     # ---- (0.3) the two optional members ----------------------------------- #
     def policy(self, view: PolicyView) -> HostPolicy:
         """[CXC-PC-V03-HOST-POLICY-HOOK]: host-required warnings keyed on the

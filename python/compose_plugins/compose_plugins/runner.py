@@ -22,6 +22,15 @@ within ``start_timeout`` is ``failed(<reason>)`` naming the exit code or
 signal. The reader is a daemon thread that catches everything, so the host's
 own loop never dies with the child.
 
+THE UI PORT ([CXC-PC-V05-UI-PROCESS]). A plug-in that declares ``ui`` is served
+from its OWN runner process. The host assigns the port; the runner is launched with
+the manifest's ``port_arg`` tokens appended (every ``{port}`` replaced by the
+decimal port); the child recovers the port by matching those tokens against the
+``port_arg`` template, sets the instance attribute ``ui_port`` (an ``int``) BEFORE
+the plug-in's ``start`` and fails the start naming "ui port not recovered" when
+they do not match. At the in-process level ``ui_port`` is ``None`` and nothing is
+served. The library never opens, connects to or checks that port.
+
 Health ([CXC-PC-LIFECYCLE-HEALTH], r15): a plug-in MAY define
 ``health_reason(self) -> str | None``; non-None means ``degraded(<reason>)``.
 In-process the host polls it after start and on each tick; in the child, the
@@ -31,6 +40,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -85,6 +95,42 @@ def apply_to_bus(bus, msg: BusMessage, source: str) -> None:
 
 
 StatusSink = Callable[[str], None]
+
+#: [CXC-PC-V05-UI-PROCESS] rule (2): the start failure of a port that is not recovered
+UI_PORT_NOT_RECOVERED = "ui port not recovered"
+
+
+def ui_argv_tokens(template: "list[str]", port: int) -> "list[str]":
+    """The tokens the host appends to the runner's argument list: the ``port_arg``
+    template with every ``{port}`` replaced by the decimal port."""
+    return [t.replace("{port}", str(port)) for t in template]
+
+
+def recover_ui_port(template: "list[str]", appended: "list[str]") -> int:
+    """Recover the port by matching ``appended`` (the last ``len(template)`` tokens
+    of the runner's own argument list) token by token against the ``port_arg``
+    template. Returns an ``int`` from 1 to 65535 or raises ``RunnerRefused``
+    naming "ui port not recovered"; it never chooses a port of its own."""
+    def refuse(why: str):
+        return RunnerRefused(f"{UI_PORT_NOT_RECOVERED}: {why} (template {template!r}, "
+                             f"tokens {list(appended)!r})")
+    if not template or len(appended) < len(template):
+        raise refuse("fewer tokens than the template")
+    tokens = list(appended[-len(template):])
+    found: "set[str]" = set()
+    for tmpl, tok in zip(template, tokens):
+        pieces = tmpl.split("{port}")
+        pattern = "([0-9]+)".join(re.escape(x) for x in pieces)
+        m = re.fullmatch(pattern, tok)
+        if m is None:
+            raise refuse(f"token {tok!r} does not match {tmpl!r}")
+        found.update(m.groups())
+    if len(found) != 1:
+        raise refuse("the port text is missing or not the same in every place")
+    port = int(next(iter(found)))
+    if not 1 <= port <= 65535:
+        raise refuse(f"port {port} is outside 1 to 65535")
+    return port
 
 
 #: the library's own health-poll period for an in-process plug-in (the
@@ -151,8 +197,11 @@ class InprocessPlugin:
     level = "inprocess"
 
     def __init__(self, cls: type, config: Any, bus, on_status: StatusSink,
-                 poll_s: "float | None" = None):
+                 poll_s: "float | None" = None, ui: bool = False):
         self.cls, self.config, self.on_status = cls, config, on_status
+        #: the manifest declares ``ui``: at this level the plug-in gets NO UI, so
+        #: ``ui_port`` is None before start ([CXC-PC-V05-UI-PROCESS] rule (8))
+        self.ui = ui
         self.poll_s = HEALTH_POLL_S if poll_s is None else poll_s   # read at run time
         self.bus = _TrackingBus(bus) if bus is not None else None
         self.instance = None
@@ -163,6 +212,8 @@ class InprocessPlugin:
     def start(self) -> None:
         try:
             self.instance = self.cls(config=self.config)
+            if self.ui:
+                self.instance.ui_port = None
             self.instance.start(self.bus)
         except Exception as exc:  # the host survives a plug-in that raises
             self.instance = None
@@ -218,8 +269,14 @@ class SubprocessPlugin:
     def __init__(self, *, domain: str, entry: str, sys_path: "list[str]", config: dict,
                  bus, publishes: "set[tuple[str, str]]", subscribes: "set[tuple[str, str]]",
                  on_status: StatusSink, start_timeout: float = 15.0,
-                 socketpair: Callable[[], Any] = make_socketpair):
+                 socketpair: Callable[[], Any] = make_socketpair,
+                 ui_port_arg: "list[str] | None" = None, ui_port: "int | None" = None):
         self.domain, self.entry, self.sys_path, self.config = domain, entry, sys_path, config
+        #: [CXC-PC-V05-UI-PROCESS]: the ``port_arg`` template tokens and the port the
+        #: host assigned; both None for a plug-in that declares no ``ui``
+        self.ui_port_arg, self.ui_port = ui_port_arg, ui_port
+        if (ui_port_arg is None) != (ui_port is None):
+            raise RunnerRefused("ui_port_arg and ui_port are given together or not at all")
         self.bus, self.publishes, self.subscribes = bus, publishes, subscribes
         self.on_status, self.start_timeout = on_status, start_timeout
         self._socketpair = socketpair
@@ -240,8 +297,11 @@ class SubprocessPlugin:
             raise RunnerRefused("subprocess runner REFUSES TO START: link is not AF_UNIX")
         fd = child_end.fileno()
         os.set_inheritable(fd, True)
+        argv = [sys.executable, "-m", "compose_plugins._child", "--fd", str(fd)]
+        if self.ui_port is not None:
+            argv += ui_argv_tokens(self.ui_port_arg, self.ui_port)
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "compose_plugins._child", "--fd", str(fd)],
+            argv,
             pass_fds=(fd,), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE, close_fds=True)
         child_end.close()
@@ -256,7 +316,8 @@ class SubprocessPlugin:
         self._send(ctl_frame("configure", domain=self.domain, entry=self.entry,
                              sys_path=self.sys_path, config=self.config,
                              publishes=sorted(self.publishes),
-                             subscribes=sorted(self.subscribes)))
+                             subscribes=sorted(self.subscribes),
+                             ui_port_arg=self.ui_port_arg))
         self._send(ctl_frame("start"))
         if not self._started.wait(self.start_timeout) and not self.status.startswith("failed"):
             self._fail(f"no start handshake within {self.start_timeout}s")
@@ -282,6 +343,11 @@ class SubprocessPlugin:
     @property
     def pid(self) -> "int | None":
         return self.proc.pid if self.proc else None
+
+    def is_up(self) -> bool:
+        """The runner process is alive and the plug-in has not failed or stopped."""
+        return (self.proc is not None and self.proc.poll() is None
+                and not self.status.startswith(("failed", "stopped")))
 
     # ---- internals -------------------------------------------------------- #
     def _set(self, status: str) -> None:

@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.1 (not uploaded)
+
+Clarifies how a plug-in's `ui` is served. The contract stays "0.5": no manifest field,
+schema or version table changes, and a manifest that validated under 0.5.0 validates the
+same under 0.5.1.
+
+### Added
+
+- **The UI is served by the plug-in's own runner process.** For a plug-in that declares
+  `ui` and runs at the subprocess level, the host assigns the port
+  (`Host.assign_ui_port(domain)`, which by default finds a free loopback port), and the
+  runner is started with the `port_arg` words added, every `{port}` replaced by that port.
+  The runner reads those words back against the `port_arg` template and sets
+  `self.ui_port` (an `int`) on the plug-in before its `start` runs. If the words do not
+  match, or the number is not from 1 to 65535, the start fails with "ui port not
+  recovered". The plug-in binds exactly that port on 127.0.0.1; if the bind fails, the
+  start fails and the plug-in shows `failed(...)`.
+- **The UI lives exactly as long as the runner.** Stop, disable, uninstall, upgrade and a
+  crash each end the runner, so no listener is left on the port. A restart gets a fresh
+  port.
+- **At the in-process level there is no UI.** `ui_port` is `None`, nothing is started or
+  bound by the library, and the plug-in otherwise runs as usual.
+- **`PluginManager.ui_state(domain)`** returns `"none"` (no `ui` declared), `"not-running"`,
+  `"running"` or `"unavailable-inprocess"`. It only reads. A plug-in that is not installed
+  is refused, naming the domain.
+- A plug-in that declares no `ui` gets no `ui_port` from the library; read it with
+  `getattr(self, "ui_port", None)`.
+
+### Unchanged
+
+- The library still does not open the UI's port, connect to it or check that it answers.
+  Probing a declared `health_path` and showing an unhealthy or unavailable UI are the
+  host's job.
+- The link between the host and a plug-in's runner is still an inherited local socket pair.
+  The conformance script's "no network sockets" check applies to plug-ins without `ui`; a
+  runner that serves a `ui` holds exactly one more socket, its listener on 127.0.0.1.
+
 ## 0.5.0 (not uploaded)
 
 Implements the Shared Plug-in Contract v0.5 (ComposeIO spec 95, section 21,
