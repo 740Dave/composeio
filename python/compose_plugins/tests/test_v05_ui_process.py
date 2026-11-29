@@ -444,8 +444,9 @@ def test_CXC_PC_V05_T_UI_PROCESS_P6_at_the_inprocess_level_ui_port_is_none_and_n
         problems.append(f"the host was asked for a port at the in-process level: {host.assigned}")
     if not ping_answered(host, D):
         problems.append("the plug-in does not answer a ping")
-    if pm.ui_state(D) != "unavailable-inprocess":
-        problems.append(f"ui_state is {pm.ui_state(D)!r}")
+    state = getattr(pm, "ui_state", lambda domain: "<no ui_state>")(D)
+    if state != "unavailable-inprocess":
+        problems.append(f"ui_state is {state!r}")
     assert not problems, "\n".join(problems)
 
 
@@ -542,15 +543,15 @@ def test_CXC_PC_V05_T_UI_PROCESS_P8_a_plugin_that_never_binds_starts_and_the_lib
         monkeypatch.setattr(socket.socket, name,
                             lambda self, *a, _n=name, _r=real: (calls.append((_n, a)), _r(self, *a))[1])
     status = pm.enable(D, operator="op")
-    ui_state = pm.ui_state(D)
+    state = getattr(pm, "ui_state", lambda domain: "<no ui_state>")(D)
     pm.disable(D, operator="op")
     monkeypatch.undo()
     recs = records(probe_env)
     assert status == "running", status
-    assert len(recs) == 1 and recs[0]["value"] == p and recs[0]["type"] == "int"
+    assert len(recs) == 1 and recs[0]["value"] == p and recs[0]["type"] == "int", recs
     assert lsof_pids(p, listen=False) == set()
-    assert ui_state == "running"       # the library cannot see the missing bind
     assert calls == [], f"the library connected: {calls}"
+    assert state == "running"          # the library cannot see the missing bind
 
 
 # =========================================================================== #
@@ -565,13 +566,14 @@ def test_CXC_PC_V05_T_UI_PROCESS_P9_a_plugin_without_ui_gets_no_ui_port_and_hold
     assert len(recs) == 1 and recs[0]["has"] is False, f"the library set ui_port: {recs}"
     assert host.assigned == [], "a port was assigned to a plug-in with no ui"
     assert psutil.Process(pm.running(D).pid).net_connections(kind="inet") == []
-    assert pm.ui_state(D) == "none"
     # the shipped hello-world fixture, unchanged
     host2, pm2 = _stack(tmp_path / "p9b", "subprocess")
     do_install(pm2, fixture_copy(Path(tmp_path), "v1", name="shipped"))
     assert pm2.enable(D, operator="op") == "running"
     assert psutil.Process(pm2.running(D).pid).net_connections(kind="inet") == []
-    assert pm2.ui_state(D) == "none"
+    # (on the 0.5.0 base the two observations above already hold; the row is red there only
+    # through ui_state, which is new in 0.5.1 and is "none" for a plug-in without ui)
+    assert pm.ui_state(D) == "none" and pm2.ui_state(D) == "none"
 
 
 # =========================================================================== #
