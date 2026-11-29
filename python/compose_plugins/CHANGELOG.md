@@ -171,7 +171,7 @@ so a plug-in that needs the new field is never installed where it would be ignor
   constant ("0.3"), about "0.4" being refused, and the 0.3 field-set pin (which now has the
   one added field).
 
-## 0.3.0 (not uploaded)
+## 0.3.0
 
 Implements the Shared Plug-in Contract v0.3 (ComposeIO spec 95, section 18,
 `[CXC-PC-V03-BASIS]`; base: compose-plugins 0.2.0, composeio main 058d40c9).
