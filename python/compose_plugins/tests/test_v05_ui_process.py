@@ -626,19 +626,8 @@ def test_a_host_that_assigns_an_invalid_port_is_refused(tmp_path, probe_env, bad
     assert records(probe_env) == []
 
 
-def test_the_zero_inet_conformance_check_is_scoped_to_plugins_without_ui():
-    from compose_plugins.conformance import ui_listener_only
-    ok = "AF_INET addr(ip='127.0.0.1', port=5555) LISTEN"
-    assert ui_listener_only([ok], 5555)
-    assert ui_listener_only([ok, "AF_INET addr(ip='127.0.0.1', port=5555) ESTABLISHED"], 5555)
-    assert not ui_listener_only([], 5555)
-    assert not ui_listener_only(["AF_INET addr(ip='0.0.0.0', port=5555) LISTEN"], 5555)
-    assert not ui_listener_only([ok, "AF_INET addr(ip='127.0.0.1', port=5556) LISTEN"], 5555)
-    assert not ui_listener_only([ok.replace("5555", "5554")], 5555)
-
-
 def test_the_child_passes_the_appended_tokens_to_nothing_else():
-    """The runner reads `port_arg` (runner.py) and nothing else of the library does."""
+    """The runner reads `port_arg` (runner.py); the child and the conformance script do not."""
     pat = re.compile(r"\bport_arg\b")
     names = sorted(p.name for p in LIB.glob("*.py") if pat.search(p.read_text()))
-    assert "_child.py" not in names and "runner.py" in names, names
+    assert "_child.py" not in names and "conformance.py" not in names and "runner.py" in names, names

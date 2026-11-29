@@ -34,8 +34,9 @@ same under 0.5.1.
   Probing a declared `health_path` and showing an unhealthy or unavailable UI are the
   host's job.
 - The link between the host and a plug-in's runner is still an inherited local socket pair.
-  The conformance script's "no network sockets" check applies to plug-ins without `ui`; a
-  runner that serves a `ui` holds exactly one more socket, its listener on 127.0.0.1.
+  The conformance script's "no network sockets" check applies to plug-ins without `ui`
+  (every conformance fixture); a runner that serves a `ui` holds exactly one more socket,
+  its listener on 127.0.0.1.
 
 ## 0.5.0 (not uploaded)
 
