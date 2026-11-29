@@ -657,6 +657,10 @@ class ConsentRecord:
             raise ConsentRefused(f"consent record REFUSED: eula_sha256 must be 64 lowercase "
                                  f"hex characters when present, never null "
                                  f"(got {d['eula_sha256']!r})")
+        if "ui_exposure" in d and d["ui_exposure"] != "beyond-loopback":
+            raise ConsentRefused(f"consent record REFUSED: ui_exposure must be exactly "
+                                 f"'beyond-loopback' when present, never null "
+                                 f"(got {d['ui_exposure']!r})")
         extra = {}
         if "acknowledged_warnings" in d:
             p = acknowledged_problem(d["acknowledged_warnings"])

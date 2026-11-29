@@ -1055,3 +1055,30 @@ def test_CXC_PC_V05_T_EXPOSURE_WIDENING_web_index_shows_findings(tmp_path):
     app1 = PluginManagerApp(pm1)
     st, hd, page1 = wsgi(app1, "", "/")
     assert "ui-exposure-findings" not in page1
+
+
+def test_CXC_PC_V05_T_EXPOSURE_WIDENING_reader_refuses_null_ui_exposure(tmp_path):
+    """[CXC-PC-V05-EXPOSURE-WIDENING] rule (5): the reader accepts the key only with the exact
+    string; null and any other value are refused naming the key (as for eula_sha256)."""
+    from compose_plugins.consent import ConsentRecord
+    from compose_plugins.errors import ConsentRefused
+    from v03_helpers import Host03
+    from compose_plugins.lifecycle import PluginManager
+    from wave2_helpers import MADE
+    host = Host03(tmp_path / "state", "inprocess")
+    host.ui_exposure = "beyond-loopback"
+    pm = PluginManager(host)
+    MADE.append(pm)
+    do_install(pm, pkg(tmp_path, "v1", contract="0.5", ui=UI_X))
+    line = consent_lines(pm)[-1]
+    assert ConsentRecord.from_json(line).ui_exposure == "beyond-loopback"      # control
+    for bad in (None, "", "loopback", "Beyond-Loopback", True, 1, ["beyond-loopback"]):
+        with pytest.raises(ConsentRefused) as ei:
+            ConsentRecord.from_json(dict(line, ui_exposure=bad))
+        assert "ui_exposure" in str(ei.value), (bad, str(ei.value))
+    # and through the store: a line holding null makes the store unreadable, naming the key
+    with open(Path(host.state_root) / "consent.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(dict(line, ui_exposure=None), sort_keys=True) + "\n")
+    with pytest.raises(ConsentRefused) as ei:
+        pm.consent.records()
+    assert "ui_exposure" in str(ei.value)

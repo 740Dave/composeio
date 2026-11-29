@@ -126,7 +126,7 @@ a manifest that states 0.5.
   conformance negative control, the page footer's contract version, and the field-set pins
   (which now have the one added field).
 
-## 0.4.0 (not uploaded)
+## 0.4.0
 
 Implements the Shared Plug-in Contract v0.4 (ComposeIO spec 95, section 20,
 `[CXC-PC-V04-BASIS]`; base: compose-plugins 0.3.0, composeio main bd79b21). Contract 0.4 is
