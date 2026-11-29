@@ -182,11 +182,20 @@ def records(rec) -> "list[dict]":
 
 
 def lsof_pids(port: int, *, listen: bool) -> "set[int]":
-    """Every process of the machine holding an inet socket on ``port`` (the test's own
-    process excluded): a walk of the process table, not the library's report."""
-    cmd = ["lsof", "-nP", f"-iTCP:{port}", "-Fp"] + (["-sTCP:LISTEN"] if listen else [])
+    """Every process of the machine holding an inet socket whose LOCAL port is ``port`` (the
+    test's own process excluded): a walk of the process table, not the library's report. A
+    process that merely has a client socket with ``port`` as its far end is not counted."""
+    cmd = ["lsof", "-nP", f"-iTCP:{port}", "-FpnT"] + (["-sTCP:LISTEN"] if listen else [])
     out = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout
-    return {int(x[1:]) for x in out.split() if x.startswith("p")} - {os.getpid()}
+    pids, pid = set(), None
+    for line in out.splitlines():
+        if line.startswith("p"):
+            pid = int(line[1:])
+        elif line.startswith("n") and pid is not None:
+            local = line[1:].split("->")[0]
+            if local.rsplit(":", 1)[-1] == str(port):
+                pids.add(pid)
+    return pids - {os.getpid()}
 
 
 def http_status(port, path="/healthz") -> int:
