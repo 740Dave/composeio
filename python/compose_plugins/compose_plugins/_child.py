@@ -32,7 +32,12 @@ def main(argv: "list[str] | None" = None) -> int:
     ap.add_argument("--fd", type=int, required=True)
     # the tokens a host appends for a declared ``ui`` are not ours: they are read
     # once, below, to recover the port, and passed to nothing else
-    args, appended = ap.parse_known_args(argv)
+    # the runner is always launched `--fd N` + the appended tokens: only the first two
+    # words are ours, so a valid port declaration such as "--fd {port}" or "-h {port}" cannot
+    # collide with this parser
+    words = list(sys.argv[1:] if argv is None else argv)
+    args = ap.parse_args(words[:2])
+    appended = words[2:]
     sock = socket.socket(fileno=args.fd)
     rfile = sock.makefile("rb")
     wlock = threading.Lock()

@@ -331,7 +331,8 @@ def test_CXC_PC_V05_T_UI_PROCESS_P2_a_bind_failure_fails_start_and_the_host_stay
 # =========================================================================== #
 # P3
 # =========================================================================== #
-@pytest.mark.parametrize("tokens", [["--port", "abc"], [], ["--port", "0"], ["--port", "70000"]])
+@pytest.mark.parametrize("tokens", [["--port", "abc"], [], ["--port", "0"], ["--port", "70000"],
+                                    ["--prt", "8080"]])
 def test_CXC_PC_V05_T_UI_PROCESS_P3_tokens_that_do_not_match_fail_start_naming_ui_port_not_recovered(
         tmp_path, probe_env, monkeypatch, tokens):
     from compose_plugins import runner as R
@@ -640,3 +641,172 @@ def test_the_child_passes_the_appended_tokens_to_nothing_else():
     pat = re.compile(r"\bport_arg\b")
     names = sorted(p.name for p in LIB.glob("*.py") if pat.search(p.read_text()))
     assert "_child.py" not in names and "conformance.py" not in names and "runner.py" in names, names
+
+
+# =========================================================================== #
+# Fixes after QA: ui_state makes no host call, the runner's own words cannot collide with
+# port_arg, a bad assigned port is refused before enable writes, PluginManager.ui_port
+# =========================================================================== #
+class SpyHost(UiHost):
+    """Counts every call of a host member the library might make besides the ones a test
+    expects (``assign_ui_port`` is counted in ``assigned``)."""
+
+    __test__ = False
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.calls = []
+
+    def isolation_level(self, floor):
+        self.calls.append("isolation_level")
+        return super().isolation_level(floor)
+
+    def policy(self, view):
+        self.calls.append("policy")
+        return super().policy(view)
+
+
+def _spy_stack(tmp_path, level, ports=()):
+    from compose_plugins.lifecycle import PluginManager
+    host = SpyHost(Path(tmp_path) / f"state-{level}", level, ports)
+    pm = PluginManager(host)
+    MADE.append(pm)
+    return host, pm
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_P9c_ui_state_of_a_plugin_not_running_reads_the_stored_level_and_never_calls_the_host(tmp_path, probe_env):
+    host, pm = _spy_stack(tmp_path / "f1", "subprocess", [free_port(), free_port()])
+    do_install(pm, _make(tmp_path, "src"))
+    host.calls.clear()
+    got = [pm.ui_state(D)]                                  # installed, never enabled
+    pm.enable(D, operator="op")
+    host.calls.clear()
+    got.append(pm.ui_state(D))                              # running
+    pm.running(D).stop()
+    got.append(pm.ui_state(D))                              # stopped
+    pm.disable(D, operator="op")
+    host.calls.clear()
+    got.append(pm.ui_state(D))                              # disabled
+    assert got == ["not-running", "running", "not-running", "not-running"]
+    assert host.calls == [], f"ui_state called the host: {host.calls}"
+    assert len(host.assigned) == 1                          # and asked for no port
+    h2, pm2 = _spy_stack(tmp_path / "f1b", "inprocess")
+    do_install(pm2, _make(tmp_path, "src2"))
+    h2.calls.clear()
+    assert pm2.ui_state(D) == "unavailable-inprocess"
+    assert h2.calls == []
+
+
+@pytest.mark.parametrize("port_arg", ["--fd {port}", "--fd={port}", "-h {port}", "{port}",
+                                      ["-h", "{port}"]])
+def test_CXC_PC_V05_T_UI_PROCESS_P3_a_port_arg_cannot_collide_with_the_runners_own_words(
+        tmp_path, probe_env, port_arg):
+    p = free_port()
+    host, pm = _stack(tmp_path / "f2", "subprocess", [p])
+    do_install(pm, _make(tmp_path, "src", ui=dict(UI, port_arg=port_arg)))
+    assert pm.enable(D, operator="op") == "running"
+    recs = records(probe_env)
+    assert len(recs) == 1 and recs[0]["value"] == p and recs[0]["type"] == "int", recs
+    assert http_status(p) == 200
+
+
+@pytest.mark.parametrize("bad", [0, 65536, 70000, "8080", None, True, 80.0])
+def test_CXC_PC_V05_T_UI_PROCESS_P9a_a_bad_assigned_port_is_refused_before_enable_writes(
+        tmp_path, probe_env, bad):
+    from compose_plugins.errors import PluginContractRefusal
+    host, pm = _stack(tmp_path / "n1", "subprocess", [bad])
+    do_install(pm, _make(tmp_path, "src"))
+    before = tree_bytes(host.state_root)
+    with pytest.raises(PluginContractRefusal, match="assign_ui_port REFUSED") as ei:
+        pm.enable(D, operator="op")
+    assert repr(bad) in str(ei.value), "the refusal does not name the value"
+    assert pm.state(D) == "installed" and pm.status(D) == "stopped"
+    assert pm.running(D) is None
+    assert pm.record(D)["state"] == "installed"
+    assert tree_bytes(host.state_root) == before, "enable wrote state before refusing"
+    assert records(probe_env) == []
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_P9b_ui_port_is_the_running_assigned_port_and_makes_no_host_call(
+        tmp_path, probe_env):
+    p, p2 = free_port(), free_port()
+    host, pm = _spy_stack(tmp_path / "up", "subprocess", [p, p2])
+    do_install(pm, _make(tmp_path, "src"))
+    assert pm.ui_port(D) is None
+    pm.enable(D, operator="op")
+    host.calls.clear()
+    asked = list(host.assigned)
+    port = pm.ui_port(D)
+    assert port == p and type(port) is int
+    assert host.calls == [] and host.assigned == asked, "ui_port called the host"
+    pm.running(D).stop()
+    assert pm.ui_port(D) is None
+    pm.disable(D, operator="op")
+    assert pm.ui_port(D) is None
+    pm.enable(D, operator="op")
+    assert pm.ui_port(D) == p2
+    nui = _spy_stack(tmp_path / "up2", "subprocess")[1]
+    do_install(nui, _make(tmp_path, "src2", ui=None))
+    nui.enable(D, operator="op")
+    assert nui.ui_port(D) is None
+    from compose_plugins.errors import PluginContractRefusal
+    before = tree_bytes(host.state_root)
+    host.calls.clear()
+    asked = list(host.assigned)
+    with pytest.raises(PluginContractRefusal, match="not_installed_one"):
+        pm.ui_port("not_installed_one")
+    assert tree_bytes(host.state_root) == before and host.calls == [] and host.assigned == asked
+    inp = _spy_stack(tmp_path / "up3", "inprocess")[1]
+    do_install(inp, _make(tmp_path, "src3"))
+    inp.enable(D, operator="op")
+    assert inp.ui_port(D) is None
+
+
+@pytest.mark.parametrize("bad", [0, 65536, -1, "8080", 8080.0, None, True])
+def test_CXC_PC_V05_T_UI_PROCESS_P9a_a_bad_port_is_refused_at_restart_and_upgrade_before_anything_is_recorded(
+        tmp_path, probe_env, bad):
+    from compose_plugins.errors import PluginContractRefusal
+    p = free_port()
+    host, pm = _stack(tmp_path / "p9a-r", "subprocess", [p, bad])
+    assert install_enable(pm, _make(tmp_path, "src")) == "running"
+    pm.disable(D, operator="op")
+    before = tree_bytes(host.state_root)
+    with pytest.raises(PluginContractRefusal, match="assign_ui_port REFUSED"):
+        pm.enable(D, operator="op")                       # the restart
+    assert tree_bytes(host.state_root) == before and pm.state(D) == "disabled"
+    # an upgrade of a running plug-in: the old runner is untouched and nothing is recorded
+    p3, bad_up = free_port(), bad
+    host, pm = _stack(tmp_path / "p9a-u", "subprocess", [p3, bad_up])
+    assert install_enable(pm, _make(tmp_path, "src-a")) == "running"
+    runner = pm.running(D)
+    before = tree_bytes(host.state_root)
+    with pytest.raises(PluginContractRefusal, match="assign_ui_port REFUSED"):
+        do_upgrade(pm, _make(tmp_path, "src-b", version="2.0.0"))
+    assert tree_bytes(host.state_root) == before, "the upgrade recorded before validating"
+    assert pm.record(D)["version"] == "1.0.0" and pm.running(D) is runner
+    assert pm.ui_port(D) == p3 and http_status(p3) == 200
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_P9a_the_default_assignment_is_an_int_in_range_and_nothing_listens(
+        tmp_path, probe_env):
+    from compose_plugins.lifecycle import PluginManager
+    host = TestHost(tmp_path / "def", "subprocess")        # the default assign_ui_port
+    pm = PluginManager(host)
+    MADE.append(pm)
+    before = {port for _, port in listeners(os.getpid())}
+    assert install_enable(pm, _make(tmp_path, "src")) == "running"
+    rec = records(probe_env)[0]
+    assert type(rec["value"]) is int and 1 <= rec["value"] <= 65535
+    assert pm.ui_port(D) == rec["value"] and http_status(rec["value"]) == 200
+    assert {port for _, port in listeners(os.getpid())} == before, "the host listens"
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_P9c_a_plugin_stopped_after_running_in_process_reads_unavailable(
+        tmp_path, probe_env):
+    host, pm = _spy_stack(tmp_path / "p9c", "inprocess")
+    do_install(pm, _make(tmp_path, "src"))
+    pm.enable(D, operator="op")
+    pm.disable(D, operator="op")
+    host.calls.clear()
+    assert pm.ui_state(D) == "unavailable-inprocess"
+    assert host.calls == []

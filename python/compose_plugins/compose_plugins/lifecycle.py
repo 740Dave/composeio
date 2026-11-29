@@ -860,7 +860,8 @@ class PluginManager:
         with self._lock(domain):
             return self._enable(domain, operator)
 
-    def _enable(self, domain: str, operator: "str | None" = None) -> str:
+    def _enable(self, domain: str, operator: "str | None" = None,
+                ui_port: "int | None" = None) -> str:
         was = self._check("enable", domain)
         rec = self.installs.get(domain)
         level = self.actual_level(rec["manifest"], domain,
@@ -868,6 +869,7 @@ class PluginManager:
         config = self.configs.get(domain)
         code_root = str(self._code_root(rec))
         undo = None
+        ui_args: dict = {}
         if level == "inprocess":
             snap = _snapshot()                         # r18: enable is ATOMIC
             prev_loaded = self._loaded.get(domain)
@@ -902,6 +904,12 @@ class PluginManager:
             if diffs:
                 raise DriftRefused(domain, diffs)
             errs = probe["config_errors"]
+            if rec["manifest"].get("ui") and not errs:
+                # [CXC-PC-V05-UI-PROCESS] rule (2): the HOST assigns the port; a bad one
+                # is refused HERE, before anything is written
+                ui_args = {"ui_port_arg": ui_port_arg_tokens(rec["manifest"]["ui"]["port_arg"]),
+                           "ui_port": (ui_port if ui_port is not None
+                                       else self._assigned_ui_port(domain))}
         rec["state"] = "enabled"
         rec["runs_as"] = level
         try:   # (0.2) the SAME undo covers the event append and the snapshot write
@@ -924,11 +932,6 @@ class PluginManager:
                                   ui=bool(rec["manifest"].get("ui")))
         else:
             m = Manifest(rec["manifest"])
-            ui_args = {}
-            if rec["manifest"].get("ui"):
-                # [CXC-PC-V05-UI-PROCESS] rule (2): the HOST assigns the port
-                ui_args = {"ui_port_arg": ui_port_arg_tokens(rec["manifest"]["ui"]["port_arg"]),
-                           "ui_port": self._assigned_ui_port(domain)}
             run = SubprocessPlugin(domain=domain, entry=rec["manifest"]["run"]["entry"],
                                    sys_path=[code_root], config=config, bus=self.host.bus(),
                                    publishes=set(m.publishes), subscribes=set(m.subscribes),
@@ -939,10 +942,13 @@ class PluginManager:
         return self.status(domain)
 
     def _assigned_ui_port(self, domain: str) -> int:
+        """The host's port for ONE launch, validated here, before the operation that
+        needs it records anything (an upgrade calls this ahead of its own record)."""
         port = self.host.assign_ui_port(domain)
         if type(port) is not int or not 1 <= port <= 65535:
-            raise PluginContractRefusal(f"ui port {port!r} REFUSED for {domain!r}: the host "
-                                        "must assign an int from 1 to 65535")
+            raise PluginContractRefusal(
+                f"assign_ui_port REFUSED for {domain!r}: it returned {port!r}; the host must "
+                "assign an int from 1 to 65535")
         return port
 
     def ui_state(self, domain: str) -> str:
@@ -951,20 +957,35 @@ class PluginManager:
         (``ui`` at the subprocess level, runner up with ``ui_port`` set) or
         "unavailable-inprocess" (``ui`` at the in-process level). Read-only: it
         writes nothing, opens nothing and never contacts the plug-in."""
-        rec = self.installs.get(domain)
-        if not rec or rec.get("state") not in ("installed", "enabled", "disabled"):
-            raise PluginContractRefusal(f"ui_state REFUSED for {domain!r}: it is not installed")
+        rec = self._installed_for_ui(domain, "ui_state")
         if not (rec.get("manifest") or {}).get("ui"):
             return "none"
-        level = rec.get("runs_as") if rec["state"] == "enabled" else None
+        # the STORED level only: no host callback ([CXC-PC-V05-UI-PROCESS] rule (8))
+        level = rec.get("runs_as")
         if level not in ISOLATION_LEVELS:
-            level = self.actual_level(rec["manifest"], domain,
-                                      consented=rec.get("consented_runs_as"))
+            level = rec.get("consented_runs_as")
         if level == "inprocess":
             return "unavailable-inprocess"
         run = self._running.get(domain)
         is_up = getattr(run, "is_up", None)
         return "running" if callable(is_up) and is_up() else "not-running"
+
+    def _installed_for_ui(self, domain: str, what: str) -> dict:
+        rec = self.installs.get(domain)
+        if not rec or rec.get("state") not in ("installed", "enabled", "disabled"):
+            raise PluginContractRefusal(f"{what} REFUSED for {domain!r}: it is not installed")
+        return rec
+
+    def ui_port(self, domain: str) -> "int | None":
+        """(0.5.1) The port the host assigned to the RUNNING plug-in's runner, else
+        None. Read-only: no host call, no contact with the plug-in. A host that keeps
+        the default ``assign_ui_port`` reads the port here for its health probe."""
+        self._installed_for_ui(domain, "ui_port")
+        run = self._running.get(domain)
+        is_up = getattr(run, "is_up", None)
+        if callable(is_up) and is_up():
+            return getattr(run, "ui_port", None)
+        return None
 
     def _import_inprocess(self, rec: dict, code_root: str) -> type:
         top = rec["manifest"]["run"]["entry"].split(":")[0].split(".")[0]
@@ -1037,6 +1058,11 @@ class PluginManager:
             m = prompt.manifest
             old = self.installs.get(m.domain)
             was = old["state"]
+            port_ahead = None
+            if was == "enabled" and m.data.get("ui") and \
+                    self.actual_level(m.data, m.domain, consented=prompt.runs_as) == "subprocess":
+                # the relaunch needs a port: a bad one is refused BEFORE the upgrade records
+                port_ahead = self._assigned_ui_port(m.domain)
             eula = prompt.content.eula
             # [CXC-PC-V03-CONSENT-TRIGGERS] rule (1): the gate runs ONCE, for a
             # widening, a changed EULA ([CXC-PC-V02-EULA-RECONSENT]) or a new or
@@ -1075,7 +1101,9 @@ class PluginManager:
                 rec.update(self._declared_keys(m, prompt.content))
                 self.installs.put(m.domain, rec)   # stored config is KEPT
             if was == "enabled":
-                self.enable(m.domain, operator=operator)  # re-validated; invalid config parks
+                # re-validated; invalid config parks. The operator was checked above and the
+                # domain lock is held, so the enable runs directly with the port assigned ahead
+                self._enable(m.domain, operator, ui_port=port_ahead)
             return self.installs.get(m.domain)
 
     # ---- uninstall -------------------------------------------------------- #

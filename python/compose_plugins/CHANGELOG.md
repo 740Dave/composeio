@@ -25,6 +25,16 @@ same under 0.5.1.
 - **`PluginManager.ui_state(domain)`** returns `"none"` (no `ui` declared), `"not-running"`,
   `"running"` or `"unavailable-inprocess"`. It only reads. A plug-in that is not installed
   is refused, naming the domain.
+- **`PluginManager.ui_port(domain)`** returns the port assigned to the plug-in's current
+  runner, or `None` (not running, no `ui`, in-process). A host that keeps the default port
+  assignment reads the port it must probe from it. It only reads; a domain that is not
+  installed is refused, naming it.
+- A port the host assigns must be an int from 1 to 65535. Anything else (a bool, a string,
+  a float, `None`, 0, 65536, -1) is refused, naming `assign_ui_port` and the value, before
+  enable, restart or upgrade records anything.
+- `ui_state` reads the level stored with the install and never calls the host. The runner
+  reads only the trailing words for the port, so a `port_arg` such as `--fd {port}` or
+  `-h {port}` works.
 - A plug-in that declares no `ui` gets no `ui_port` from the library; read it with
   `getattr(self, "ui_port", None)`.
 
