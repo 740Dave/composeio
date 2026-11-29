@@ -166,6 +166,25 @@ def declarations_change(old: "dict | None", new: "dict | None") -> bool:
     return any(old_digests.get(k) != d for k, d in (n.get("warning_digests") or {}).items())
 
 
+def _ui_key(ui: "dict | None") -> "tuple | None":
+    """The comparable form of a ``ui`` object: None when absent; else the
+    ``port_arg`` token sequence and the two path strings (None when absent)."""
+    if ui is None:
+        return None
+    pa = ui.get("port_arg")
+    toks = (re.findall(r"[^ \t]+", pa) if isinstance(pa, str)
+            else list(pa) if isinstance(pa, list) else pa)
+    return (tuple(toks) if isinstance(toks, list) else toks,
+            ui.get("ui_path"), ui.get("health_path"))
+
+
+def ui_changes(old: "dict | None", new: "dict | None") -> bool:
+    """[CXC-PC-V05-UI-EXPOSURE] rule (3): True iff the installed record's ``ui`` and
+    the new manifest's ``ui`` differ, an absent ``ui`` being none; ``port_arg``
+    differs when the token sequences differ, the two paths when the strings differ."""
+    return _ui_key(old) != _ui_key(new)
+
+
 def added_grants(old_granted: Iterable[str], new_granted: Iterable[str]) -> "list[str]":
     """What the new set adds over the old one, sorted (the same covering
     reading as :func:`widens`, so what is marked added is what widens)."""
@@ -337,7 +356,8 @@ def render_consent(manifest: Manifest, *, host: str, runs_as: str,
                    previous_runs_as: "str | None" = None,
                    eula: "ConsentEula | None" = None,
                    eula_changed: bool = False,
-                   host_warnings: "Iterable[dict] | None" = None) -> ConsentContent:
+                   host_warnings: "Iterable[dict] | None" = None,
+                   ui_exposure: str = "loopback") -> ConsentContent:
     """Render the consent content from the manifest ALONE.
 
     ``runs_as`` is the ACTUAL isolation level the host will use; it may not be
@@ -423,6 +443,11 @@ def render_consent(manifest: Manifest, *, host: str, runs_as: str,
     caps = manifest.capabilities
     if caps:
         out.append(ConsentLine("capabilities", ", ".join(caps) + CAPABILITIES_SUFFIX))
+    if ui_exposure == "beyond-loopback":     # (0.5) [CXC-PC-V05-UI-EXPOSURE] rule (5)
+        ui = manifest.ui
+        out.append(ConsentLine("ui", "none declared" if ui is None else "; ".join(
+            f"{k}: {json.dumps(ui[k])}" if k in ui else f"{k}: none declared"
+            for k in ("port_arg", "ui_path", "health_path"))))
     out.extend(ConsentLine("advisory", ADVISORY_LINE.format(pointer=a.field), kind="advisory")
                for a in manifest.advisories)
     warnings = tuple(ConsentWarning("plugin", w["id"], w["title"], w["text"])
@@ -719,7 +744,7 @@ __all__ = [
     "eula_text_shown",
     "ABSENT", "ConsentContent", "ConsentLine", "ConsentRecord", "ConsentStore",
     "DECISIONS", "HostPermission", "HostSectionRenderer", "NONE_DECLARED",
-    "RECORD_KEYS", "RECORD_TEXT_FIELDS", "added_grants", "bus_publish_grant", "bus_subscribe_grant",
+    "RECORD_KEYS", "RECORD_TEXT_FIELDS", "added_grants", "ui_changes", "bus_publish_grant", "bus_subscribe_grant",
     "code_grant",
     "grant_problem", "granted_set", "level_drops", "upgrade_widens", "make_record", "render_consent", "text_field_problem", "utc_now", "widens",
 ]

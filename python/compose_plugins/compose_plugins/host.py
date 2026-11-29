@@ -96,6 +96,15 @@ def policy_view(manifest_data: dict) -> PolicyView:
 UI_EXPOSURES = ("loopback", "beyond-loopback")
 
 
+def check_ui_exposure(value: Any) -> str:
+    """[CXC-PC-V05-UI-EXPOSURE] rule (7): exactly "loopback" or "beyond-loopback"
+    (lowercase, a str); anything else is REFUSED naming the member and the value."""
+    if type(value) is not str or value not in UI_EXPOSURES:
+        raise PluginContractRefusal(f"ui_exposure {value!r} REFUSED: must be exactly one "
+                                    f"of {list(UI_EXPOSURES)}")
+    return value
+
+
 class Host:
     """Base class of a host. Subclasses override the protocol members."""
 
@@ -119,9 +128,7 @@ class Host:
                  isolation_levels: "Iterable[str] | None" = None,
                  ui_exposure: str = "loopback"):
         self.name = check_host_name(name)
-        if ui_exposure not in UI_EXPOSURES:
-            raise PluginContractRefusal(f"ui_exposure {ui_exposure!r} must be one of "
-                                        f"{list(UI_EXPOSURES)}")
+        check_ui_exposure(ui_exposure)
         self.ui_exposure = ui_exposure
         if minimum_isolation not in ISOLATION_LEVELS:
             raise PluginContractRefusal(f"minimum_isolation {minimum_isolation!r} must "

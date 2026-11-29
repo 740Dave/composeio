@@ -134,13 +134,15 @@ UI_ROWS = [
     ("A7", "0.5", _with(A2, ui_path="/app/index.html"), {}, True, set()),
     ("A8", "0.5", A2, {"may_not_embed": True}, True, set()),
     # a tab is a token separator ([CXC-PC-V05-UI] rule (6))
-    ("A9-tab", "0.5", _with(A2, port_arg="\t--port\t{port}\t\t--quiet "), {}, True, set()),
+    ("A9-tab", "0.5", _with(A2, port_arg="--port\t{port}"), {}, True, set()),
 ] + [(f"R1-{c}", c, A2, {}, False, {"ui"}) for c in ("0.1", "0.2", "0.3", "0.4")
 ] + [(f"R2-{i}", "0.5", v, {}, False, {"ui"}) for i, v in enumerate((None, [], "x", True, 1))
 ] + [
     # rule (3): the value of ui is NOT checked in a manifest that states 0.1 to 0.4
-    ("R1b-0.4-bogus", "0.4", {"bogus": 1}, {}, False, {"ui"}),
-    ("R1b-0.3-bogus", "0.3", {"bogus": 1}, {}, False, {"ui"}),
+    ("R1b-0.1", "0.1", {"bogus": 1}, {}, False, {"ui"}),
+    ("R1b-0.2", "0.2", {"bogus": 1}, {}, False, {"ui"}),
+    ("R1b-0.3", "0.3", {"bogus": 1}, {}, False, {"ui"}),
+    ("R1b-0.4", "0.4", {"bogus": 1}, {}, False, {"ui"}),
     ("R1b-0.4-null", "0.4", None, {}, False, {"ui"}),
     ("R3", "0.5", {}, {}, False, PORT | UIP),
     ("R4", "0.5", _with(A2, port_arg=_ABSENT), {}, False, PORT),
@@ -257,8 +259,9 @@ def test_CXC_PC_V05_T_UI_FIELD(tmp_path, monkeypatch):
     # web manager page and the agreement check (all in manifest.py and web.py)
     pat = re.compile(r"""["']ui["']|\.ui\b|\bui_path\b|\bport_arg\b|\bhealth_path\b""")
     readers = sorted(p.name for p in LIB.glob("*.py") if pat.search(p.read_text()))
-    # (+ lifecycle.py: the one read of [CXC-PC-V05-UI-EXPOSURE], the upgrade-gate predicate)
-    if readers != ["lifecycle.py", "manifest.py", "web.py"]:
+    # (+ consent.py and lifecycle.py: the reads of [CXC-PC-V05-UI-EXPOSURE], the consent
+    # line, the change predicate, the record key)
+    if readers != ["consent.py", "lifecycle.py", "manifest.py", "web.py"]:
         problems.append(f"library code naming ui: {readers}")
     assert not problems, "\n".join(problems)
 
@@ -288,15 +291,16 @@ AGREE_ROWS = [
     ("E3a", "0.4", _ABSENT, {}, {"ui_path": "/app"}, None, None),
     # E3 corrected: a 0.4 manifest with an INVALID ui and an own-section disagreement is
     # refused naming EXACTLY ui: the value is not checked, nothing is compared
-    ("E3", "0.4", {"bogus": 1}, {"ui_path": "/app"}, {"ui_path": "/app"}, ["ui"], ["ui"]),
+    ("E3", "0.4", {"bogus": 1, "ui_path": "/ui"}, {"ui_path": "/app"}, {"ui_path": "/app"},
+     ["ui"], ["ui"]),
     ("E3b", "0.4", UI3, {"ui_path": "/app"}, {"ui_path": "/app"}, ["ui"], ["ui"]),
     ("E4", "0.5", UI3, {}, {"ui_pathx": "/other"}, None, None),
     ("E5", "0.5", UI3, {}, "a string", None, None),
     ("E6", "0.5", _with(UI3, ui_path=_ABSENT), {}, {"ui_path": "/app"},
      ["ui.ui_path"], ["ui.ui_path"]),
     # E6b: own port_arg differs while ui is invalid: only the ui refusal is reported
-    ("E6b", "0.5", _with(UI3, ui_path=_ABSENT), {"port_arg": ["--x", "{port}"]},
-     {"port_arg": ["--x", "{port}"]}, ["ui.ui_path"], ["ui.ui_path"]),
+    ("E6b", "0.5", {"port_arg": "--port {port}"}, {}, {"port_arg": ["--listen", "{port}"]},
+     ["ui.ui_path"], ["ui.ui_path"]),
     # tab splitting inside agreement: a tab-separated core string equals the split list
     ("S6-tab", "0.5", _with(UI3, port_arg="--port\t{port}"), {}, {"port_arg": ["--port", "{port}"]},
      None, None),
@@ -681,43 +685,138 @@ def test_CXC_PC_V05_T_READS_0_4(tmp_path):
 # =========================================================================== #
 # [CXC-PC-V05-T-UI-EXPOSURE]
 # =========================================================================== #
+UI_X = {"port_arg": "--port {port}", "ui_path": "/ui"}
+
+
+def _exposure_host(root, exposure, gate=None):
+    """A stub host (the test host with a counting consent gate) whose ``ui_exposure``
+    is set BEFORE the library is constructed with it; ``exposure`` None leaves the
+    member undefined, so the base class supplies it."""
+    from compose_plugins.lifecycle import PluginManager
+    from wave2_helpers import MADE
+    from v03_helpers import Host03
+    host = Host03(Path(root) / "state", "inprocess", gate=gate)
+    if exposure is not None:
+        host.ui_exposure = exposure
+    pm = PluginManager(host)
+    MADE.append(pm)
+    return host, pm
+
+
+def _x_rows():
+    # id, v1 edits, v2 edits (contract 0.5), gate calls: (beyond-loopback, otherwise)
+    return [
+        ("X1", {"ui": UI_X}, {"ui": _with(UI_X, ui_path="/other")}, 1, 0),
+        ("X2", {"ui": UI_X}, {"ui": _with(UI_X, port_arg="--p {port}")}, 1, 0),
+        ("X3", {"ui": UI_X}, {"ui": _with(UI_X, health_path="/h")}, 1, 0),
+        ("X4", {"ui": UI_X}, {}, 1, 0),
+        ("X5", {}, {"ui": UI_X}, 1, 0),
+        ("X6", {"ui": UI_X}, {"ui": _with(UI_X, port_arg=["--port", "{port}"])}, 0, 0),
+        ("X7", {"ui": UI_X}, {"ui": UI_X}, 0, 0),
+        ("X8", {"ui": UI_X}, dict(NET, ui=_with(UI_X, ui_path="/other")), 1, 1),
+    ]
+
+
 def test_CXC_PC_V05_T_UI_EXPOSURE(tmp_path):
-    from compose_plugins.errors import PluginContractRefusal
+    from compose_plugins.errors import ConsentDenied, PluginContractRefusal
     from compose_plugins.host import Host
+    from compose_plugins.lifecycle import PluginManager
+    from v03_helpers import Host03
     problems: "list[str]" = []
-    # an unknown value is refused at host construction, naming the member
-    for bad in ("beyond", "LOOPBACK", "", None, 1):
+    for mode, beyond in (("beyond-loopback", True), ("loopback", False), (None, False)):
+        for rid, first, second, want_b, want_o in _x_rows():
+            tag = f"{mode}-{rid}"
+            (tmp_path / tag).mkdir()
+            host, pm = _exposure_host(tmp_path / tag, mode)
+            p_install = do_install(pm, pkg(tmp_path / tag, "v1", contract="0.5", **first))
+            if len(host.gate_calls) != 1:
+                problems.append(f"{tag}: install called the gate {len(host.gate_calls)} times")
+            install_text = p_install.content.text()
+            if ("\nui: " in install_text) != beyond:
+                problems.append(f"{tag}: the install consent content ui line is wrong")
+            consent0 = len(consent_lines(pm))
+            v2 = pkg(tmp_path / tag, "v2", contract="0.5", version_str="1.0.1", **second)
+            prompt = pm.prepare_upgrade(v2)
+            shown = prompt.content.text()
+            n0 = len(host.gate_calls)
+            pm.upgrade(v2, consented_sha256=prompt.manifest_sha256, operator="op",
+                       accepted=True) if prompt.gate else do_upgrade(pm, v2)
+            calls = len(host.gate_calls) - n0
+            want = want_b if beyond else want_o
+            if calls != want:
+                problems.append(f"{tag}: gate called {calls} times, want {want}")
+            # the consent content: a ui line only for a beyond-loopback host; granted unchanged
+            ui_lines = [ln for ln in prompt.content.lines if ln.label == "ui"]
+            if beyond:
+                declared = second.get("ui")
+                want_val = "none declared" if declared is None else None
+                if len(ui_lines) != 1 or (want_val and ui_lines[0].value != want_val) or (
+                        declared and json.dumps(declared["ui_path"]) not in ui_lines[0].value):
+                    problems.append(f"{tag}: consent ui line {[l.value for l in ui_lines]}")
+            elif ui_lines or "ui:" in shown:
+                problems.append(f"{tag}: a loopback host's consent content has a ui line")
+            ref = pm.prepare_upgrade(pkg(tmp_path / tag, "v2r", contract="0.5",
+                                         version_str="1.0.1",
+                                         **{k: v for k, v in second.items() if k != "ui"}))
+            if tuple(prompt.content.granted) != tuple(ref.content.granted):
+                problems.append(f"{tag}: ui changed the granted set")
+            # the installed record carries ui as authored (omitted when absent)
+            rec = pm.record(D)
+            if second.get("ui") is None:
+                if "ui" in rec:
+                    problems.append(f"{tag}: record carries ui although the manifest has none")
+            elif rec.get("ui") != second["ui"]:
+                problems.append(f"{tag}: record ui {rec.get('ui')!r} != {second['ui']!r}")
+            if len(consent_lines(pm)) != consent0 + (1 if want else 0):
+                problems.append(f"{tag}: consent store lines {len(consent_lines(pm)) - consent0}")
+    # a record written without the key reads as absent: a 0.4 install, then an upgrade
+    (tmp_path / "rec04").mkdir()
+    host, pm = _exposure_host(tmp_path / "rec04", "beyond-loopback")
+    do_install(pm, pkg(tmp_path / "rec04", "v1", contract="0.4"))
+    if "ui" in pm.record(D):
+        problems.append("a 0.4 install wrote a ui key")
+    n0 = len(host.gate_calls)
+    do_upgrade(pm, pkg(tmp_path / "rec04", "v2", contract="0.5", version_str="1.0.1"))
+    if len(host.gate_calls) - n0 != 0:
+        problems.append("an absent ui read as a change when the new manifest has none")
+    # X9: the spy refuses; v1 stays in place and a decline entry is written
+    (tmp_path / "x9").mkdir()
+    from compose_plugins.host import ConsentDecision
+    host, pm = _exposure_host(tmp_path / "x9", "beyond-loopback",
+                              gate=lambda r, CD: CD("refused" if r.kind == "upgrade"
+                                                    else "granted", "gate"))
+    do_install(pm, pkg(tmp_path / "x9", "v1", contract="0.5", ui=UI_X))
+    log0 = len(log_lines(pm))
+    v2 = pkg(tmp_path / "x9", "v2", contract="0.5", version_str="1.0.1",
+             ui=_with(UI_X, ui_path="/other"))
+    with pytest.raises(Exception):
+        do_upgrade(pm, v2)
+    if pm.record(D)["version"] != "1.0.0" or pm.record(D).get("ui") != UI_X:
+        problems.append("X9: a refused ui upgrade did not leave v1 in place")
+    if not any("decline" in str(e.get("event")) for e in log_lines(pm)[log0:]):
+        problems.append(f"X9: no decline entry: {log_lines(pm)[log0:]}")
+    # an unknown ui_exposure is refused at construction, naming the member and the value
+    for n, bad in enumerate(("Loopback", "internet", "", None, 1, ["loopback"])):
+        d = tmp_path / f"bad{n}"
+        d.mkdir()
+        host = Host03(d / "state", "inprocess")
+        host.ui_exposure = bad
+        files_before = sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file())
         try:
-            Host("testhost", state_root=tmp_path / "bad", ui_exposure=bad)
-            problems.append(f"ui_exposure={bad!r} was accepted")
+            PluginManager(host)
+            problems.append(f"ui_exposure={bad!r} was accepted by the library")
+        except PluginContractRefusal as exc:
+            if "ui_exposure" not in str(exc) or repr(bad) not in str(exc):
+                problems.append(f"refusal for {bad!r} lacks the member or value: {exc}")
+        if sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()) != files_before:
+            problems.append(f"ui_exposure={bad!r}: a file was created or written")
+        try:
+            Host("testhost", state_root=tmp_path / f"hbad{n}", ui_exposure=bad)
+            problems.append(f"Host(ui_exposure={bad!r}) was accepted")
         except PluginContractRefusal as exc:
             if "ui_exposure" not in str(exc):
-                problems.append(f"refusal for {bad!r} does not name ui_exposure: {exc}")
-    for good in ("loopback", "beyond-loopback"):
-        if Host("testhost", state_root=tmp_path / good, ui_exposure=good).ui_exposure != good:
-            problems.append(f"{good}: not recorded")
-    if Host("testhost", state_root=tmp_path / "dflt").ui_exposure != "loopback":
-        problems.append("the default is not loopback")
-
-    def run(name, exposure, first, second):
-        (tmp_path / name).mkdir()
-        host, pm = make03(tmp_path / name)
-        host.ui_exposure = exposure           # the test host sets the member after construction
-        do_install(pm, pkg(tmp_path / name, "v1", contract="0.5", **first))
-        before = len(host.gate_calls)
-        do_upgrade(pm, pkg(tmp_path / name, "v2", contract="0.5", version_str="1.0.1", **second))
-        return len(host.gate_calls) - before
-
-    changes = [("add", {}, {"ui": A2}), ("change", {"ui": A2}, {"ui": _with(A2, ui_path="/o")}),
-               ("remove", {"ui": A2}, {})]
-    for label, first, second in changes:
-        n = run(f"b-{label}", "beyond-loopback", first, second)
-        if n != 1:
-            problems.append(f"beyond-loopback {label}: gate called {n} times, want exactly 1")
-        n = run(f"l-{label}", "loopback", first, second)
-        if n != 0:
-            problems.append(f"loopback {label}: gate called {n} times, want 0")
-    # beyond-loopback with no change to ui does not gate
-    if run("b-same", "beyond-loopback", {"ui": A2}, {"ui": A2}) != 0:
-        problems.append("beyond-loopback gated an upgrade that left ui unchanged")
+                problems.append(f"Host refusal for {bad!r} does not name ui_exposure")
+        if (tmp_path / f"hbad{n}").exists():
+            problems.append(f"Host(ui_exposure={bad!r}) created its state root before refusing")
+    assert Host("testhost", state_root=tmp_path / "dflt").ui_exposure == "loopback"
     assert not problems, "\n".join(problems)

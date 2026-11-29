@@ -68,7 +68,7 @@ from typing import Any
 from .config import config_errors
 from .consent import (
     ConsentContent, ConsentEula, ConsentRecord, ConsentStore, consent_id,
-    declarations_change, granted_set, make_record, render_consent, upgrade_widens,
+    declarations_change, granted_set, make_record, render_consent, ui_changes, upgrade_widens,
 )
 from .derive import DriftRefused, check_drift, drift_from, resolve_entry
 from .errors import (
@@ -77,7 +77,7 @@ from .errors import (
     PolicyRefused, PromptNotPrepared, PromptStale, Refusal, WarningAckRefused,
     safe_class_name,
 )
-from .host import ConsentRequest, Host, HostPolicy, HostWarning, policy_view
+from .host import ConsentRequest, Host, HostPolicy, HostWarning, check_ui_exposure, policy_view
 from .manifest import ISOLATION_LEVELS, Manifest, validate_manifest, warning_problem
 from .version import parse_contract
 from .errors import ManifestShaMismatch
@@ -216,6 +216,9 @@ class PluginManager:
     def __init__(self, host: Host):
         if not isinstance(host, Host):
             raise TypeError("PluginManager needs a Host")
+        # (0.5) [CXC-PC-V05-UI-EXPOSURE] rules (7), (8): read once, checked before
+        # anything is created or written, never changed by the library
+        self._ui_exposure = check_ui_exposure(getattr(host, "ui_exposure", "loopback"))
         self.host = host
         root = host.state_root
         self.installs = InstallStore(root / "installs.json")
@@ -305,7 +308,8 @@ class PluginManager:
             if kind == "install":
                 content = render_consent(m, host=self.host.name, runs_as=runs_as,
                                          render_host_section=self.host.render_section,
-                                         eula=eula, host_warnings=host_warnings)
+                                         eula=eula, host_warnings=host_warnings,
+                                         ui_exposure=self._ui_exposure)
             else:
                 rec = self.installs.get(m.domain)
                 content = render_consent(
@@ -314,7 +318,7 @@ class PluginManager:
                     previous_granted=rec["granted"], previous_runs_as=rec["runs_as"],
                     eula=eula, eula_changed=eula is not None
                     and eula.sha256 != rec.get("eula_sha256"),
-                    host_warnings=host_warnings)
+                    host_warnings=host_warnings, ui_exposure=self._ui_exposure)
                 gate = self._upgrade_gate_needed(rec, m, content, runs_as)
             fingerprint = self._fingerprint(m.domain)
         return (ConsentPrompt(kind, str(source), m, mf.sha256, content, runs_as, gate=gate),
@@ -381,8 +385,7 @@ class PluginManager:
         eula_changed = eula is not None and eula.sha256 != old.get("eula_sha256")
         # (0.5) [CXC-PC-V05-UI-EXPOSURE]: on a host that exposes plug-in UIs beyond
         # loopback, adding, changing or removing `ui` is a declaration change
-        ui_changed = (getattr(self.host, "ui_exposure", "loopback") == "beyond-loopback"
-                      and (old.get("manifest") or {}).get("ui") != m.data.get("ui"))
+        ui_changed = self._ui_exposure == "beyond-loopback" and ui_changes(old.get("ui"), m.ui)
         return bool(eula_changed or ui_changed
                     or upgrade_widens(old["granted"], content.granted, old["runs_as"], runs_as)
                     or declarations_change(
@@ -730,7 +733,10 @@ class PluginManager:
         """The two optional record keys of [CXC-PC-V03-STORES-COMPAT] installs-json:
         ``capabilities`` (sorted) and ``warning_digests``, each omitted when empty."""
         d = self._declared_of(m, content)
-        return {k: v for k, v in d.items() if v}
+        out = {k: v for k, v in d.items() if v}
+        if m.ui is not None:      # (0.5) [CXC-PC-V05-UI-EXPOSURE] rule (6): as authored
+            out["ui"] = m.ui
+        return out
 
     def _place_code(self, source, domain: str, sha256: str) -> Path:
         """Copy (directory) or unpack (wheel, zipfile only) into a staging dir,
@@ -975,7 +981,7 @@ class PluginManager:
                     rec["eula_sha256"] = eula.sha256
                 else:                        # not merged over the old record
                     rec.pop("eula_sha256", None)
-                for k in ("capabilities", "warning_digests"):   # likewise (0.3)
+                for k in ("capabilities", "warning_digests", "ui"):   # likewise (0.3), (0.5)
                     rec.pop(k, None)
                 rec.update(self._declared_keys(m, prompt.content))
                 self.installs.put(m.domain, rec)   # stored config is KEPT

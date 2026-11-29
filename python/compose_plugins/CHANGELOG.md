@@ -46,12 +46,46 @@ ignored.
 - An upgrade whose only change in the manifest (besides `version` and `contract`) is `ui`
   calls no consent gate and writes no consent record: the port is on the loopback address and
   the host assigns it. An upgrade that also widens a grant is gated by that other change.
-- A host that exposes plug-in UIs beyond loopback must set `Host.ui_exposure` to
-  `"beyond-loopback"` (default `"loopback"`; an unknown value is refused at host
-  construction). On such a host, adding, changing or removing `ui` in an upgrade asks for
-  consent like a declaration change.
+- **`Host.ui_exposure`** (new, optional): `"loopback"` (default) or `"beyond-loopback"`.
+  A host that exposes plug-in UIs beyond loopback must set `Host.ui_exposure` to
+  `"beyond-loopback"`: that means any non-loopback bind, a LAN or tailnet address, or a proxy
+  or tunnel that makes a UI reachable off the machine. The library cannot see the network, so
+  the declaration and its truth are the host's. On a beyond-loopback host, adding, changing
+  or removing `ui` in an upgrade asks for consent once, together with any other trigger (a
+  `port_arg` written as a string and as an equal list is not a change), and the consent
+  content shows the declared `ui` (or "none declared") at install and at every upgrade; the
+  granted set is unchanged. On a loopback host nothing changes. Only the exact lowercase
+  strings are accepted: any other value is refused when the library is constructed with the
+  host, naming `ui_exposure`, and nothing is written.
+- The installed record gains an optional `ui` key (as authored, omitted when absent) so the
+  next upgrade can compare; a record written by 0.4.0 has none and reads as absent.
 - Conformance script: the negative control for a newer MINOR now sends "0.6" (the host's
   MINOR plus one), so a 0.5 host is not sent a manifest it accepts.
+
+### Rolling back to 0.4.0
+
+Measured, not assumed. A state root was written with compose-plugins 0.5.0 (a host named
+`testhost`, the hello-world fixture stating contract 0.5 with `ui` `{"port_arg": "--port
+{port}", "ui_path": "/ui", "health_path": "/health"}`), so the installed record carries `ui`.
+Then the released compose-plugins 0.4.0 from PyPI, in a throwaway virtual environment, was run
+against the same state root, with the same host class. Verbatim:
+
+```
+library: .../site-packages/compose_plugins/__init__.py 0.4.0
+read state: OK -> 'installed'
+read record: OK -> {'version': '1.0.0', 'state': 'installed', 'ui': {'health_path': '/health', 'port_arg': '--port {port}', 'ui_path': '/ui'}, 'manifest_sha256': '253fe07dd882f1fbb65012c231850f6817602ac8d5c39a4fec2a6f7ed1067c4c'}
+enable: OK -> 'running'
+read state after enable: OK -> 'enabled'
+disable: OK -> 'stopped'
+read state after disable: OK -> 'disabled'
+uninstall: OK -> {'domain': 'hello_world', 'event_seq': 4, 'last_version': '1.0.0', 'state': 'uninstalled', 'uninstalled_at': '2026-11-29T00:01:19.562518Z'}
+read state after uninstall: OK -> 'uninstalled'
+```
+
+So 0.4.0 reads a record that carries `ui` (it keeps the key and ignores it), and enables,
+disables and uninstalls the plug-in without complaint; it does not re-check the stored
+manifest's contract on those operations. It still refuses to install or upgrade to a manifest
+that states 0.5. While rolled back, nothing shows or acts on `ui`.
 
 ### Compatibility
 
