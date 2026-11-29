@@ -1,0 +1,642 @@
+"""[CXC-PC-V05-T-UI-PROCESS] (spec 95 r30, library 0.5.1): a declared `ui` is served by
+the plug-in's OWN runner process, on the port the host assigns and the runner hands to the
+plug-in as `self.ui_port` before start.
+
+Rows P1 to P9, each on a fresh state root. The fixture plug-in `ui_probe` is a copy of
+hello-world v1 whose start callback records `ui_port` FIRST (value, type, that the attribute
+exists), then binds 127.0.0.1 at exactly `ui_port` and serves /healthz. The sockets are read
+from the process table (`lsof`, `psutil`), never from the library's own report.
+
+Two planted FIXTURE faults are driven through the environment variable UI_PROBE_MODE
+(`helper`: the listener is held by a detached helper process; `any`: the plug-in binds
+0.0.0.0); the seven library faults are run by editing a COPY of the library (see the build
+report). Every test must be able to fail: each of the nine faults is caught.
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+import psutil
+import pytest
+
+from v03_helpers import D, do_install, do_upgrade
+from wave2_helpers import MADE, TestHost, fixture_copy, wait_for
+
+import compose_plugins as _pkg
+
+#: the library under test: derived from the imported package, never a fixed path
+LIB = Path(_pkg.__file__).resolve().parent
+
+UI = {"port_arg": "--port {port}", "ui_path": "/", "health_path": "/healthz"}
+SIB = "sibling_one"
+
+# --------------------------------------------------------------------------- #
+# The fixture plug-in: hello-world v1 plus a start that records `ui_port`, then binds.
+# --------------------------------------------------------------------------- #
+PROBE_HELPERS = '''
+
+import json as _json, os as _os, subprocess as _sp, sys as _sys, threading as _th, time as _time
+from http.server import BaseHTTPRequestHandler as _H, ThreadingHTTPServer as _S
+
+_HELPER = (
+    "import sys, time\\n"
+    "from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\\n"
+    "class H(BaseHTTPRequestHandler):\\n"
+    "    def do_GET(self):\\n"
+    "        self.send_response(200); self.send_header('Content-Length', '2'); self.end_headers()\\n"
+    "        self.wfile.write(b'ok')\\n"
+    "    def log_message(self, *a): pass\\n"
+    "s = ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H)\\n"
+    "import threading; threading.Thread(target=s.serve_forever, daemon=True).start()\\n"
+    "time.sleep(90)\\n")
+
+
+class _Handler(_H):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *a):
+        pass
+
+
+def _record(inst):
+    path = _os.environ.get("UI_PROBE_RECORD")
+    if not path:
+        return
+    val = getattr(inst, "ui_port", None)
+    with open(path, "a") as f:
+        f.write(_json.dumps({"has": hasattr(inst, "ui_port"), "value": val,
+                             "type": type(val).__name__, "pid": _os.getpid(),
+                             "in_start": True}) + "\\n")
+
+
+def _serve(inst):
+    mode = _os.environ.get("UI_PROBE_MODE", "bind")
+    port = getattr(inst, "ui_port", None)
+    if mode == "nobind" or port is None:
+        return
+    if mode == "helper":
+        proc = _sp.Popen([_sys.executable, "-c", _HELPER, str(port)], start_new_session=True,
+                         stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+        with open(_os.environ["UI_PROBE_RECORD"] + ".helper", "a") as f:
+            f.write(str(proc.pid) + "\\n")
+        _time.sleep(1.0)
+        return
+    srv = _S(("0.0.0.0" if mode == "any" else "127.0.0.1", port), _Handler)
+    srv.daemon_threads = True
+    _th.Thread(target=srv.serve_forever, daemon=True).start()
+'''
+
+
+def _make(tmp_path, name, *, domain="hello_world", ui=UI, version="1.0.0", contract="0.5"):
+    """`ui_probe` (or, with ui=None, a plug-in without `ui`): hello-world v1 renamed to
+    ``domain``, stating ``contract``, its start recording then serving."""
+    def edit(d):
+        d["contract"] = contract
+        d["version"] = version
+        if ui is None:
+            d.pop("ui", None)
+        else:
+            d["ui"] = dict(ui)
+        text = json.dumps(d).replace("hello_world", domain)
+        d.clear()
+        d.update(json.loads(text))
+    dst = fixture_copy(Path(tmp_path), "v1", edit=edit, name=name)
+    if domain != "hello_world":
+        (dst / "hello_world").rename(dst / domain)
+    plugin = dst / domain / "plugin.py"
+    text = plugin.read_text().replace("hello_world", domain)
+    old = "    def start(self, bus):\n        self._bus = bus\n"
+    assert text.count(old) == 1
+    text = text.replace(old, "    def start(self, bus):\n        _record(self)\n"
+                             "        _serve(self)\n        self._bus = bus\n")
+    text = text.replace('version = "1.0.0"', f'version = "{version}"')
+    plugin.write_text(text + PROBE_HELPERS)
+    return dst
+
+
+class UiHost(TestHost):
+    """The host stub: it assigns the ports it was given, then ones from a free-port picker
+    of its own; it records every port it assigned."""
+
+    __test__ = False
+
+    def __init__(self, root, level, ports=()):
+        super().__init__(root, level)
+        self._ports = list(ports)
+        self.assigned: "list[int]" = []
+
+    def assign_ui_port(self, domain):
+        port = self._ports.pop(0) if self._ports else free_port(exclude=self.assigned)
+        self.assigned.append(port)
+        return port
+
+
+def free_port(exclude=()) -> int:
+    while True:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if port not in exclude:
+            return port
+
+
+def _stack(tmp_path, level, ports=()):
+    from compose_plugins.lifecycle import PluginManager
+    host = UiHost(Path(tmp_path) / f"state-{level}", level, ports)
+    pm = PluginManager(host)
+    MADE.append(pm)
+    return host, pm
+
+
+@pytest.fixture
+def probe_env(tmp_path, monkeypatch):
+    """The record file every probe start appends to; helper pids are killed afterwards."""
+    rec = tmp_path / "record.jsonl"
+    monkeypatch.setenv("UI_PROBE_RECORD", str(rec))
+    monkeypatch.setenv("UI_PROBE_MODE", os.environ.get("UI_PROBE_MODE", "bind"))
+    yield rec
+    helpers = Path(str(rec) + ".helper")
+    if helpers.exists():
+        for line in helpers.read_text().split():
+            try:
+                os.kill(int(line), signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def records(rec) -> "list[dict]":
+    rec = Path(rec)
+    return [json.loads(x) for x in rec.read_text().splitlines()] if rec.exists() else []
+
+
+def lsof_pids(port: int, *, listen: bool) -> "set[int]":
+    """Every process of the machine holding an inet socket on ``port`` (the test's own
+    process excluded): a walk of the process table, not the library's report."""
+    cmd = ["lsof", "-nP", f"-iTCP:{port}", "-Fp"] + (["-sTCP:LISTEN"] if listen else [])
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout
+    return {int(x[1:]) for x in out.split() if x.startswith("p")} - {os.getpid()}
+
+
+def http_status(port, path="/healthz") -> int:
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        c.request("GET", path)
+        return c.getresponse().status
+    finally:
+        c.close()
+
+
+def refused(port) -> bool:
+    s = socket.socket()
+    s.settimeout(3)
+    try:
+        s.connect(("127.0.0.1", port))
+    except ConnectionRefusedError:
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+    return False
+
+
+def bindable(port) -> bool:
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def listeners(pid: int) -> "list[tuple[str, int]]":
+    return [(c.laddr.ip, c.laddr.port)
+            for c in psutil.Process(pid).net_connections(kind="inet") if c.status == "LISTEN"]
+
+
+def other_inet(pid: int, port: int) -> list:
+    """Inet sockets of ``pid`` other than the one LISTEN on ``port`` (accepted connections
+    included, given a moment to be released)."""
+    def now():
+        return [c for c in psutil.Process(pid).net_connections(kind="inet")
+                if not (c.status == "LISTEN" and c.laddr.port == port)]
+    wait_for(lambda: not now(), 3.0)
+    return now()
+
+
+def install_enable(pm, src, domain=D):
+    do_install(pm, src)
+    return pm.enable(domain, operator="op")
+
+
+def ping_answered(host, domain) -> bool:
+    got = []
+    host.bus().subscribe_events(f"plugins/{domain}/pong", lambda ns, et, d: got.append(d))
+    host.bus().publish_event(f"plugins/{domain}/ping", "ping", {})
+    return wait_for(lambda: bool(got), 5.0)
+
+
+def tree_bytes(root: Path) -> dict:
+    return {p.relative_to(root).as_posix(): p.read_bytes()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+# =========================================================================== #
+# P1
+# =========================================================================== #
+def test_CXC_PC_V05_T_UI_PROCESS_P1_ui_port_is_the_assigned_int_recorded_inside_start_and_served_by_the_runner(
+        tmp_path, probe_env):
+    p = free_port()
+    host, pm = _stack(tmp_path / "p1", "subprocess", [p])
+    assert install_enable(pm, _make(tmp_path, "src")) == "running"
+    runner = pm.running(D)
+    recs = records(probe_env)
+    assert len(recs) == 1
+    r = recs[0]
+    problems = []
+    if r["has"] is not True:
+        problems.append(f"ui_port was not an attribute inside start: {r}")
+    if r["value"] != p:
+        problems.append(f"recorded ui_port {r['value']!r} != the assigned {p}")
+    if r["type"] != "int":
+        problems.append(f"recorded ui_port type {r['type']!r}, not int")
+    if r["pid"] != runner.pid:
+        problems.append(f"start ran in pid {r['pid']}, not the runner {runner.pid}")
+    assert not problems, "\n".join(problems)
+    assert http_status(p) == 200
+    assert lsof_pids(p, listen=True) == {runner.pid}, "the LISTEN on p is not the runner's alone"
+    assert listeners(runner.pid) == [("127.0.0.1", p)], "wrong bind address"
+    assert other_inet(runner.pid, p) == [], "the runner holds another inet socket"
+    assert p not in [port for _, port in listeners(os.getpid())], "the host process listens on p"
+
+
+# =========================================================================== #
+# P2
+# =========================================================================== #
+def test_CXC_PC_V05_T_UI_PROCESS_P2_a_bind_failure_fails_start_and_the_host_stays_up(
+        tmp_path, probe_env):
+    p = free_port()
+    host, pm = _stack(tmp_path / "p2", "subprocess", [p])
+    sib = _make(tmp_path, "sib", domain=SIB, ui=None)
+    do_install(pm, sib)
+    assert pm.enable(SIB, operator="op") == "running"
+    do_install(pm, _make(tmp_path, "src"))
+    occupier = socket.socket()
+    occupier.bind(("127.0.0.1", p))
+    occupier.listen(1)
+    try:
+        status = pm.enable(D, operator="op")
+        assert status.startswith("failed("), status
+        assert "ui_port" in status and str(p) in status, f"the reason does not name the port: {status}"
+        assert "Address already in use" in status or "Errno" in status, status
+        assert ping_answered(host, SIB), "a sibling plug-in stopped answering"
+        assert pm.status(SIB) == "running"
+        held = set()
+        for ch in psutil.Process().children(recursive=True):
+            try:
+                conns = ch.net_connections(kind="inet")
+            except psutil.Error:
+                continue                       # that process has just exited
+            held |= {(ch.pid, c.laddr.port) for c in conns if c.status == "LISTEN"}
+        assert not {x for x in held if x[1] != p}, f"a plug-in opened another LISTEN: {held}"
+        assert [r for r in records(probe_env) if r["value"] not in (None, p)] == []
+    finally:
+        occupier.close()
+
+
+# =========================================================================== #
+# P3
+# =========================================================================== #
+@pytest.mark.parametrize("tokens", [["--port", "abc"], [], ["--port", "0"], ["--port", "70000"]])
+def test_CXC_PC_V05_T_UI_PROCESS_P3_tokens_that_do_not_match_fail_start_naming_ui_port_not_recovered(
+        tmp_path, probe_env, monkeypatch, tokens):
+    from compose_plugins import runner as R
+    p = free_port()
+    real = subprocess.Popen
+
+    def popen(argv, *a, **k):
+        if "compose_plugins._child" in argv:
+            argv = list(argv[:5]) + tokens          # keep `--fd N`, replace what was appended
+        return real(argv, *a, **k)
+    monkeypatch.setattr(R.subprocess, "Popen", popen)
+    host, pm = _stack(tmp_path / "p3", "subprocess", [p])
+    do_install(pm, _make(tmp_path, "src"))
+    status = pm.enable(D, operator="op")
+    assert status.startswith("failed(") and "ui port not recovered" in status, status
+    assert records(probe_env) == [], "the plug-in's start ran although no port was recovered"
+    assert lsof_pids(p, listen=False) == set()
+
+
+# =========================================================================== #
+# P4
+# =========================================================================== #
+def _after_end(p, label, problems, patient=False):
+    def clear():
+        return refused(p) and bindable(p) and lsof_pids(p, listen=False) == set()
+    if patient:
+        wait_for(clear, 2.0)
+    if not refused(p):
+        problems.append(f"{label}: connecting to p was not refused")
+    if not bindable(p):
+        problems.append(f"{label}: binding 127.0.0.1 at p failed")
+    held = lsof_pids(p, listen=False)
+    if held:
+        problems.append(f"{label}: processes {sorted(held)} still hold a socket on p")
+
+
+@pytest.mark.parametrize("op", ["stop", "disable", "uninstall", "upgrade", "kill"])
+def test_CXC_PC_V05_T_UI_PROCESS_P4_no_listener_remains_after_the_runner_ends(
+        tmp_path, probe_env, op):
+    p, p2 = free_port(), free_port()
+    host, pm = _stack(tmp_path / f"p4-{op}", "subprocess", [p, p2])
+    assert install_enable(pm, _make(tmp_path, "src")) == "running"
+    runner = pm.running(D)
+    assert http_status(p) == 200
+    problems = []
+    if op == "stop":
+        runner.stop()
+    elif op == "disable":
+        pm.disable(D, operator="op")
+    elif op == "uninstall":
+        pm.uninstall(D, operator="op")
+    elif op == "upgrade":
+        do_upgrade(pm, _make(tmp_path, "src2", version="2.0.0"))
+    else:
+        os.kill(runner.pid, signal.SIGKILL)
+        assert wait_for(lambda: pm.status(D).startswith("failed"), 5.0), pm.status(D)
+    try:
+        _after_end(p, op, problems, patient=(op == "kill"))
+        if op == "upgrade":
+            assert pm.status(D) == "running"
+            assert records(probe_env)[-1]["value"] == p2
+            assert http_status(p2) == 200
+            assert lsof_pids(p2, listen=True) == {pm.running(D).pid}
+            assert pm.running(D).pid != runner.pid
+        assert not problems, "\n".join(problems)
+    finally:
+        try:
+            os.kill(runner.pid, signal.SIGKILL)       # a fault must not leave a runner behind
+        except OSError:
+            pass
+
+
+# =========================================================================== #
+# P5
+# =========================================================================== #
+def test_CXC_PC_V05_T_UI_PROCESS_P5_a_restart_gets_a_new_assigned_port_and_the_plugin_reads_it_afresh(
+        tmp_path, probe_env):
+    p, p2 = free_port(), free_port()
+    host, pm = _stack(tmp_path / "p5", "subprocess", [p, p2])
+    assert install_enable(pm, _make(tmp_path, "src")) == "running"
+    pm.disable(D, operator="op")
+    assert pm.enable(D, operator="op") == "running"
+    recs = records(probe_env)
+    assert [r["value"] for r in recs] == [p, p2]
+    assert all(r["type"] == "int" for r in recs)
+    assert host.assigned == [p, p2] and p != p2
+    assert http_status(p2) == 200
+    assert lsof_pids(p2, listen=True) == {pm.running(D).pid}
+    assert lsof_pids(p, listen=False) == set()
+
+
+# =========================================================================== #
+# P6
+# =========================================================================== #
+def test_CXC_PC_V05_T_UI_PROCESS_P6_at_the_inprocess_level_ui_port_is_none_and_nothing_is_served(
+        tmp_path, probe_env, monkeypatch):
+    p = free_port()
+    host, pm = _stack(tmp_path / "p6", "inprocess", [p])
+    do_install(pm, _make(tmp_path, "src"))
+    calls = []
+    real_bind, real_listen = socket.socket.bind, socket.socket.listen
+    monkeypatch.setattr(socket.socket, "bind",
+                        lambda self, *a: (calls.append(("bind", a)), real_bind(self, *a))[1])
+    monkeypatch.setattr(socket.socket, "listen",
+                        lambda self, *a: (calls.append(("listen", a)), real_listen(self, *a))[1])
+    status = pm.enable(D, operator="op")
+    monkeypatch.undo()
+    recs = records(probe_env)
+    problems = []
+    if status != "running":
+        problems.append(f"the plug-in is not running: {status}")
+    if len(recs) != 1 or recs[0]["has"] is not True or recs[0]["value"] is not None:
+        problems.append(f"ui_port should exist and be None inside start: {recs}")
+    if lsof_pids(p, listen=False) or p in [port for _, port in listeners(os.getpid())]:
+        problems.append("something listens on p")
+    if calls:
+        problems.append(f"the host process bound or listened: {calls}")
+    if host.assigned:
+        problems.append(f"the host was asked for a port at the in-process level: {host.assigned}")
+    if not ping_answered(host, D):
+        problems.append("the plug-in does not answer a ping")
+    if pm.ui_state(D) != "unavailable-inprocess":
+        problems.append(f"ui_state is {pm.ui_state(D)!r}")
+    assert not problems, "\n".join(problems)
+
+
+# =========================================================================== #
+# P7
+# =========================================================================== #
+def test_CXC_PC_V05_T_UI_PROCESS_P7_ui_state_has_exactly_four_values(tmp_path, probe_env,
+                                                                    monkeypatch):
+    from compose_plugins.errors import PluginContractRefusal
+    problems = []
+
+    def want(got, expected, label):
+        if got != expected:
+            problems.append(f"{label}: {got!r}, expected {expected!r}")
+
+    for level in ("inprocess", "subprocess"):                     # no `ui`: "none"
+        host, pm = _stack(tmp_path / f"p7-none-{level}", level)
+        do_install(pm, _make(tmp_path, f"none-{level}", ui=None))
+        want(pm.ui_state(D), "none", f"no ui, {level}, installed")
+        pm.enable(D, operator="op")
+        want(pm.ui_state(D), "none", f"no ui, {level}, enabled")
+        pm.close()      # release the import package: a second in-process host would collide
+
+    p = free_port()
+    host, pm = _stack(tmp_path / "p7-run", "subprocess", [p])
+    do_install(pm, _make(tmp_path, "run"))
+    want(pm.ui_state(D), "not-running", "installed, never enabled")
+    pm.enable(D, operator="op")
+    want(pm.ui_state(D), "running", "running")
+    pm.running(D).stop()
+    want(pm.ui_state(D), "not-running", "after stop")
+    host, pm = _stack(tmp_path / "p7-dis", "subprocess")
+    do_install(pm, _make(tmp_path, "dis"))
+    pm.enable(D, operator="op")
+    pm.disable(D, operator="op")
+    want(pm.ui_state(D), "not-running", "after disable")
+
+    q = free_port()
+    host, pm = _stack(tmp_path / "p7-fail", "subprocess", [q])
+    do_install(pm, _make(tmp_path, "fail"))
+    occupier = socket.socket()
+    occupier.bind(("127.0.0.1", q))
+    occupier.listen(1)
+    try:
+        assert pm.enable(D, operator="op").startswith("failed(")
+        want(pm.ui_state(D), "not-running", "after the P2 failure")
+    finally:
+        occupier.close()
+
+    host, pm = _stack(tmp_path / "p7-inp", "inprocess")
+    do_install(pm, _make(tmp_path, "inp"))
+    want(pm.ui_state(D), "unavailable-inprocess", "ui at in-process, installed")
+    pm.enable(D, operator="op")
+    want(pm.ui_state(D), "unavailable-inprocess", "ui at in-process, enabled")
+
+    try:                                                           # not installed
+        pm.ui_state("not_installed_one")
+        problems.append("ui_state of a domain that is not installed was not refused")
+    except PluginContractRefusal as exc:
+        if "not_installed_one" not in str(exc):
+            problems.append(f"the refusal does not name the domain: {exc}")
+
+    # read-only: the state root is byte for byte unchanged, nothing connects, nothing starts
+    host, pm = _stack(tmp_path / "p7-ro", "subprocess", [free_port()])
+    do_install(pm, _make(tmp_path, "ro"))
+    pm.enable(D, operator="op")
+    before = tree_bytes(host.state_root)
+    spy = []
+    for name in ("connect", "connect_ex"):
+        monkeypatch.setattr(socket.socket, name, lambda self, *a, _n=name: spy.append(_n))
+    monkeypatch.setattr(subprocess.Popen, "__init__", lambda self, *a, **k: spy.append("proc"))
+    for _ in range(3):
+        pm.ui_state(D)
+    monkeypatch.undo()
+    if tree_bytes(host.state_root) != before:
+        problems.append("ui_state changed the state root")
+    if spy:
+        problems.append(f"ui_state connected or created a process: {spy}")
+    assert not problems, "\n".join(problems)
+
+
+# =========================================================================== #
+# P8
+# =========================================================================== #
+def test_CXC_PC_V05_T_UI_PROCESS_P8_a_plugin_that_never_binds_starts_and_the_library_never_connects(
+        tmp_path, probe_env, monkeypatch):
+    monkeypatch.setenv("UI_PROBE_MODE", "nobind")
+    p = free_port()
+    host, pm = _stack(tmp_path / "p8", "subprocess", [p])
+    do_install(pm, _make(tmp_path, "src"))
+    calls = []
+    for name in ("connect", "connect_ex"):
+        real = getattr(socket.socket, name)
+        monkeypatch.setattr(socket.socket, name,
+                            lambda self, *a, _n=name, _r=real: (calls.append((_n, a)), _r(self, *a))[1])
+    status = pm.enable(D, operator="op")
+    ui_state = pm.ui_state(D)
+    pm.disable(D, operator="op")
+    monkeypatch.undo()
+    recs = records(probe_env)
+    assert status == "running", status
+    assert len(recs) == 1 and recs[0]["value"] == p and recs[0]["type"] == "int"
+    assert lsof_pids(p, listen=False) == set()
+    assert ui_state == "running"       # the library cannot see the missing bind
+    assert calls == [], f"the library connected: {calls}"
+
+
+# =========================================================================== #
+# P9
+# =========================================================================== #
+def test_CXC_PC_V05_T_UI_PROCESS_P9_a_plugin_without_ui_gets_no_ui_port_and_holds_no_inet_socket(
+        tmp_path, probe_env):
+    host, pm = _stack(tmp_path / "p9", "subprocess")
+    do_install(pm, _make(tmp_path, "src", ui=None))
+    assert pm.enable(D, operator="op") == "running"
+    recs = records(probe_env)
+    assert len(recs) == 1 and recs[0]["has"] is False, f"the library set ui_port: {recs}"
+    assert host.assigned == [], "a port was assigned to a plug-in with no ui"
+    assert psutil.Process(pm.running(D).pid).net_connections(kind="inet") == []
+    assert pm.ui_state(D) == "none"
+    # the shipped hello-world fixture, unchanged
+    host2, pm2 = _stack(tmp_path / "p9b", "subprocess")
+    do_install(pm2, fixture_copy(Path(tmp_path), "v1", name="shipped"))
+    assert pm2.enable(D, operator="op") == "running"
+    assert psutil.Process(pm2.running(D).pid).net_connections(kind="inet") == []
+    assert pm2.ui_state(D) == "none"
+
+
+# =========================================================================== #
+# Parts of the build the rows above reach but do not name
+# =========================================================================== #
+@pytest.mark.parametrize("template,appended,port", [
+    (["--port", "{port}"], ["--port", "8080"], 8080),
+    (["--port={port}"], ["--port=443"], 443),
+    (["{port}"], ["65535"], 65535),
+    (["--a", "{port}", "--b={port}"], ["--a", "9000", "--b=9000"], 9000),
+    (["--port", "{port}"], ["--fd", "7", "--port", "81"], 81),
+])
+def test_recover_ui_port_matches_token_by_token(template, appended, port):
+    from compose_plugins.runner import recover_ui_port, ui_argv_tokens
+    assert recover_ui_port(template, appended) == port
+    assert ui_argv_tokens(template, port) == appended[-len(template):]
+
+
+@pytest.mark.parametrize("template,appended", [
+    (["--port", "{port}"], []),
+    (["--port", "{port}"], ["--port"]),
+    (["--port", "{port}"], ["--other", "80"]),
+    (["--port", "{port}"], ["--port", "8x"]),
+    (["--port", "{port}"], ["--port", "0"]),
+    (["--port", "{port}"], ["--port", "65536"]),
+    (["--a", "{port}", "--b={port}"], ["--a", "9000", "--b=9001"]),
+    (["{port}"], ["--fd"]),
+    ([], ["80"]),
+])
+def test_recover_ui_port_refuses_a_mismatch_naming_ui_port_not_recovered(template, appended):
+    from compose_plugins.runner import RunnerRefused, recover_ui_port
+    with pytest.raises(RunnerRefused, match="ui port not recovered"):
+        recover_ui_port(template, appended)
+
+
+def test_the_default_assigned_port_is_a_free_loopback_int(tmp_path):
+    from compose_plugins.host import Host
+    host = TestHost(tmp_path / "st")
+    port = Host.assign_ui_port(host, D)
+    assert type(port) is int and 1 <= port <= 65535 and bindable(port)
+
+
+@pytest.mark.parametrize("bad", [0, 65536, "8080", None, True, 80.0])
+def test_a_host_that_assigns_an_invalid_port_is_refused(tmp_path, probe_env, bad):
+    from compose_plugins.errors import PluginContractRefusal
+    host, pm = _stack(tmp_path / "bad", "subprocess", [bad])
+    do_install(pm, _make(tmp_path, "src"))
+    with pytest.raises(PluginContractRefusal, match="REFUSED"):
+        pm.enable(D, operator="op")
+    assert records(probe_env) == []
+
+
+def test_the_zero_inet_conformance_check_is_scoped_to_plugins_without_ui():
+    from compose_plugins.conformance import ui_listener_only
+    ok = "AF_INET addr(ip='127.0.0.1', port=5555) LISTEN"
+    assert ui_listener_only([ok], 5555)
+    assert ui_listener_only([ok, "AF_INET addr(ip='127.0.0.1', port=5555) ESTABLISHED"], 5555)
+    assert not ui_listener_only([], 5555)
+    assert not ui_listener_only(["AF_INET addr(ip='0.0.0.0', port=5555) LISTEN"], 5555)
+    assert not ui_listener_only([ok, "AF_INET addr(ip='127.0.0.1', port=5556) LISTEN"], 5555)
+    assert not ui_listener_only([ok.replace("5555", "5554")], 5555)
+
+
+def test_the_child_passes_the_appended_tokens_to_nothing_else():
+    """The runner reads `port_arg` (runner.py) and nothing else of the library does."""
+    pat = re.compile(r"\bport_arg\b")
+    names = sorted(p.name for p in LIB.glob("*.py") if pat.search(p.read_text()))
+    assert "_child.py" not in names and "runner.py" in names, names
