@@ -9,7 +9,7 @@ app's engine-owned blink runs; frames are never streamed over the bus.
 Two bus peers on the ecosystem broker (default mqtt-broker.local):
   - the render app (headless), its bus bridged via MQTTTransport
   - an "Intelligence" peer: a bare ComposeIOBus + MQTTTransport that
-    publishes the alarm bit, exactly as intelligence_mcp does.
+    publishes the alarm bit, exactly as composer_mcp does.
 
 Verified 2026-07-06: 4/4 against mqtt-broker.local.
 NOTE: each MQTTTransport needs a DISTINCT client_id — the broker kicks

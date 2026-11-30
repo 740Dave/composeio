@@ -10,7 +10,7 @@ Two bus peers on the ecosystem broker (default mqtt-broker.local):
   - the render app (headless), playing the bus-hosted dradis Lottie
     (bus://assets/animations/dradis_lottie.json — [CXC-LOT-C7] live)
   - an "Intelligence" peer: bare ComposeIOBus + MQTTTransport publishing
-    transport state, exactly as intelligence_mcp does.
+    transport state, exactly as composer_mcp does.
 
 NOTE: each MQTTTransport needs a DISTINCT client_id — the broker kicks
 duplicate sessions (rc=7 reconnect loop) and delivery silently fails.

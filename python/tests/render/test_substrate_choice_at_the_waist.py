@@ -575,7 +575,7 @@ NOT_YET_CONVERTED: dict[str, str] = {
         "question of the wire. DISPOSITION: read the type from env beside the "
         "broker; `connect_transport` already accepts a non-literal first argument "
         "(`app.py:400` calls it that way), so this is a one-line change.",
-    "services/intelligence_mcp/intelligence_mcp/server.py":
+    "services/composer_mcp/composer_mcp/server.py":
         "TODO: convert — DOOR 3. `app.connect_transport('mqtt', broker=config"
         "['mqtt_broker'], port=config['mqtt_port'])`. The config dict ALREADY exists "
         "and already carries the broker and port; it simply has no `transport_type` "
@@ -618,7 +618,7 @@ NOT_YET_CONVERTED: dict[str, str] = {
         "through a UART or CAN gateway is precisely the [CXC-SOB-THESIS] case. "
         "DISPOSITION: add `transport_type` beside `broker` in the device config and "
         "default it to 'mqtt' IN THE SCHEMA — identical shape to the "
-        "`intelligence_mcp/server.py` entry above, and land them together.",
+        "`composer_mcp/server.py` entry above, and land them together.",
     "python/scripts/dradis_scenario.py":
         "TODO: convert — DOOR 4, and the cheapest in the table. The constructor "
         "ALREADY accepts `transport_spec=` and the literal is only the fallback when "

@@ -1,4 +1,4 @@
-# Deploying ComposeIO Intelligence MCP Server to mqtt-broker.local
+# Deploying the Composer MCP server to mqtt-broker.local
 
 ## Prerequisites
 
@@ -19,6 +19,10 @@ If port 8433 is taken, check available ports:
 ssh mqtt-broker.local "ss -tlnp | grep '0.0.0.0' | awk '{print \$4}' | sed 's/.*://' | sort -n"
 ```
 
+## Bus Identity
+
+Set `BUS_ID` in `docker-compose.yml` to the id of the bus this instance serves (default `composeio-dev`). Run one instance per bus, each on its own port. The MQTT client id is derived from it (`composer-mcp-<BUS_ID>-<host>-<pid>`).
+
 ## Deployment Steps
 
 ### 1. Copy source files to target
@@ -26,7 +30,7 @@ ssh mqtt-broker.local "ss -tlnp | grep '0.0.0.0' | awk '{print \$4}' | sed 's/.*
 ```bash
 # From the project root (where this file lives)
 rsync -av --exclude='__pycache__' --exclude='*.pyc' \
-  . mqtt-broker.local:~/composeio/services/intelligence_mcp/
+  . mqtt-broker.local:~/composeio/services/composer_mcp/
 
 # Copy the composeio Python library (dependency, not on PyPI)
 rsync -av --exclude='__pycache__' --exclude='*.pyc' \
@@ -36,25 +40,25 @@ rsync -av --exclude='__pycache__' --exclude='*.pyc' \
 ### 2. Build the Docker image on the target
 
 ```bash
-ssh mqtt-broker.local "cd ~/composeio/services/intelligence_mcp && bash build.sh"
+ssh mqtt-broker.local "cd ~/composeio/services/composer_mcp && bash build.sh"
 ```
 
-`build.sh` copies the composeio library into the Docker build context, builds the image as `composeio-intelligence-mcp:latest`, then cleans up.
+`build.sh` copies the composeio library into the Docker build context, builds the image as `composer-mcp:latest`, then cleans up.
 
 ### 3. Deploy
 
 ```bash
-ssh mqtt-broker.local "cd ~/composeio/services/intelligence_mcp && docker compose up -d"
+ssh mqtt-broker.local "cd ~/composeio/services/composer_mcp && docker compose up -d"
 ```
 
 ### 4. Verify
 
 ```bash
 # Check container is running
-ssh mqtt-broker.local "docker ps --filter name=composeio-intelligence-mcp"
+ssh mqtt-broker.local "docker ps --filter name=composer-mcp"
 
 # Check logs (should show "MCP server listening on http://0.0.0.0:8433/sse")
-ssh mqtt-broker.local "docker logs composeio-intelligence-mcp 2>&1 | tail -5"
+ssh mqtt-broker.local "docker logs composer-mcp 2>&1 | tail -5"
 
 # Test health endpoint (fallback mode only)
 curl -s http://mqtt-broker.local:8433/health
@@ -71,7 +75,7 @@ Add to `~/.claude/settings.json` (or project `.claude/settings.json`):
 ```json
 {
   "mcpServers": {
-    "composeio": {
+    "composer": {
       "type": "sse",
       "url": "http://mqtt-broker.local:8433/sse"
     }
@@ -84,12 +88,12 @@ Add to `~/.claude/settings.json` (or project `.claude/settings.json`):
 ```bash
 # Re-copy changed files
 rsync -av --exclude='__pycache__' --exclude='*.pyc' \
-  . mqtt-broker.local:~/composeio/services/intelligence_mcp/
+  . mqtt-broker.local:~/composeio/services/composer_mcp/
 rsync -av --exclude='__pycache__' --exclude='*.pyc' \
   ../../python/ mqtt-broker.local:~/composeio/python/
 
 # Rebuild and redeploy
-ssh mqtt-broker.local "cd ~/composeio/services/intelligence_mcp && \
+ssh mqtt-broker.local "cd ~/composeio/services/composer_mcp && \
   bash build.sh && \
   docker compose down && \
   docker compose up -d"
@@ -101,6 +105,6 @@ ssh mqtt-broker.local "cd ~/composeio/services/intelligence_mcp && \
 
 **MQTT not connecting**: Verify Mosquitto is running (`systemctl status mosquitto`) and bound to `0.0.0.0:1883` (check `/etc/mosquitto/conf.d/composeio.conf`).
 
-**Container crash loop**: `docker logs composeio-intelligence-mcp 2>&1 | tail -30` for the traceback.
+**Container crash loop**: `docker logs composer-mcp 2>&1 | tail -30` for the traceback.
 
 **MCP SDK mode vs fallback**: The container doesn't include the `mcp` Python SDK. It runs in fallback aiohttp mode. This is functionally equivalent — same SSE/JSON-RPC 2.0 interface. To enable SDK mode, add `mcp>=1.0 starlette uvicorn` to `requirements.txt` and rebuild.

@@ -1,6 +1,10 @@
-# ComposeIO Intelligence MCP Server
+# Composer MCP server
 
-Bridges MCP tool calls from Claude Code (or any MCP-capable agent) to the ComposeIO bus. The Intelligence never touches MQTT directly -- this server is the bridge.
+Lets an agent (Claude Code or any MCP-capable client) drive the **Composer app** -- the ComposeUX visual design application -- through the same bus controls a human uses. The agent never touches MQTT directly; this server is the bridge.
+
+It is specific to Composer. It is not a generic "agent on the bus" interface.
+
+This server was renamed; see `python/CHANGELOG.md` (Unreleased) for the old names. Update any MCP client config that points at them.
 
 **Spec**: `spec/09-composeio-intelligence-mcp-server.smd`
 
@@ -30,14 +34,22 @@ pip install -r requirements.txt
 
 ```bash
 # Default: 0.0.0.0:8430, MQTT on localhost:1883
-python -m intelligence_mcp
+python -m composer_mcp
 
 # With custom config
-python -m intelligence_mcp --host 0.0.0.0 --port 8430 --mqtt-broker 198.51.100.17
+python -m composer_mcp --host 0.0.0.0 --port 8430 --mqtt-broker 198.51.100.17
 
 # Or via environment variables
-MQTT_BROKER=198.51.100.17 MCP_PORT=8430 python -m intelligence_mcp
+MQTT_BROKER=198.51.100.17 MCP_PORT=8430 BUS_ID=composeio-dev python -m composer_mcp
 ```
+
+### Bus identity (one instance per bus)
+
+More than one ComposeBus may exist. Each server instance serves exactly ONE bus, named by `BUS_ID` (or `--bus-id`; default `composeio-dev`).
+
+- The MQTT client id is `composer-mcp-<BUS_ID>-<short host>-<pid>`, so two instances never share a client id (a broker drops the older of two clients that share one).
+- The bus id is in the server's `instructions` at initialize, in every tool description, and in `/health` (fallback mode), so an agent connected to several instances can tell them apart.
+- The bus namespaces themselves (`composer/intelligence/*`, `composer/command/execute`, ...) are unchanged: they are Composer's own.
 
 ### 4. Docker
 
@@ -52,7 +64,7 @@ Add to your Claude Code MCP config (`~/.claude/settings.json` or project `.claud
 ```json
 {
   "mcpServers": {
-    "composeio": {
+    "composer": {
       "type": "sse",
       "url": "http://mqtt-broker.local:8430/sse"
     }
@@ -92,4 +104,4 @@ The MCP server IS a ComposeApp with dual-bus architecture:
 | Intent | `declare_intent`, `suggest` |
 | Monitor | `bus_status`, `publish_raw` |
 
-All tools use the `composeio_` prefix (e.g., `composeio_add_widget`).
+All tools use the `composer_` prefix (e.g., `composer_add_widget`), and each acts on the Composer app on this instance's one bus.

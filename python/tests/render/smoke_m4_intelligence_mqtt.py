@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 M4 Intelligence-drive smoke — a REMOTE peer drives the new Composer over
-MQTT, exactly as the intelligence_mcp bridge does ([CXC-CREDO] proof).
+MQTT, exactly as the composer_mcp bridge does ([CXC-CREDO] proof).
 
     python3 tests/render/smoke_m4_intelligence_mqtt.py [broker]
 
@@ -10,7 +10,7 @@ Two bus peers on the ecosystem broker (default mqtt-broker.local):
   - the M4 Composer (headless window, ComposeApp import/export crossover)
   - an "Intelligence" peer: a bare ComposeIOBus + MQTTTransport that
     publishes composer/command/execute commands with the same payload
-    shapes as intelligence_mcp/tools.py, switches the WC tab, and
+    shapes as composer_mcp/tools.py, switches the WC tab, and
     requests a state snapshot.
 
 Checks: add-widget + set-property arrive over the wire and mutate the
@@ -76,7 +76,7 @@ def main() -> int:
 
     doc = app.core.document
 
-    # -- add a widget (payload shape == composeio_add_widget) ---------------
+    # -- add a widget (payload shape == composer_add_widget) ---------------
     peer.publish_event(
         "composer/command/execute", "execute",
         data={"command_id": "mqtt_1",
@@ -92,7 +92,7 @@ def main() -> int:
     check("remote add_widget over MQTT mutates the document", ok,
           f"layers={[l.widget_id for l in doc.layers]}")
 
-    # -- set a property (payload shape == composeio_set_property) -----------
+    # -- set a property (payload shape == composer_set_property) -----------
     peer.publish_event(
         "composer/command/execute", "execute",
         data={"command_id": "mqtt_2",

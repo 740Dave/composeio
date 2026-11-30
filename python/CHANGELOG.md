@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Changed (breaking for MCP client configs)
+
+- The MCP server that lets an agent drive the Composer app (the ComposeUX
+  visual design application) is renamed so its name says what it drives:
+  - directory and package: `services/intelligence_mcp`, `intelligence_mcp` ->
+    `services/composer_mcp`, `composer_mcp` (run with `python -m composer_mcp`);
+  - MCP server name: `composeio-intelligence` -> `composeux-composer`;
+  - tool names: `composeio_*` -> `composer_*` (for example
+    `composeio_get_state` -> `composer_get_state`, `composeio_add_widget` ->
+    `composer_add_widget`); the old names are refused as unknown tools;
+  - Docker service, image and container: `composeio-mcp` /
+    `composeio-intelligence-mcp` -> `composer-mcp`.
+
+  Any MCP client config, prompt or script that names the old server or tools
+  must be updated.
+- The server now serves ONE named bus. `BUS_ID` (or `--bus-id`, default
+  `composeio-dev`) names it. The MQTT client id, previously the fixed
+  `composeio-intelligence-mcp`, is now `composer-mcp-<BUS_ID>-<host>-<pid>`, so
+  two instances never share a client id. The bus id appears in the server's
+  instructions, in every tool description and in `/health`. The bus namespaces
+  (`composer/intelligence/*`, `composer/command/execute`) are unchanged.
+
 ## 0.1.0
 
 The first real release of `composeio` on PyPI. The name was previously held by

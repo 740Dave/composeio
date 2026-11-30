@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the ComposeIO Intelligence MCP Server Docker image.
+# Build the Composer MCP server Docker image.
 #
 # The composeio library is a local package (not on PyPI), so we copy it
 # into the build context before running docker build.
@@ -22,7 +22,7 @@ cp -r "$COMPOSEIO_LIB/composebus/composebus" "$SCRIPT_DIR/composeio_lib/composeb
 cp "$COMPOSEIO_LIB/composebus/pyproject.toml" "$COMPOSEIO_LIB/composebus/README.md" "$COMPOSEIO_LIB/composebus/LICENSE" "$SCRIPT_DIR/composeio_lib/composebus/"
 
 echo "==> Building Docker image..."
-docker build -t composeio-intelligence-mcp:latest "$SCRIPT_DIR"
+docker build -t composer-mcp:latest "$SCRIPT_DIR"
 
 echo "==> Cleaning up build context..."
 rm -rf "$SCRIPT_DIR/composeio_lib"
@@ -30,5 +30,5 @@ rm -rf "$SCRIPT_DIR/composeio_lib"
 echo "==> Done. Run with:"
 echo "    docker compose up -d"
 echo "    # or push to local registry:"
-echo "    docker tag composeio-intelligence-mcp:latest mqtt-broker.local:5000/composeio-intelligence-mcp:latest"
-echo "    docker push mqtt-broker.local:5000/composeio-intelligence-mcp:latest"
+echo "    docker tag composer-mcp:latest mqtt-broker.local:5000/composer-mcp:latest"
+echo "    docker push mqtt-broker.local:5000/composer-mcp:latest"

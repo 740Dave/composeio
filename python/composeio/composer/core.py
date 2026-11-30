@@ -7,7 +7,7 @@ CompositeDocument as the design model.  NO UI here: the core runs
 identically under the windowed Composer, in tests, and headless.
 
 Protocol compatibility is the point ([CXC-CREDO]): the core speaks the
-SAME namespaces the CTk Composer and the intelligence_mcp bridge already
+SAME namespaces the CTk Composer and the composer_mcp bridge already
 speak — ``composer/command/execute``, ``composer/canvas/*``,
 ``composer/config/*``, ``composer/intelligence/*`` — so an Intelligence
 drives this Composer with zero MCP-server changes.

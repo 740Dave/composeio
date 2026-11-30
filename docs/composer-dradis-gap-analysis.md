@@ -146,7 +146,7 @@ in the Composer even though the exact same YAML, deployed to real Qualia firmwar
 renders the real widget — the tool is *silently wrong* about what the final artifact
 looks like, not merely limited.
 
-**MCP surface:** `composeio_add_widget`'s `widget_type` and `composeio_add_namespace`'s
+**MCP surface:** `composer_add_widget`'s `widget_type` and `composer_add_namespace`'s
 `state_engine` are untyped strings, not enums (confirmed against the tool schemas) — so
 nothing in the MCP contract itself blocks asking for `dradis_contacts`; the block is
 entirely in the renderer, same as the GUI.
@@ -249,8 +249,8 @@ project's own "generalize the backend, don't fork the widget" doctrine (Problem 
 - `python/composeio/composer/{catalog,core,chrome,bindpanel,document,discovery}.py`
 - `python/composeio/render/engine/{parser,bindings,behaviors,dsl,layout}.py`
 - `python/composeio/render/widgets/__init__.py`, `placeholder.py`
-- `mcp__composeio__composeio_add_widget` / `composeio_create_binding` /
-  `composeio_set_property` / `composeio_add_namespace` tool schemas (MCP composition
+- `mcp__composer__composer_add_widget` / `composer_create_binding` /
+  `composer_set_property` / `composer_add_namespace` tool schemas (MCP composition
   surface)
 
 **Not found in the repo** (referenced but absent — noted for the record, not assumed):

@@ -1,7 +1,9 @@
-"""MCP tool definitions and handlers for the ComposeIO Intelligence API.
+"""MCP tool definitions and handlers for the Composer MCP server.
 
-Implements MCP-TOOLS from spec 09. Each tool maps to one or more bus messages.
-Tool names use the composeio_ prefix. All tools tag messages with the agent_id
+Implements MCP-TOOLS from spec 09. Each tool maps to one or more bus messages
+that drive the Composer app (the ComposeUX visual design application) on ONE
+named bus. Tool names use the composer_ prefix, and every description names
+the bus the tool acts on. All tools tag messages with the agent_id
 as source (MCP-C2).
 
 Tool categories:
@@ -30,15 +32,35 @@ logger = logging.getLogger("composeio.mcp.tools")
 # Tool definitions (returned by tools/list)
 # ---------------------------------------------------------------------------
 
-def get_tool_definitions() -> list[dict]:
+DEFAULT_BUS_ID = "composeio-dev"
+
+
+def bus_scope_note(bus_id: str) -> str:
+    """Sentence appended to every tool description: which bus it acts on."""
+    return f" Acts on the Composer app on the bus '{bus_id}' only."
+
+
+def get_tool_definitions(bus_id: str = DEFAULT_BUS_ID) -> list[dict]:
     """Return the complete list of MCP tool definitions.
 
-    Each tool has name, description, and inputSchema (JSON Schema).
+    Each tool has name, description, and inputSchema (JSON Schema). Each
+    description ends by naming ``bus_id``, the one bus whose Composer app
+    the tool acts on, so an agent connected to several instances (one per
+    bus) can tell them apart.
     """
+    definitions = _base_tool_definitions()
+    note = bus_scope_note(bus_id)
+    for d in definitions:
+        d["description"] = d["description"].rstrip() + note
+    return definitions
+
+
+def _base_tool_definitions() -> list[dict]:
+    """The tool definitions before the bus-scope note is added."""
     return [
         # --- Observation Tools (MCP-TOOLS-OBSERVE) ---
         {
-            "name": "composeio_get_state",
+            "name": "composer_get_state",
             "description": (
                 "Request a full design state snapshot from ComposeUX. "
                 "Returns the DesignDocument as JSON, current namespace values, "
@@ -51,7 +73,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_get_layout",
+            "name": "composer_get_layout",
             "description": (
                 "Request spatial layout of the current design (pixel positions, "
                 "overlap detection). Returns widget bounds and reading order."
@@ -70,7 +92,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_validate",
+            "name": "composer_validate",
             "description": (
                 "Request design validation. Returns errors (missing publishers, "
                 "broken bindings) and warnings (unused namespaces). Blocks up to 5s."
@@ -82,7 +104,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_get_namespaces",
+            "name": "composer_get_namespaces",
             "description": (
                 "List all namespaces on the design bus with current values. "
                 "This is a local query on the MCP server -- no round-trip to ComposeUX."
@@ -96,7 +118,7 @@ def get_tool_definitions() -> list[dict]:
 
         # --- Structure Tools (MCP-TOOLS-STRUCTURE) ---
         {
-            "name": "composeio_add_module",
+            "name": "composer_add_module",
             "description": "Add a module to the design.",
             "inputSchema": {
                 "type": "object",
@@ -125,7 +147,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_remove_module",
+            "name": "composer_remove_module",
             "description": "Remove a module from the design.",
             "inputSchema": {
                 "type": "object",
@@ -140,7 +162,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_add_widget",
+            "name": "composer_add_widget",
             "description": "Add a widget to a module.",
             "inputSchema": {
                 "type": "object",
@@ -182,7 +204,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_remove_widget",
+            "name": "composer_remove_widget",
             "description": "Remove a widget from the design.",
             "inputSchema": {
                 "type": "object",
@@ -197,7 +219,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_add_namespace",
+            "name": "composer_add_namespace",
             "description": "Register a namespace in the design.",
             "inputSchema": {
                 "type": "object",
@@ -234,7 +256,7 @@ def get_tool_definitions() -> list[dict]:
 
         # --- Layout Tools (MCP-TOOLS-LAYOUT) ---
         {
-            "name": "composeio_move_widget",
+            "name": "composer_move_widget",
             "description": "Move a widget to a new grid position within its module.",
             "inputSchema": {
                 "type": "object",
@@ -257,7 +279,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_resize_widget",
+            "name": "composer_resize_widget",
             "description": "Resize a widget's grid span.",
             "inputSchema": {
                 "type": "object",
@@ -282,7 +304,7 @@ def get_tool_definitions() -> list[dict]:
 
         # --- Config Tools (MCP-TOOLS-CONFIG) ---
         {
-            "name": "composeio_set_property",
+            "name": "composer_set_property",
             "description": (
                 "Change a widget, module, or namespace property. "
                 "Publishes to the appropriate config namespace."
@@ -314,7 +336,7 @@ def get_tool_definitions() -> list[dict]:
 
         # --- Binding Tools (MCP-TOOLS-BINDING) ---
         {
-            "name": "composeio_create_binding",
+            "name": "composer_create_binding",
             "description": (
                 "Create a binding between namespaces. Supports simple, compound, "
                 "and event_triggered types."
@@ -345,7 +367,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_modify_binding",
+            "name": "composer_modify_binding",
             "description": "Modify an existing binding's configuration.",
             "inputSchema": {
                 "type": "object",
@@ -364,7 +386,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_remove_binding",
+            "name": "composer_remove_binding",
             "description": "Remove a binding.",
             "inputSchema": {
                 "type": "object",
@@ -381,7 +403,7 @@ def get_tool_definitions() -> list[dict]:
 
         # --- File Tools (MCP-TOOLS-FILE) ---
         {
-            "name": "composeio_save",
+            "name": "composer_save",
             "description": "Save the current design to a .compose.yaml file.",
             "inputSchema": {
                 "type": "object",
@@ -396,7 +418,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_load",
+            "name": "composer_load",
             "description": "Load a design from a .compose.yaml file.",
             "inputSchema": {
                 "type": "object",
@@ -411,7 +433,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_export",
+            "name": "composer_export",
             "description": "Export the design to ComposeIO module YAML files.",
             "inputSchema": {
                 "type": "object",
@@ -428,7 +450,7 @@ def get_tool_definitions() -> list[dict]:
 
         # --- Batch Tools (MCP-TOOLS-BATCH) ---
         {
-            "name": "composeio_batch_begin",
+            "name": "composer_batch_begin",
             "description": (
                 "Start a batch operation. All subsequent structure/layout/config/binding "
                 "tools are tagged with the batch ID until batch_end. The History module "
@@ -451,7 +473,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_batch_end",
+            "name": "composer_batch_end",
             "description": (
                 "Complete the current batch. Finalizes batch_total for undo grouping."
             ),
@@ -464,7 +486,7 @@ def get_tool_definitions() -> list[dict]:
 
         # --- Intent and Suggestion Tools (MCP-TOOLS-INTENT) ---
         {
-            "name": "composeio_declare_intent",
+            "name": "composer_declare_intent",
             "description": (
                 "Declare what the Intelligence is about to do. "
                 "Shown to the human as a toast notification."
@@ -487,7 +509,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_suggest",
+            "name": "composer_suggest",
             "description": (
                 "Make a non-imperative suggestion to the human. "
                 "Does not modify the design."
@@ -516,7 +538,7 @@ def get_tool_definitions() -> list[dict]:
 
         # --- Bus Monitor Tools (MCP-TOOLS-MONITOR) ---
         {
-            "name": "composeio_bus_status",
+            "name": "composer_bus_status",
             "description": (
                 "Get current bus status -- connected transports, namespace count, "
                 "active modules."
@@ -528,7 +550,7 @@ def get_tool_definitions() -> list[dict]:
             },
         },
         {
-            "name": "composeio_publish_raw",
+            "name": "composer_publish_raw",
             "description": (
                 "Escape hatch: publish a raw bus message. For advanced use when "
                 "no specific tool covers the operation. Cannot publish to _bus/ "
@@ -666,7 +688,7 @@ class ToolExecutor:
 
     # --- Observation Tools ---
 
-    async def _tool_composeio_get_state(self, args: dict) -> dict:
+    async def _tool_composer_get_state(self, args: dict) -> dict:
         """Request full design state snapshot. Blocks until response (5s timeout)."""
         return await self._session.correlation.request(
             request_namespace="composer/intelligence/request_state",
@@ -674,7 +696,7 @@ class ToolExecutor:
             data={"agent_id": self._session.agent_id},
         )
 
-    async def _tool_composeio_get_layout(self, args: dict) -> dict:
+    async def _tool_composer_get_layout(self, args: dict) -> dict:
         """Request spatial layout. Blocks until response (5s timeout)."""
         target = args.get("target", "preview")
         return await self._session.correlation.request(
@@ -683,7 +705,7 @@ class ToolExecutor:
             data={"agent_id": self._session.agent_id, "target": target},
         )
 
-    async def _tool_composeio_validate(self, args: dict) -> dict:
+    async def _tool_composer_validate(self, args: dict) -> dict:
         """Request design validation. Blocks until response (5s timeout)."""
         return await self._session.correlation.request(
             request_namespace="composer/intelligence/validate",
@@ -691,7 +713,7 @@ class ToolExecutor:
             data={"agent_id": self._session.agent_id},
         )
 
-    async def _tool_composeio_get_namespaces(self, args: dict) -> dict:
+    async def _tool_composer_get_namespaces(self, args: dict) -> dict:
         """List all namespaces. Local query -- no round-trip to ComposeUX."""
         namespaces = self._bus.namespaces
         return {
@@ -703,7 +725,7 @@ class ToolExecutor:
 
     # --- Structure Tools ---
 
-    async def _tool_composeio_add_module(self, args: dict) -> dict:
+    async def _tool_composer_add_module(self, args: dict) -> dict:
         """Add a module to the design."""
         module_id = args["module_id"]
         do_data = {
@@ -722,7 +744,7 @@ class ToolExecutor:
             description=f"Add module '{module_id}'",
         )
 
-    async def _tool_composeio_remove_module(self, args: dict) -> dict:
+    async def _tool_composer_remove_module(self, args: dict) -> dict:
         """Remove a module from the design."""
         module_id = args["module_id"]
         do_data = {"module_id": module_id}
@@ -735,7 +757,7 @@ class ToolExecutor:
             description=f"Remove module '{module_id}'",
         )
 
-    async def _tool_composeio_add_widget(self, args: dict) -> dict:
+    async def _tool_composer_add_widget(self, args: dict) -> dict:
         """Add a widget to a module."""
         widget_id = args["widget_id"]
         module_id = args["module_id"]
@@ -756,7 +778,7 @@ class ToolExecutor:
             description=f"Add widget '{widget_id}' to '{module_id}'",
         )
 
-    async def _tool_composeio_remove_widget(self, args: dict) -> dict:
+    async def _tool_composer_remove_widget(self, args: dict) -> dict:
         """Remove a widget from the design."""
         widget_id = args["widget_id"]
         do_data = {"widget_id": widget_id}
@@ -769,7 +791,7 @@ class ToolExecutor:
             description=f"Remove widget '{widget_id}'",
         )
 
-    async def _tool_composeio_add_namespace(self, args: dict) -> dict:
+    async def _tool_composer_add_namespace(self, args: dict) -> dict:
         """Register a namespace in the design."""
         name = args["name"]
         do_data = {
@@ -790,7 +812,7 @@ class ToolExecutor:
 
     # --- Layout Tools ---
 
-    async def _tool_composeio_move_widget(self, args: dict) -> dict:
+    async def _tool_composer_move_widget(self, args: dict) -> dict:
         """Move a widget to a new grid position."""
         widget_id = args["widget_id"]
         do_data = {
@@ -807,7 +829,7 @@ class ToolExecutor:
             description=f"Move widget '{widget_id}' to ({args['row']}, {args['column']})",
         )
 
-    async def _tool_composeio_resize_widget(self, args: dict) -> dict:
+    async def _tool_composer_resize_widget(self, args: dict) -> dict:
         """Resize a widget's grid span."""
         widget_id = args["widget_id"]
         do_data = {
@@ -826,7 +848,7 @@ class ToolExecutor:
 
     # --- Config Tools ---
 
-    async def _tool_composeio_set_property(self, args: dict) -> dict:
+    async def _tool_composer_set_property(self, args: dict) -> dict:
         """Change a widget, module, or namespace property."""
         target_type = args["target_type"]
         target_id = args["target_id"]
@@ -871,7 +893,7 @@ class ToolExecutor:
 
     # --- Binding Tools ---
 
-    async def _tool_composeio_create_binding(self, args: dict) -> dict:
+    async def _tool_composer_create_binding(self, args: dict) -> dict:
         """Create a binding between namespaces."""
         binding_id = args["binding_id"]
         do_data = {
@@ -887,7 +909,7 @@ class ToolExecutor:
             description=f"Create binding '{binding_id}'",
         )
 
-    async def _tool_composeio_modify_binding(self, args: dict) -> dict:
+    async def _tool_composer_modify_binding(self, args: dict) -> dict:
         """Modify an existing binding."""
         binding_id = args["binding_id"]
         do_data = {
@@ -903,7 +925,7 @@ class ToolExecutor:
             description=f"Modify binding '{binding_id}'",
         )
 
-    async def _tool_composeio_remove_binding(self, args: dict) -> dict:
+    async def _tool_composer_remove_binding(self, args: dict) -> dict:
         """Remove a binding."""
         binding_id = args["binding_id"]
         do_data = {"binding_id": binding_id}
@@ -918,7 +940,7 @@ class ToolExecutor:
 
     # --- File Tools ---
 
-    async def _tool_composeio_save(self, args: dict) -> dict:
+    async def _tool_composer_save(self, args: dict) -> dict:
         """Save the current design to a file."""
         return self._publish_direct(
             "composer/file/saved",
@@ -926,7 +948,7 @@ class ToolExecutor:
             {"path": args["path"]},
         )
 
-    async def _tool_composeio_load(self, args: dict) -> dict:
+    async def _tool_composer_load(self, args: dict) -> dict:
         """Load a design from a file."""
         return self._publish_direct(
             "composer/file/loaded",
@@ -934,7 +956,7 @@ class ToolExecutor:
             {"path": args["path"]},
         )
 
-    async def _tool_composeio_export(self, args: dict) -> dict:
+    async def _tool_composer_export(self, args: dict) -> dict:
         """Export the design to ComposeIO module YAML files."""
         return self._publish_direct(
             "composer/file/exported",
@@ -944,7 +966,7 @@ class ToolExecutor:
 
     # --- Batch Tools ---
 
-    async def _tool_composeio_batch_begin(self, args: dict) -> dict:
+    async def _tool_composer_batch_begin(self, args: dict) -> dict:
         """Start a batch operation."""
         description = args["description"]
         estimated = args.get("estimated_commands")
@@ -973,14 +995,14 @@ class ToolExecutor:
             "estimated_commands": estimated,
         }
 
-    async def _tool_composeio_batch_end(self, args: dict) -> dict:
+    async def _tool_composer_batch_end(self, args: dict) -> dict:
         """Complete the current batch."""
         summary = self._session.end_batch()
         return {"status": "batch_ended", **summary}
 
     # --- Intent and Suggestion Tools ---
 
-    async def _tool_composeio_declare_intent(self, args: dict) -> dict:
+    async def _tool_composer_declare_intent(self, args: dict) -> dict:
         """Declare what the Intelligence is about to do."""
         data: dict[str, Any] = {
             "agent_id": self._session.agent_id,
@@ -1000,7 +1022,7 @@ class ToolExecutor:
 
         return {"status": "intent_declared", "description": args["description"]}
 
-    async def _tool_composeio_suggest(self, args: dict) -> dict:
+    async def _tool_composer_suggest(self, args: dict) -> dict:
         """Make a non-imperative suggestion to the human."""
         data: dict[str, Any] = {
             "agent_id": self._session.agent_id,
@@ -1024,7 +1046,7 @@ class ToolExecutor:
 
     # --- Bus Monitor Tools ---
 
-    async def _tool_composeio_bus_status(self, args: dict) -> dict:
+    async def _tool_composer_bus_status(self, args: dict) -> dict:
         """Get current bus status."""
         bus_status = self._bus.status()
         app_status = self._app.status()
@@ -1040,7 +1062,7 @@ class ToolExecutor:
             "session": self._session.status(),
         }
 
-    async def _tool_composeio_publish_raw(self, args: dict) -> dict:
+    async def _tool_composer_publish_raw(self, args: dict) -> dict:
         """Publish a raw bus message. Validates no _bus/ prefix (MCP-C6)."""
         namespace = args["namespace"]
         msg_type = args["type"]

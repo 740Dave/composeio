@@ -1,7 +1,16 @@
-"""ComposeIO Intelligence MCP Server -- main entry point.
+"""Composer MCP server -- main entry point.
 
-Implements MCP-ARCH from spec 09. Creates an SSE server that bridges MCP tool
-calls from Claude Code (or any MCP-capable agent) to the ComposeIO bus.
+Implements MCP-ARCH from spec 09. Creates an SSE server that lets an agent
+drive the Composer app (the ComposeUX visual design application) through the
+same bus controls a human uses. It is NOT a generic "agent on the bus"
+interface: every tool acts on the Composer app reachable on ONE named bus.
+
+Bus identity (more than one ComposeBus may exist): the server is configured
+with a bus id (env BUS_ID, flag --bus-id, default "composeio-dev"). The MQTT
+client id is derived from it plus this instance
+(``composer-mcp-<bus_id>-<host>-<pid>``), so two instances never share a
+client id, and the bus id is named in the server instructions and in every
+tool description so an agent can tell instances apart.
 
 The server IS a ComposeApp (MCP-ARCH-APP) with dual-bus architecture:
 - Internal bus: manages tool state, correlations, heartbeat, connections
@@ -12,8 +21,8 @@ Two modes:
 2. Fallback mode: raw aiohttp SSE + JSON-RPC 2.0 message handling
 
 Usage:
-    python -m intelligence_mcp.server
-    python -m intelligence_mcp.server --host 0.0.0.0 --port 8430
+    python -m composer_mcp
+    python -m composer_mcp --host 0.0.0.0 --port 8430 --bus-id composeio-dev
 """
 
 from __future__ import annotations
@@ -24,6 +33,8 @@ import contextvars
 import json
 import logging
 import os
+import re
+import socket
 import sys
 import time
 import uuid
@@ -45,6 +56,10 @@ DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8430
 DEFAULT_MQTT_BROKER = "localhost"
 DEFAULT_MQTT_PORT = 1883
+DEFAULT_BUS_ID = "composeio-dev"
+
+SERVER_NAME = "composeux-composer"
+APP_ID = "composer-mcp"
 
 
 def get_config() -> dict:
@@ -54,7 +69,41 @@ def get_config() -> dict:
         "port": int(os.environ.get("MCP_PORT", str(DEFAULT_PORT))),
         "mqtt_broker": os.environ.get("MQTT_BROKER", DEFAULT_MQTT_BROKER),
         "mqtt_port": int(os.environ.get("MQTT_PORT", str(DEFAULT_MQTT_PORT))),
+        "bus_id": os.environ.get("BUS_ID") or DEFAULT_BUS_ID,
     }
+
+
+def _slug(text: str) -> str:
+    """Reduce text to characters safe in an MQTT client id."""
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", text).strip("-") or "x"
+
+
+def instance_tag() -> str:
+    """Short tag naming THIS process: short host name plus pid."""
+    host = socket.gethostname().split(".")[0]
+    return f"{_slug(host)}-{os.getpid()}"
+
+
+def make_client_id(bus_id: str, instance: str | None = None) -> str:
+    """MQTT client id for this server on one bus.
+
+    ``composer-mcp-<bus_id>-<instance>``. The bus id keeps instances on
+    different buses (which may share a broker) apart; the instance tag keeps
+    two instances on the same bus apart. A broker disconnects the older of
+    two clients that share an id, so a shared id is a kick loop, not a
+    cosmetic clash.
+    """
+    return f"{APP_ID}-{_slug(bus_id)}-{_slug(instance or instance_tag())}"
+
+
+def server_instructions(bus_id: str) -> str:
+    """Instructions text sent to the MCP client at initialize."""
+    return (
+        f"Drives the Composer app (the ComposeUX visual design application) "
+        f"on the bus '{bus_id}', through the same controls a human uses. "
+        f"Every composer_* tool acts on the Composer app on this ONE bus only; "
+        f"another Composer MCP server instance may serve a different bus."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -81,7 +130,8 @@ def create_compose_app(config: dict) -> ComposeApp:
         composer/intelligence/validation_result
         composer/intelligence/cancel
     """
-    app = ComposeApp(app_id="composeio-intelligence-mcp")
+    bus_id = config.get("bus_id") or DEFAULT_BUS_ID
+    app = ComposeApp(app_id=APP_ID)
 
     # Register exported namespaces (Intelligence publishes these)
     exported = [
@@ -113,7 +163,7 @@ def create_compose_app(config: dict) -> ComposeApp:
         "mqtt",
         broker=config["mqtt_broker"],
         port=config["mqtt_port"],
-        client_id="composeio-intelligence-mcp",
+        client_id=make_client_id(bus_id),
     )
 
     return app
@@ -123,18 +173,17 @@ def create_compose_app(config: dict) -> ComposeApp:
 # MCP SDK mode
 # ---------------------------------------------------------------------------
 
-def _try_mcp_sdk_server(app: ComposeApp, config: dict) -> bool:
-    """Attempt to run using the MCP Python SDK. Returns False if not available."""
-    try:
-        from mcp.server import Server
-        from mcp.server.sse import SseServerTransport
-        from starlette.applications import Starlette
-        from starlette.routing import Route
-        import uvicorn
-    except ImportError:
-        return False
+def build_mcp_sdk_server(app: ComposeApp, config: dict):
+    """Build the MCP SDK ``Server`` (tools wired, no transport).
 
-    mcp_server = Server("composeio-intelligence")
+    Returns ``(mcp_server, sessions, current_session_id, get_session)``.
+    Split from the transport so the tool surface can be listed in-process.
+    Raises ImportError when the ``mcp`` package is not installed.
+    """
+    from mcp.server import Server
+
+    bus_id = config.get("bus_id") or DEFAULT_BUS_ID
+    mcp_server = Server(SERVER_NAME, instructions=server_instructions(bus_id))
     sessions: dict[str, tuple[IntelligenceSession, ToolExecutor]] = {}
     _current_session_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
         "mcp_session_id", default=None
@@ -152,7 +201,7 @@ def _try_mcp_sdk_server(app: ComposeApp, config: dict) -> bool:
     @mcp_server.list_tools()
     async def list_tools():
         from mcp.types import Tool
-        definitions = get_tool_definitions()
+        definitions = get_tool_definitions(bus_id)
         return [
             Tool(
                 name=d["name"],
@@ -168,6 +217,22 @@ def _try_mcp_sdk_server(app: ComposeApp, config: dict) -> bool:
         session, executor = _get_session()
         results = await executor.execute(name, arguments)
         return [TextContent(type="text", text=r["text"]) for r in results]
+
+    return mcp_server, sessions, _current_session_id, _get_session
+
+
+def _try_mcp_sdk_server(app: ComposeApp, config: dict) -> bool:
+    """Attempt to run using the MCP Python SDK. Returns False if not available."""
+    try:
+        from mcp.server.sse import SseServerTransport
+        from starlette.applications import Starlette
+        from starlette.routing import Route
+        import uvicorn
+        mcp_server, sessions, _current_session_id, _get_session = (
+            build_mcp_sdk_server(app, config)
+        )
+    except ImportError:
+        return False
 
     # Create SSE transport and Starlette app
     sse = SseServerTransport("/messages/")
@@ -210,8 +275,9 @@ def _try_mcp_sdk_server(app: ComposeApp, config: dict) -> bool:
 class MCPSession:
     """An active MCP client session over SSE."""
 
-    def __init__(self, session_id: str, app: ComposeApp):
+    def __init__(self, session_id: str, app: ComposeApp, bus_id: str = DEFAULT_BUS_ID):
         self.session_id = session_id
+        self.bus_id = bus_id
         self.intelligence = IntelligenceSession(app.external_bus)
         self.executor = ToolExecutor(self.intelligence, app.external_bus, app)
         self.message_queue: asyncio.Queue = asyncio.Queue()
@@ -228,7 +294,7 @@ async def run_fallback_server(app: ComposeApp, config: dict) -> None:
     async def handle_sse(request: web.Request) -> web.StreamResponse:
         """SSE endpoint -- establishes a long-lived event stream."""
         session_id = str(uuid.uuid4())
-        session = MCPSession(session_id, app)
+        session = MCPSession(session_id, app, config.get("bus_id") or DEFAULT_BUS_ID)
         sessions[session_id] = session
 
         response = web.StreamResponse(
@@ -310,7 +376,9 @@ async def run_fallback_server(app: ComposeApp, config: dict) -> None:
         """Health check endpoint."""
         return web.json_response({
             "status": "healthy",
-            "app_id": "composeio-intelligence-mcp",
+            "app_id": APP_ID,
+            "server": SERVER_NAME,
+            "bus_id": config.get("bus_id") or DEFAULT_BUS_ID,
             "sessions": len(sessions),
             "uptime": time.time() - start_time,
         })
@@ -357,9 +425,10 @@ async def _handle_jsonrpc(
                     "tools": {"listChanged": False},
                 },
                 "serverInfo": {
-                    "name": "composeio-intelligence",
+                    "name": SERVER_NAME,
                     "version": "0.1.0",
                 },
+                "instructions": server_instructions(session.bus_id),
             },
         }
 
@@ -368,7 +437,7 @@ async def _handle_jsonrpc(
         return None
 
     if method == "tools/list":
-        tools = get_tool_definitions()
+        tools = get_tool_definitions(session.bus_id)
         return {
             "jsonrpc": "2.0",
             "id": req_id,
@@ -406,11 +475,12 @@ async def _handle_jsonrpc(
 
 def main():
     """Main entry point for the MCP server."""
-    parser = argparse.ArgumentParser(description="ComposeIO Intelligence MCP Server")
+    parser = argparse.ArgumentParser(description="Composer MCP server (drives the Composer app on one bus)")
     parser.add_argument("--host", default=None, help="Host to bind to")
     parser.add_argument("--port", type=int, default=None, help="Port to listen on")
     parser.add_argument("--mqtt-broker", default=None, help="MQTT broker hostname")
     parser.add_argument("--mqtt-port", type=int, default=None, help="MQTT broker port")
+    parser.add_argument("--bus-id", default=None, help="Id of the bus this instance serves (env BUS_ID, default composeio-dev)")
     parser.add_argument("--log-level", default="INFO", help="Logging level")
     args = parser.parse_args()
 
@@ -431,6 +501,8 @@ def main():
         config["mqtt_broker"] = args.mqtt_broker
     if args.mqtt_port:
         config["mqtt_port"] = args.mqtt_port
+    if args.bus_id:
+        config["bus_id"] = args.bus_id
 
     logger.info(f"Configuration: {config}")
 

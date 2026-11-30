@@ -4,7 +4,7 @@ M4 Composer tests ([CXC-RM-M4] acceptance):
   - CompositeDocument round-trip (save -> load -> save byte-identical,
     [DP-CXC-7])
   - bus-driven document mutation: the SAME composer/* protocol the
-    intelligence_mcp bridge publishes (add widget / move / resize /
+    composer_mcp bridge publishes (add widget / move / resize /
     set_property / namespace / z-order / visibility) — [CXC-CREDO]
   - Intelligence responders: request_state / request_layout / validate
   - WC tab switching over the bus
@@ -46,7 +46,7 @@ def _core() -> ComposerCore:
 
 def _cmd(core: ComposerCore, target: str, do: dict) -> None:
     """Publish a command exactly the way the MCP bridge does
-    (intelligence_mcp/tools.py::_publish_command)."""
+    (composer_mcp/tools.py::_publish_command)."""
     core.internal_bus.publish_event(
         "composer/command/execute", "execute",
         data={"command_id": "t1", "type": target, "do": do, "undo": {},

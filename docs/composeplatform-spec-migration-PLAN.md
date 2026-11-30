@@ -168,7 +168,7 @@ My lean: **(b)** — Terminus → `families/apps`, the four bridges → `familie
 - **layers/composeio** — Intelligence-as-peer is a *defining property of the ComposeIO layer*
   ([PLT-INTELLIGENCE-PEER]); the MCP↔bus surface is how that property is realized, so it is
   substrate, not an app.
-- **families/services** — it ships as a deployable daemon (`services/intelligence_mcp/`,
+- **families/services** — it ships as a deployable daemon (`services/composer_mcp/`,
   Dockerfile, docker-compose), which is exactly the shape of a ComposeBus Service.
 Both on-aesthetic. My lean: **layers/composeio** (the *contract* is substrate; the *daemon
 packaging* is an artifact of that layer, not a separate family), but this is a real call.

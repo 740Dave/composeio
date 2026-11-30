@@ -12,7 +12,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy MCP server code
-COPY intelligence_mcp/ ./intelligence_mcp/
+COPY composer_mcp/ ./composer_mcp/
 
 EXPOSE 8433
-CMD ["python", "-m", "intelligence_mcp", "--host", "0.0.0.0"]
+CMD ["python", "-m", "composer_mcp", "--host", "0.0.0.0"]
