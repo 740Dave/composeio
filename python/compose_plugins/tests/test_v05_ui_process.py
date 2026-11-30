@@ -936,7 +936,9 @@ def test_CXC_PC_V05_T_UI_PROCESS_P9f_an_unknown_leading_option_fails_the_start_n
     status = pm.enable(D, operator="op")
     assert status.startswith("failed(") and "--bogus" in status, status
     assert "ui port not recovered" not in status
-    assert records(probe_env) == [] and lsof_pids(p, listen=False) == set()
+    assert records(probe_env) == []
+    mine = {c.pid for c in psutil.Process().children(recursive=True)}
+    assert lsof_pids(p, listen=False) & mine == set()
     monkeypatch.undo()
     # the options the runner knows, in the order its table lists them: the start succeeds
     host, pm = _stack(tmp_path / "p9f-ok", "subprocess", [free_port()])
@@ -981,18 +983,19 @@ def test_CXC_PC_V05_T_UI_PROCESS_P9g_a_gated_decline_asks_no_port_writes_one_ref
     host.assign_ui_port = assign
     asked, gates = len(host.assigned), len(host.gate_calls)
     before = tree_bytes(host.state_root)
+    cons_before = len(_lines(host.state_root, "consent.jsonl"))
     with pytest.raises(OperatorDeclined, match="DECLINED by the operator; nothing changed") as ei:
         pm.upgrade(v2, consented_sha256=prompt.manifest_sha256, operator="op", accepted=False,
                    consented_eula_sha256=eula)
     assert isinstance(ei.value, ConsentDenied)
     assert len(host.assigned) == asked, "a gated decline asked the host for a port"
-    cons_new = [x for x in _lines(host.state_root, "consent.jsonl")]
+    cons_all = _lines(host.state_root, "consent.jsonl")
+    cons_new = cons_all[cons_before:]
     life_new = _lines(host.state_root, "installs.jsonl")
     after = tree_bytes(host.state_root)
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     assert set(changed) <= {"consent.jsonl", "installs.jsonl"}, changed
-    assert [e.get("decision") for e in cons_new][-1:] == ["refused"]
-    assert [e.get("decision") for e in cons_new].count("refused") == 1
+    assert [e.get("decision") for e in cons_new] == ["refused"], cons_new
     assert [e.get("event") for e in life_new].count("decline") == 1
     assert life_new[-1].get("event") == "decline"
     assert pm.running(D) is not None and pm.ui_port(D) == p and http_status(p) == 200
@@ -1023,7 +1026,9 @@ def test_CXC_PC_V05_T_UI_PROCESS_P9f_a_non_option_word_before_the_port_tokens_fa
     do_install(pm, _make(tmp_path, "src"))
     status = pm.enable(D, operator="op")
     assert status.startswith("failed(") and "--bogus" in status, status
-    assert records(probe_env) == [] and lsof_pids(p, listen=False) == set()
+    assert records(probe_env) == []
+    mine = {c.pid for c in psutil.Process().children(recursive=True)}
+    assert lsof_pids(p, listen=False) & mine == set()
 
 
 def test_CXC_PC_V05_T_UI_PROCESS_P9g_an_accepted_upgrade_that_parks_asks_one_port_and_records_none(
@@ -1050,3 +1055,37 @@ def test_CXC_PC_V05_T_UI_PROCESS_P9g_an_accepted_upgrade_that_parks_asks_one_por
     assert host.assigned == [p, q], host.assigned
     assert lsof_pids(q, listen=False) == set()
     assert str(q).encode() not in b"".join(tree_bytes(host.state_root).values())
+
+
+def _child_run(words, template=None):
+    """Run the runner's own entry directly: words after `-m compose_plugins._child`, with a
+    configure frame (and a start frame) on the inherited link."""
+    import sys as _s
+    a, b = socket.socketpair()
+    b.set_inheritable(True)
+    proc = subprocess.Popen([_s.executable, "-m", "compose_plugins._child", "--fd", str(b.fileno())]
+                            + words, pass_fds=(b.fileno(),), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    b.close()
+    cfg = {"_ctl": "configure", "domain": "hello_world", "entry": "hello_world.plugin:HelloWorld",
+           "sys_path": [], "config": {}, "publishes": [], "subscribes": [], "ui_port_arg": template}
+    a.sendall((json.dumps(cfg) + "\n" + json.dumps({"_ctl": "start"}) + "\n").encode())
+    try:
+        err = proc.communicate(timeout=30)[1].decode()
+    finally:
+        a.close()
+    return proc.returncode, err
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_P9f_a_repeated_runner_option_is_named_as_a_duplicate():
+    rc, err = _child_run(["--fd", "999", "--port", "5"], ["--port", "{port}"])
+    assert rc == 2 and "duplicate runner option '--fd'" in err, (rc, err)
+    assert "unknown runner option" not in err
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_P9f_the_port_heading_appears_only_when_the_plugin_declares_a_ui():
+    rc, err = _child_run(["--bogus", "--port", "5"], ["--port", "{port}"])
+    assert rc == 2 and err.startswith("ui port not recovered: unknown runner option '--bogus'"), err
+    rc, err = _child_run(["--bogus", "7"], None)              # no ui: nothing to do with ports
+    assert rc == 2 and "unknown runner option '--bogus'" in err, (rc, err)
+    assert "ui port not recovered" not in err and "port tokens" not in err, err

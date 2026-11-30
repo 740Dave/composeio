@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.1 (not uploaded)
+## 0.5.1
 
 Clarifies how a plug-in's `ui` is served. The contract stays "0.5": no manifest field,
 schema or version table changes, and a manifest that validated under 0.5.0 validates the

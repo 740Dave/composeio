@@ -92,8 +92,11 @@ def main(argv: "list[str] | None" = None) -> int:
     ui_port = None
     extra = appended[:len(appended) - len(template)] if template else appended
     if extra:       # a word before the port tokens that is not a runner option
+        what = "duplicate" if extra[0] in RUNNER_OPTIONS else "unknown"
+        # the ui-port heading only when the plug-in declares a ui (otherwise there are no
+        # port tokens to speak of)
         why = ("ui port not recovered: " if template else "") + \
-            f"unknown runner option {extra[0]!r} before the port tokens"
+            f"{what} runner option {extra[0]!r}" + (" before the port tokens" if template else "")
         print(f"{why} (the options are {sorted(RUNNER_OPTIONS)})", file=sys.stderr)
         return 2
     if template is not None:
