@@ -1,4 +1,4 @@
-"""QA round 3: the multi-writer guard on a REAL mosquitto, real paho, real time.
+"""The multi-writer guard on a REAL mosquitto, real paho, real time.
 
 usage: QA_TREE=<tree> python3 probe_real.py <scenario> [--unguarded]
 Scenarios (all with H shortened to HZ s on the watcher's transport class):

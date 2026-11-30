@@ -356,7 +356,7 @@ def test_helper_is_never_due_without_a_horizon_or_before_a_first_send(world, cap
     assert h.due() is False                         # a bus that cannot answer
     assert h.due() is False
     err = capsys.readouterr().err
-    # W2: loud, once, at CONSTRUCTION, naming the composebus version and file
+    # Loud, once, at CONSTRUCTION, naming the composebus version and file
     assert err.count("cannot read the retain horizon") == 1, err
     assert "composebus" in err and "OFF" in err, err
     h2 = source_bus.RetainedReassert(world.bus, "x", tick_s=1.0)

@@ -1,5 +1,5 @@
-"""The architect's rulings of 2026-11-28 on the independent QA findings (RULINGS-r27):
-each test is named with the ruling's id. Every one fails on tip f35268bf and passes on
+"""The spec 95 r27 rulings of 2026-11-28 (the CXC-PC-V03-RULING-* nodes): each test is
+named with the ruling's node id. Every one fails on tip f35268bf and passes on
 the tip that implements the ruling.
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ def _fill(d: Path, text="x"):
 
 
 # =========================================================================== #
-# R1 CXC-PC-V03-RULING-DATA-DELETE-SCOPE
+# CXC-PC-V03-RULING-DATA-DELETE-SCOPE
 # =========================================================================== #
 def _scope_host(tmp_path, fn):
     host, pm = make03(tmp_path, data_dir_fn=fn)
@@ -103,7 +103,7 @@ def test_CXC_PC_V03_RULING_DATA_DELETE_SCOPE_the_default_always_passes(tmp_path)
 
 
 # =========================================================================== #
-# R3 CXC-PC-V03-RULING-DATA-DELETE-ORDER
+# CXC-PC-V03-RULING-DATA-DELETE-ORDER
 # =========================================================================== #
 def test_CXC_PC_V03_RULING_DATA_DELETE_ORDER_happy_path_leaves_nothing(tmp_path):
     host, pm = make03(tmp_path)
@@ -190,7 +190,7 @@ def test_CXC_PC_V03_RULING_DATA_DELETE_ORDER_step2_failure_changes_nothing(tmp_p
 
 
 # =========================================================================== #
-# R4 CXC-PC-V03-RULING-REFUSE-BEFORE-GATE
+# CXC-PC-V03-RULING-REFUSE-BEFORE-GATE
 # =========================================================================== #
 def _grant_anyway(r, CD):
     return CD("granted", "a-person")
@@ -235,7 +235,7 @@ def test_CXC_PC_V03_RULING_REFUSE_BEFORE_GATE_bad_mapping_never_reaches_the_gate
 
 
 def test_CXC_PC_V03_RULING_REFUSE_BEFORE_GATE_upgrade(tmp_path):
-    from compose_plugins.errors import OperatorDeclined      # (round 3 F1: not ConsentDenied)
+    from compose_plugins.errors import OperatorDeclined      # (OperatorDeclined, not ConsentDenied)
     host, pm = make03(tmp_path)
     do_install(pm, pkg(tmp_path, "r4d"))
     n_gate = len(host.gate_calls)
@@ -324,7 +324,7 @@ def test_CXC_PC_V03_RULING_WARNING_ACK_refused_page_names_each_unticked_warning(
 
 
 # =========================================================================== #
-# R5 CXC-PC-V03-RULING-POLICY-SCOPE
+# CXC-PC-V03-RULING-POLICY-SCOPE
 # =========================================================================== #
 def _warn_all(view):
     from compose_plugins.host import HostPolicy
@@ -359,7 +359,7 @@ def test_CXC_PC_V03_RULING_POLICY_SCOPE_a_refusing_hook_does_not_refuse_a_0_2_ma
 
 
 # =========================================================================== #
-# R6 CXC-PC-V03-RULING-TOKENIZER
+# CXC-PC-V03-RULING-TOKENIZER
 # =========================================================================== #
 @pytest.mark.parametrize("name,tokens", [
     ("IPAddress", ["ip", "address"]), ("URLBase", ["url", "base"]),
@@ -380,7 +380,7 @@ def test_CXC_PC_V03_RULING_TOKENIZER_acronym_names_draw_an_advisory(name):
 
 
 # =========================================================================== #
-# R7 CXC-PC-V03-RULING-BUTTON-LABELS
+# CXC-PC-V03-RULING-BUTTON-LABELS
 # =========================================================================== #
 def test_CXC_PC_V03_RULING_BUTTON_LABELS(tmp_path):
     host, pm, app = web_app(tmp_path)
@@ -399,7 +399,7 @@ def test_CXC_PC_V03_RULING_BUTTON_LABELS(tmp_path):
 
 
 # =========================================================================== #
-# R8 CXC-PC-V03-RULING-CONFORMANCE-NC9
+# CXC-PC-V03-RULING-CONFORMANCE-NC9
 # =========================================================================== #
 def _nc9_run(tmp_path, monkeypatch, mutate=None):
     import compose_plugins.lifecycle as lc
@@ -457,7 +457,7 @@ def test_CXC_PC_V03_RULING_CONFORMANCE_NC9_checks_consent_basis_and_id(tmp_path,
 
 
 # =========================================================================== #
-# R4 clarification: the web's gated refuse stays record_decline
+# CXC-PC-V03-RULING-REFUSE-BEFORE-GATE, clarified: the web's gated refuse stays record_decline
 # =========================================================================== #
 def _hidden(page):
     return {k: v for k, v in _Boxes(page).hidden.items() if k != "decision"}

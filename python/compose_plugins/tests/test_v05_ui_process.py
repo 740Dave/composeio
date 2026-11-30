@@ -822,7 +822,8 @@ def test_CXC_PC_V05_T_UI_PROCESS_P9c_a_plugin_stopped_after_running_in_process_r
 
 
 # =========================================================================== #
-# Round 3 (rulings U1 to U5)
+# Spec 95 r31: a declined upgrade asks no port, the port is exactly an int, the runner
+# hides the port tokens, and the no-host-callback checks wrap every public Host member
 # =========================================================================== #
 def test_the_spy_wraps_every_public_host_member(tmp_path):
     from compose_plugins.host import Host

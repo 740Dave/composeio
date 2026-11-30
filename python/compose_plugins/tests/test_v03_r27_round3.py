@@ -1,5 +1,6 @@
-"""Rulings r27, round 3 (QA FAIL on ac28c6a0: F1, F2; A1 to A4): each test is named with
-the item id."""
+"""Further spec 95 r27 checks, added after an independent QA run on ac28c6a0 failed: a library
+upgrade refuse raises OperatorDeclined, NC9 drives the web manager, and four checks on the
+decline record and the data folder. Test names keep the labels they were written with."""
 from __future__ import annotations
 
 import io
@@ -17,7 +18,7 @@ MSG = "upgrade of 'hello_world' {v} DECLINED by the operator; nothing changed"
 
 
 # --------------------------------------------------------------------------- #
-# F1: a library UPGRADE with accepted=False raises OperatorDeclined (spec message)
+# A library UPGRADE with accepted=False raises OperatorDeclined (spec message)
 # --------------------------------------------------------------------------- #
 def _upgrade_cases(tmp_path):
     host, pm = make03(tmp_path)
@@ -67,7 +68,7 @@ def test_CXC_PC_V03_ROUND3_F1_a_0_2_caller_catching_ConsentDenied_still_catches_
 
 
 # --------------------------------------------------------------------------- #
-# F2: NC9 drives the web manager's no-gate upgrade with Cancel and Refuse
+# NC9 drives the web manager's no-gate upgrade with Cancel and Refuse
 # --------------------------------------------------------------------------- #
 def _run_nc9(tmp_path, monkeypatch, mutate=None):
     from compose_plugins import conformance
@@ -126,7 +127,7 @@ def test_CXC_PC_V03_ROUND3_F2_the_targets_own_auth_hook_is_put_back(tmp_path, mo
 
 
 # --------------------------------------------------------------------------- #
-# A1: the decline entry's consent_id
+# The decline entry's consent_id
 # --------------------------------------------------------------------------- #
 def test_CXC_PC_V03_ROUND3_A1_decline_consent_id_after_a_refused_gated_call(tmp_path):
     from compose_plugins.errors import OperatorDeclined
@@ -167,7 +168,7 @@ def test_CXC_PC_V03_ROUND3_A1_the_no_gate_decline_carries_null(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# A2: with accepted=False, neither consented_eula_sha256 nor acknowledgements is checked
+# With accepted=False, neither consented_eula_sha256 nor acknowledgements is checked
 # --------------------------------------------------------------------------- #
 def test_CXC_PC_V03_ROUND3_A2_a_refuse_checks_no_eula_sha(tmp_path):
     from compose_plugins.lifecycle import ConsentDenied
@@ -202,7 +203,7 @@ def test_CXC_PC_V03_ROUND3_A2_a_refuse_of_an_upgrade_checks_no_eula_sha_or_acks(
 
 
 # --------------------------------------------------------------------------- #
-# A3: decided_by "unattributed" and lifecycle operator null (kept)
+# decided_by "unattributed" and lifecycle operator null (kept)
 # --------------------------------------------------------------------------- #
 def test_CXC_PC_V03_ROUND3_A3_no_operator_records_unattributed_and_null(tmp_path):
     from compose_plugins.lifecycle import ConsentDenied
@@ -218,7 +219,7 @@ def test_CXC_PC_V03_ROUND3_A3_no_operator_records_unattributed_and_null(tmp_path
 
 
 # --------------------------------------------------------------------------- #
-# A4: the default folder is refused when another domain's folder overlaps it (kept)
+# The default folder is refused when another domain's folder overlaps it (kept)
 # --------------------------------------------------------------------------- #
 def test_CXC_PC_V03_ROUND3_A4_default_folder_refused_when_another_domains_folder_overlaps(
         tmp_path):
