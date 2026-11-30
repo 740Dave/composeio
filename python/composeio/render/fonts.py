@@ -50,7 +50,7 @@ _FILES = {
     ("tiny5", "regular"): "Tiny5-Regular.ttf",
     ("tiny5", "medium"): "Tiny5-Regular.ttf",
     ("tiny5", "bold"): "Tiny5-Regular.ttf",          # only Regular exists
-    # COMMP ("Common Pixel") — the BSG/DRADIS pixel font.  ONE weight, so
+    # COMMP ("Common Pixel") — the DRADIS pixel font.  ONE weight, so
     # medium/bold map to the same file, exactly as Tiny5 does and exactly as
     # the firmware does: font_atlas_find_styled(commp=true, bold, size)
     # ignores `bold` and returns the COMMP atlas.  Synthetic bolding would
@@ -108,7 +108,7 @@ FAMILY_REGISTRY: tuple = (
                    "Plex Mono ships regular+bold; medium maps to regular"),
     DeclaredFamily("Tiny5", (), "tiny5", "vector-face",
                    "Colonial-OS pixel font, SIL OFL 1.1; single weight"),
-    # COMMP ("Common Pixel"), the BSG/DRADIS pixel font.  CORRECTED
+    # COMMP ("Common Pixel"), the DRADIS pixel font.  CORRECTED
     # 2026-08-16: an earlier revision of this file declared commp
     # `unrealized` on the claim that the TTF was absent.  That claim came
     # from a `find /` that was KILLED at a timeout, not from an absent file.

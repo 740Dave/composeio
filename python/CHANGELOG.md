@@ -1,0 +1,61 @@
+# Changelog
+
+## 0.1.0
+
+The first real release of `composeio` on PyPI. The name was previously held by
+a 0.0.0 placeholder with no code.
+
+### Included
+
+- The bus, through the `composebus` kernel: `composeio.bus` and the other
+  kernel module names resolve to the same module objects in `composebus`.
+- The transports (MQTT, UART, CAN, WebSocket, HTTP relay, MCP, replay,
+  synthetic) and `composeio.paho_compat`, which runs the MQTT transport on
+  paho-mqtt 1.6.1 and on 2.x.
+- `composeio.source_bus`, `ComposeApp` and the apps layer, and the `bus://` and
+  `doc://` storage clients.
+- The ComposeServer plug-in host (`composeio.composeserver_plugins`).
+- The render engine (`composeio.render`) and Composer, with their runtime data:
+  the font atlas, the parts catalog (YAML and SVG), the DOM runtime scripts,
+  widget assets, the vendored `mermaid.min.js` with its MIT notice, the example
+  surfaces, and the DSL conformance corpus with its runner.
+- The `composeio` command-line tool.
+
+### Not included
+
+- The agent-operations packages: `decision_ops`, `defect_ops`, `magma_agg`,
+  `self_sensor`, `session_sweep`, `deliverable_sweep`, `git_sensor` and
+  `decision_extractor`. They depend on tooling that is not published and stay
+  in the source repository. The few shipped modules that can use them import
+  them only on use and fail with a clear message.
+- `composeio.maker.projects` and the demo programs (`render/demo.py`, the DOM
+  demo servers and pages, `mermaid_widget_demo.html`).
+- The render conformance goldens (`render/conformance_golden`): the backend
+  checker that reads them also needs a comparison script kept in the source
+  repository, so `composeio.render.conformance.verify_backend` runs from a
+  source checkout only, and says so when it cannot.
+- The tests (they stay in the source repository).
+
+### Dependencies
+
+- Core: `composebus==0.1.2`, `pyyaml>=6.0`, `pydantic>=2.0`.
+- Extras: `mqtt` (paho-mqtt >=1.6.1,<3), `render` (numpy, skia-python,
+  freetype-py, PySDL2), `plugins` (compose-plugins 0.5.1), `uart` (pyserial),
+  `terminal` (pyte), plus `ws`, `mcp`, `audio`, `nfc` and `media`. `all` is
+  every runtime extra; it no longer includes pytest, which is in `dev`.
+
+### Changed
+
+- Importing `composeio.render` no longer imports numpy and skia-python; its
+  exported names load on first use.
+- `composeio.composeserver_plugins` imports without compose-plugins; building
+  the plug-in host without it raises an ImportError naming the `plugins` extra.
+- `composeio.plugins.fingerprint_manager` imports its `fingerprint_service`
+  dependency only when the plugin is used, with an error saying where that
+  package lives.
+- The account card widget no longer has a built-in account name: with no
+  `account_id` its title reads "ACCOUNT".
+- `composeio.instance_home.agent_descriptor_dirs()` reads the FactLattice
+  agent pool only from the `FACTLATTICE_AGENTS_DIR` environment variable.
+  There is no longer a fallback to a folder in the home directory; a host that
+  has an agent pool sets the variable (the per-host overlay can).

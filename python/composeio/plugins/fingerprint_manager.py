@@ -63,8 +63,35 @@ from composeio.transport import BusMessage, MessageType
 # the enroll/cast/push logic stays in services/fingerprint_service/, this plugin
 # is a thin host adapter. services/ is on PYTHONPATH (the manifest runs with
 # PYTHONPATH=python:services), so these absolute imports resolve.
-from fingerprint_service import topics
-from fingerprint_service.service import FingerprintService
+#
+# The import is LAZY: fingerprint_service lives in the ComposeIO source
+# repository (services/), not in the composeio distribution, so this module
+# must import without it and fail only when the plugin is actually used.
+_FINGERPRINT_SERVICE_MISSING = (
+    "composeio.plugins.fingerprint_manager needs the 'fingerprint_service' "
+    "package. It is not part of the composeio distribution: it lives in the "
+    "ComposeIO source repository under services/fingerprint_service. Put that "
+    "services/ directory on PYTHONPATH to use this plugin.")
+
+
+def _fingerprint_service():
+    """Return ``(topics, FingerprintService)``, importing them on first use."""
+    try:
+        from fingerprint_service import topics as _topics
+        from fingerprint_service.service import FingerprintService as _svc
+    except ImportError as exc:
+        raise ImportError(_FINGERPRINT_SERVICE_MISSING) from exc
+    return _topics, _svc
+
+
+class _LazyTopics:
+    """Stands in for ``fingerprint_service.topics`` until first attribute use."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(_fingerprint_service()[0], name)
+
+
+topics = _LazyTopics()
 
 logger = logging.getLogger("composeio.plugins.fingerprint_manager")
 
@@ -247,7 +274,7 @@ class FingerprintManagerPlugin(ComposePlugin):
         # service keeps its real composeio.resolve defaults (integration as-is).
         self._injected_put = template_store_put
         self._injected_resolver = template_resolver
-        self._service: FingerprintService | None = None
+        self._service: "FingerprintService | None" = None
         self._followed: set[str] = set()
         self._recent_ready: Deque[dict] = deque(maxlen=self.config.recent_ready_capacity)
 
@@ -260,6 +287,7 @@ class FingerprintManagerPlugin(ComposePlugin):
             svc_kwargs["template_store_put"] = put
         if resolver is not None:
             svc_kwargs["template_resolver"] = resolver
+        FingerprintService = _fingerprint_service()[1]
         self._service = FingerprintService(**svc_kwargs)
         self._service.attach(bus)
 

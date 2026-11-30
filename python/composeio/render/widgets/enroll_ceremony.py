@@ -18,7 +18,7 @@ enroll_station.py``) drives the real HAL/session ceremony and publishes ONE
 structured dict; this widget only draws it.
 
 ⛔ FUNCTIONAL PLACEHOLDER STYLING — same scaffold idiom as info_list /
-auth_event_feed (dark card, titled). The Colonial (BSG) visual language is
+auth_event_feed (dark card, titled). The Colonial visual language is
 David's to author; this widget draws only against the Canvas contract, so a
 restyle is a draw() change, never a rewire. Redraw discipline:
 ``request_redraw()`` with no args ([CXC-R-DAMAGE]).

@@ -1,12 +1,33 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+# setuptools 77 is the first release that reads an SPDX `license` string and
+# `license-files` from [project].
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "composeio"
 version = "0.1.0"
 description = "Software-Defined I/O for Hardware Projects"
+readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "David Burnett"}]
+keywords = ["pub/sub", "bus", "mqtt", "iot", "hardware", "configuration"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Home Automation",
+    "Topic :: Software Development :: Embedded Systems",
+    "Topic :: System :: Hardware",
+]
 dependencies = [
     "pyyaml>=6.0",
     # composeio.plugin / composeserver build the plugin CONTRACT on pydantic
@@ -20,7 +41,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mqtt = ["paho-mqtt>=1.6.0"]
+# mqtt: the MQTT transport. paho-mqtt 1.6.1 and 2.x are both supported (the
+# composeio.paho_compat shim hides the 2.x callback-API change).
+mqtt = ["paho-mqtt>=1.6.1,<3"]
+# render: the Skia render engine and its widgets (composeio.render,
+# composeio.composer and the surfaces built on them). Floors are the versions
+# this release was tested with.
+render = ["numpy>=2.2.3", "skia-python>=144.0.post2", "freetype-py>=2.5.1", "PySDL2>=0.9.17"]
+# plugins: the plug-in host (composeio.composeserver_plugins) on the shared
+# compose-plugins contract library.
+plugins = ["compose-plugins==0.5.1"]
+# uart: the serial transport (composeio.transport_uart).
+uart = ["pyserial>=3.5"]
+# terminal: the terminal-emulation surfaces (composeio.ptycore and the terminal
+# widgets).
+terminal = ["pyte>=0.8.2"]
 audio = ["miniaudio>=1.60"]
 nfc = ["smbus2>=0.4.0"]
 media = ["av>=10.0"]
@@ -37,8 +72,24 @@ ws = ["websockets>=12.0"]
 # though `mcp` already pulls them in transitively — this extra is the
 # documented contract for what "serving" actually needs.
 mcp = ["mcp>=1.0.0", "starlette>=0.40", "uvicorn>=0.30"]
+# all: every runtime extra above. Test tools are NOT in it; they are in dev.
+all = [
+    "paho-mqtt>=1.6.1,<3",
+    "numpy>=2.2.3", "skia-python>=144.0.post2", "freetype-py>=2.5.1", "PySDL2>=0.9.17",
+    "compose-plugins==0.5.1",
+    "pyserial>=3.5",
+    "pyte>=0.8.2",
+    "miniaudio>=1.60",
+    "smbus2>=0.4.0",
+    "av>=10.0",
+    "websockets>=12.0",
+    "mcp>=1.0.0", "starlette>=0.40", "uvicorn>=0.30",
+]
 dev = ["pytest>=7.0", "pytest-cov"]
-all = ["paho-mqtt>=1.6.0", "miniaudio>=1.60", "smbus2>=0.4.0", "av>=10.0", "websockets>=12.0", "mcp>=1.0.0", "starlette>=0.40", "uvicorn>=0.30", "pytest>=7.0", "pytest-cov"]
+
+[project.urls]
+Source = "https://github.com/740Dave/composeio"
+Changelog = "https://github.com/740Dave/composeio/blob/main/python/CHANGELOG.md"
 
 [project.scripts]
 composeio = "composeio.cli:main"
@@ -46,9 +97,55 @@ composeio = "composeio.cli:main"
 # Explicit packages: python/ holds TWO top-level trees (composeio, and the
 # composebus distribution directory), so flat-layout auto-discovery refuses
 # ("Multiple top-level packages discovered"). composeio ships composeio* only.
+#
+# The distribution is the PLATFORM: the bus, the transports, the apps, the
+# plug-in host and the render engine. Left out: the agent-operations tools
+# (decision_ops, defect_ops, magma_agg, self_sensor, session_sweep,
+# deliverable_sweep, git_sensor, decision_extractor), which need tooling that is
+# not published, and the maker project files (composeio.maker.projects). They
+# stay in the source repository. The demo MODULES (render/demo.py and the DOM
+# demo servers) are dropped by setup.py, because setuptools has no
+# configuration key that leaves out a single module.
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["composeio*"]
+exclude = [
+    "composeio.decision_ops", "composeio.decision_ops.*",
+    "composeio.defect_ops", "composeio.defect_ops.*",
+    "composeio.magma_agg", "composeio.magma_agg.*",
+    "composeio.self_sensor", "composeio.self_sensor.*",
+    "composeio.session_sweep", "composeio.session_sweep.*",
+    "composeio.deliverable_sweep", "composeio.deliverable_sweep.*",
+    "composeio.git_sensor", "composeio.git_sensor.*",
+    "composeio.decision_extractor", "composeio.decision_extractor.*",
+    "composeio.maker.projects", "composeio.maker.projects.*",
+]
+
+# Runtime data files. Every path here is read by a shipped module. The render
+# conformance goldens (render/conformance_golden) are not shipped: the checker
+# that reads them also needs a comparison script that lives only in the source
+# repository, so they are of no use in an installed package.
+[tool.setuptools.package-data]
+"composeio" = ["static/*.js"]
+"composeio.render" = [
+    "font_atlas_data.json",
+    "examples/*.yaml",
+    "examples/assets/*",
+    "examples/components/*.yaml",
+    "examples/headless/*.yaml",
+    "examples/headless/widgets/*.yaml",
+]
+"composeio.render.examples.fingerprint" = ["*.yaml"]
+"composeio.render.dom" = ["static/*.js"]
+"composeio.render.engine.dsl_conformance" = ["dsl_corpus.json"]
+"composeio.render.engine.parts" = ["catalog/*.yaml", "svg/*.svg", "svg/*.fzp.xml", "svg/README.md"]
+"composeio.render.widgets" = ["assets/*.svg", "assets/NOTICE"]
+"composeio.render.widgets.mermaid" = ["assets/mermaid.min.js", "assets/NOTICE"]
+
+# Example surfaces that are not shipped: a demo page, and a scene whose widgets
+# live in a project outside this repository.
+[tool.setuptools.exclude-package-data]
+"composeio.render" = ["examples/mermaid_widget_demo.html", "examples/colonial_console.compose.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["../tests"]

@@ -31,10 +31,29 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from compose_plugins.consent import HostPermission
-from compose_plugins.errors import PluginContractRefusal, Refusal
-from compose_plugins.host import ConsentDecision, ConsentRequest, Host
-from compose_plugins.lifecycle import PluginManager
+# compose-plugins is an OPTIONAL dependency (the ``plugins`` extra). Without it
+# this module still imports (LoopbackTokenAuth and the constants work); building
+# the plug-in host raises an ImportError that names the extra.
+_COMPOSE_PLUGINS_MISSING = (
+    "composeio.composeserver_plugins needs the 'compose-plugins' package. "
+    "Install it with: pip install 'composeio[plugins]'")
+try:
+    from compose_plugins.consent import HostPermission
+    from compose_plugins.errors import PluginContractRefusal, Refusal
+    from compose_plugins.host import ConsentDecision, ConsentRequest, Host
+    from compose_plugins.lifecycle import PluginManager
+    _COMPOSE_PLUGINS_ERROR: "ImportError | None" = None
+except ImportError as _exc:  # pragma: no cover - exercised without the extra
+    _COMPOSE_PLUGINS_ERROR = _exc
+    Host = object  # type: ignore[assignment,misc]
+
+    class PluginContractRefusal(Exception):  # type: ignore[no-redef]
+        """Placeholder so ``except`` clauses stay valid without the extra."""
+
+
+def _require_compose_plugins() -> None:
+    if _COMPOSE_PLUGINS_ERROR is not None:
+        raise ImportError(_COMPOSE_PLUGINS_MISSING) from _COMPOSE_PLUGINS_ERROR
 
 logger = logging.getLogger("composeio.composeserver_plugins")
 
@@ -108,6 +127,7 @@ class LoopbackTokenAuth:
 class ComposeIOPluginHost(Host):
     def __init__(self, *, state_root: "str | Path", minimum_isolation: str = "inprocess",
                  server=None, tenant_id: "str | None" = None, auth_hook=None):
+        _require_compose_plugins()
         super().__init__(HOST_NAME, state_root=state_root, minimum_isolation=minimum_isolation)
         self.server, self.tenant_id = server, tenant_id
         self.auth_hook = auth_hook if auth_hook is not None else LoopbackTokenAuth()

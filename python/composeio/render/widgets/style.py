@@ -73,7 +73,7 @@ STATUS_COLORS = {                        # CommandWidget lifecycle dot
 
 FONT_UI = "sans-serif"        # -> IBM Plex Sans
 FONT_MONO = "monospace"       # -> IBM Plex Mono
-# The Colonial-OS pixel face ([SPEC:CXC-CIC], Tiny5 SIL OFL).  The BSG-project
+# The Colonial-OS pixel face ([SPEC:CXC-CIC], Tiny5 SIL OFL).  The game-project
 # default for genuinely WIDGET-DRAWN dynamic text (tab labels, button captions,
 # titles) — David's SVG <text> elements carry their OWN font and are rendered
 # faithfully; this is only for text the ENGINE draws.  Routed only when named

@@ -9,7 +9,7 @@ ACTUATOR subscribes, a TRANSACTIONAL device is commanded — and only semantic
 state crosses the bus.
 
 This first slice is HOST-side and platform-pure (no MCU firmware, no
-game/BSG specifics).  It realizes:
+game specifics).  It realizes:
 
     parse_board_profile   the ``peripherals:`` schema ([CXC-HALD-DECLARE])
     default_registry      the ``driver`` join key + seeded drivers

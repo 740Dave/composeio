@@ -23,7 +23,7 @@ It is NOT "a dradis director reads throttle -> heading".  It is state-on-bus::
         -> the world publishes game/own_heading   (it already does)
         -> the Qualia dradis console REFLECTS it   (rotation binding; NO change)
 
-The Qualia dradis (``bsg/game_hardware/dradis_console/dradis.compose.yaml``,
+The Qualia dradis (``game_hardware/dradis_console/dradis.compose.yaml`` in the game,
 device ``qualia-004df8``) already binds its ``own_heading`` input to
 ``game/own_heading`` — so the display end needs ZERO edits.  The ONE integration
 point is the world app's **thrust -> position/heading model**.
@@ -36,11 +36,11 @@ S5 proof drives this model; the world-app patch (documented below) mirrors it.
 
 WHERE THE WORLD APP LIVES (cross-repo boundary — FLAGGED)
 --------------------------------------------------------
-The world app + the Qualia dradis are in a SEPARATE repo, ``~/maker/bsg`` (not
-this worktree).  Per the S5 brief we do the composeio side definitively here and
+The world app + the Qualia dradis are in a SEPARATE repo, the game's own (not
+this one).  Per the S5 brief we do the composeio side definitively here and
 DOCUMENT the world-app hook precisely rather than half-editing across repos.  The
-exact bsg patch is ``WORLD_APP_HOOK`` below — it is a literal drop-in for
-``bsg/world/sim.py`` + ``bsg/world/publish.py``.
+exact game-side patch is ``WORLD_APP_HOOK`` below — it is a literal drop-in for
+the game's ``world/sim.py`` + ``world/publish.py``.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ NS_THROTTLE_LEFT = "throttle/left"
 NS_THROTTLE_RIGHT = "throttle/right"
 
 #: What the world app publishes and the Qualia dradis reflects (degrees, 0..360).
-#: The world already owns this namespace (bsg/world/publish.py NS_OWN_HEADING).
+#: The world already owns this namespace (the game's world/publish.py NS_OWN_HEADING).
 NS_OWN_HEADING = "game/own_heading"
 
 #: Full-scale of the continuous_0_100 thrust engine — a PERCENTAGE.
@@ -70,8 +70,8 @@ NS_OWN_HEADING = "game/own_heading"
 #: an 8-bit code here without retuning max_rate_dps or deadband.
 #:
 #: ⛔ THIS CONSTANT IS THE ENTIRE COUPLING TO THE WIRE FORMAT, and it is
-#: DUPLICATED in compose_projects/bsg/world/helm.py, a deliberate vendored copy
-#: that keeps the bsg repo free of a composeio dependency.  A vendored copy is
+#: DUPLICATED in the game's world/helm.py, a deliberate vendored copy
+#: that keeps the game free of a composeio dependency.  A vendored copy is
 #: only safe while somebody updates BOTH; if this value and helm.py's ever
 #: disagree the ship simply steers at the wrong rate, with no error anywhere.
 #: If you change it here, change it there.
@@ -162,7 +162,7 @@ def heading_rate(left: Any, right: Any, *,
 
 @dataclass
 class ThrustHeadingModel:
-    """Reference thrust -> heading/position model: exactly what the bsg WORLD app
+    """Reference thrust -> heading/position model: exactly what the game WORLD app
     must add to make the Galactica's heading throttle-controllable.
 
     The world subscribes ``throttle/left`` + ``throttle/right`` as L/R engine
@@ -174,7 +174,7 @@ class ThrustHeadingModel:
     This is a differential-drive kinematic model (two-tread robot / twin-screw
     ship): steer on (L-R), drive on (L+R)/2.  The position half is included so a
     world that tracks galaxy coordinates gets a full thrust->position model; a
-    world where own-ship sits at scope centre (today's bsg) uses only ``heading``.
+    world where own-ship sits at scope centre (today's game) uses only ``heading``.
     """
 
     heading: float = 0.0                     # degrees, 0..360; published state
@@ -248,7 +248,7 @@ class ThrottleThrustBridge:
     """OPTIONAL live-bus wiring of the reference model for a ComposeApp-style bus.
 
     Subscribes the two throttle slots and republishes ``game/own_heading`` on a
-    clock, so the whole loop runs in-process for a demo/soak without the bsg world
+    clock, so the whole loop runs in-process for a demo/soak without the game world
     app.  In production the WORLD app owns this integration (see ``WORLD_APP_HOOK``)
     — this bridge is a composeio-side stand-in / soak harness, not the shipping
     path.  ``publish`` is any ``(namespace, value) -> None`` (e.g. a bus.publish).
@@ -269,12 +269,12 @@ class ThrottleThrustBridge:
 
 
 # ---------------------------------------------------------------------------
-# WORLD_APP_HOOK — the exact bsg-side patch (documented, NOT applied here).
+# WORLD_APP_HOOK — the exact game-side patch (documented, NOT applied here).
 # ---------------------------------------------------------------------------
-#: Literal drop-in for the world app (`~/maker/bsg`).  Cross-repo: NOT applied
-#: from this worktree.  Mirrors ThrustHeadingModel field-for-field.
+#: Literal drop-in for the game's world app.  Cross-repo: NOT applied
+#: from this repository.  Mirrors ThrustHeadingModel field-for-field.
 WORLD_APP_HOOK = r'''
-# === bsg/world/sim.py ======================================================
+# === world/sim.py ==========================================================
 # 1. Import the mapping (or vendor these ~15 lines — no composeio dep needed):
 from composeio.maker.throttle_thrust import (
     NS_THROTTLE_LEFT, NS_THROTTLE_RIGHT, heading_rate,
@@ -298,7 +298,7 @@ from composeio.maker.throttle_thrust import (
 #    (_publish already sends NS_OWN_HEADING on change -> the Qualia dradis
 #     reflects it via its own_heading rotation binding. NO dradis change.)
 
-# === bsg/world/publish.py ==================================================
+# === world/publish.py ======================================================
 # 5. Ingress the two thrust slots exactly like game/cmd/* (control-is-a-peer):
 #      In Publisher's MQTT on_message / subscribe list, subscribe:
 #          throttle/left, throttle/right

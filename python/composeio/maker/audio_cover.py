@@ -29,7 +29,7 @@ The two triggers (the decomposition)
    contact by its stable ``id``; fire when a contact flips unknown -> IDENTIFIED.
    The identify edge is ``allegiance`` transitioning ``neutral`` -> ``hostile``
    (equivalently ``type`` going ``*_unknown`` -> a resolved true type).  This is
-   the fog-of-war reveal moment (see ``~/maker/bsg/world/sensor.py::sense`` — the
+   the fog-of-war reveal moment (see the game's ``world/sensor.py::sense`` — the
    0.5 LS resolve threshold that flips a contact to hostile lives THERE).
 2. **jump -> 00009.mp3** — subscribe ``game/jump``; fire on the transition to the
    value ``"jumping"`` (the actual FTL moment; the namespace publishes
@@ -38,16 +38,16 @@ The two triggers (the decomposition)
 Both edges are computed from successive frames the cover holds; neither requires a
 new publisher on the game side.
 
-The wire contracts (grounded against the ACTUAL bsg code, 2026-07-26)
---------------------------------------------------------------------
-* ``dradis/contacts`` (``bsg/world/publish.py::NS_CONTACTS``) carries a LIST of
-  contact dicts built by ``bsg/world/contract.py::contact(...)``::
+The wire contracts (grounded against the ACTUAL game code, 2026-07-26)
+---------------------------------------------------------------------
+* ``dradis/contacts`` (``world/publish.py::NS_CONTACTS``) carries a LIST of
+  contact dicts built by ``world/contract.py::contact(...)``::
 
       {"id", "type", "bearing", "range", "allegiance", "label"}
 
   ``allegiance`` is one of ``neutral`` | ``hostile`` | ``friendly``; ``type`` is
   ``small_unknown`` | ``large_unknown`` before resolve, a real type after.
-* ``game/jump`` (``bsg/world/publish.py::NS_JUMP``) carries a STRING; the FTL
+* ``game/jump`` (``world/publish.py::NS_JUMP``) carries a STRING; the FTL
   moment is the value ``"jumping"``.
 
 WHERE THE COVER RUNS (the C3-side firmware — documented, see COVER_HOOK)
@@ -66,13 +66,13 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 # ---------------------------------------------------------------------------
 # The namespaces — the S6 subscribe contract (single source of truth).
-# These are the EXACT bsg namespaces (drift guard in the tests).
+# These are the EXACT game namespaces (drift guard in the tests).
 # ---------------------------------------------------------------------------
 
-#: The fog-of-war contact list (bsg NS_CONTACTS).  Value = list[contact dict].
+#: The fog-of-war contact list (the game's NS_CONTACTS).  Value = list[contact dict].
 NS_CONTACTS = "dradis/contacts"
 
-#: The FTL-jump state string (bsg NS_JUMP): idle | spooling | recalling | jumping.
+#: The FTL-jump state string (the game's NS_JUMP): idle | spooling | recalling | jumping.
 NS_JUMP = "game/jump"
 
 #: The one game/jump value that is the actual FTL moment.

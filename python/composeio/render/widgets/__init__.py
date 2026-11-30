@@ -15,9 +15,9 @@ from .circle import CircleWidget
 from .placeholder import PlaceholderWidget
 from .image import ImageWidget
 from .carousel import CarouselWidget
-# Generic selector widgets promoted OUT of the BSG project into engine core
-# (project-neutral names; BSG tokens kept as descriptor aliases in parser.py).
-# The BSG-specific ``colonial_console`` shell stays project-local and imports
+# Generic selector widgets promoted OUT of the game project into engine core
+# (project-neutral names; game-project tokens kept as descriptor aliases in parser.py).
+# The game-specific ``colonial_console`` shell stays project-local and imports
 # SegmentedTabRowWidget from here.
 from .radio_button_group import RadioButtonGroupWidget
 from .segmented_tab_row import (FILLED_BACKGROUND, PILL_OVERLAY,

@@ -994,7 +994,7 @@ def build_leaf(spec: dict, comp: Composition) -> Widget:
         # namespace (self/rate_limit); Sign in publishes signin_namespace.
         ns = str(spec.get("namespace") or "self/rate_limit")
         w = AccountCardWidget(
-            wid, account_id=str(spec.get("account_id", "david740burnett")),
+            wid, account_id=str(spec.get("account_id") or ""),
             namespace=ns,
             signin_namespace=str(spec.get("signin_namespace")
                                  or "self/account/signin"))
@@ -1700,7 +1700,7 @@ def build_modules(config: dict, comp: Composition) -> Container:
 #
 #   design/scene-level key (either dialect):
 #     widget_modules:
-#       - compose_projects.bsg.widgets      # dotted module on the repo root
+#       - compose_projects.<project>.widgets   # dotted module on the repo root
 #
 # The engine core keeps registering exactly as before (``_REGISTRY_ROWS``); this
 # only ADDS project descriptors on top.  A missing/broken module is logged, never
@@ -2081,8 +2081,8 @@ _REGISTRY_ROWS = [
     ("tab", TabWidget, "Tab Container", [], "primitive", (),
      ("tabcontainer", "tab_container")),
     ("logic", LogicWidget, "Logic Node", [], "primitive", (), ()),
-    # Generic selector widgets promoted out of the BSG project to the publishable
-    # engine core.  Canonical tokens are project-neutral; the former BSG tokens
+    # Generic selector widgets promoted out of the game project to the publishable
+    # engine core.  Canonical tokens are project-neutral; the former game-project tokens
     # (``cic_tab_row``/``cictabrow``, ``colonial_radio_buttons``) stay as ALIASES
     # so existing scenes render unchanged.  Both carry a ``build`` hook (attached
     # post-loop) that wires the index-namespace subscription.
@@ -2100,8 +2100,8 @@ _REGISTRY_ROWS = [
     ("carousel", CarouselWidget, "Carousel", [], "primitive",
      ("dashboard-eligible",), ()),
     # [SPEC:CXC-CIC] the CIC console shell + its generalized tab row are NOT
-    # engine-core widgets — they are PROJECT-LOCAL to BSG ([CXC-PROJECT-WIDGETS])
-    # and self-register from ``compose_projects/bsg/widgets/`` when a scene names
+    # engine-core widgets — they are PROJECT-LOCAL to the game project ([CXC-PROJECT-WIDGETS])
+    # and self-register from ``compose_projects/<project>/widgets/`` when a scene names
     # that module in ``widget_modules:``.  Deliberately absent from this table.
 ]
 
@@ -2314,7 +2314,7 @@ if _carousel_desc is not None:
 # so a rotary/Intelligence publish moves the indicator — the same publish/
 # subscribe seam a hosting shell wires.  Attached as ``build`` hooks (the
 # [CXC-ICP-FOUND-B] pluggable-construction seam) since neither has a bespoke
-# ``build_leaf`` branch.  The BSG tokens resolve here via the descriptor aliases.
+# ``build_leaf`` branch.  The game-project tokens resolve here via the descriptor aliases.
 # ---------------------------------------------------------------------------
 
 def _build_segmented_tab_row(spec: dict, wid: str, comp: Composition) -> Widget:

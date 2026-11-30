@@ -48,7 +48,7 @@ only shows what it has actually observed on the bus for its bound device.
 ⛔ FUNCTIONAL PLACEHOLDER STYLING — the card chrome mirrors
 ``auth_event_feed``/``fleet_status``'s scaffold (dark card, titled,
 monospace body); colors are a first pass David restyles to the Colonial
-(BSG) visual language. Draws only against the Canvas contract, so a restyle
+visual language. Draws only against the Canvas contract, so a restyle
 is a draw() change, never a rewire. Redraw discipline: ``request_redraw()``
 with no args, ONLY ([CXC-R-DAMAGE]) — never ``mark_dirty``/``add_full``.
 """

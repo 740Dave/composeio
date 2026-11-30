@@ -7,7 +7,7 @@ value->segments truth table, the multi-glyph layout, the colon handling, the
 bus bindings, and the clock substrate — while the SEGMENT SHAPES come from a
 project SVG whose seven segment groups are named the standard a..g
 ([DEC-SVG-COMPOSITION-SOURCE-OF-TRUTH]).  No project artwork or IP lives here;
-a BSG "seven_segment.svg" is merely one styling instance handed in via ``src``.
+a game "seven_segment.svg" is merely one styling instance handed in via ``src``.
 
 Own-every-pixel ([CXC-R-DP-1]): each glyph is drawn by rendering the SVG's
 seven named segments through the engine's generic

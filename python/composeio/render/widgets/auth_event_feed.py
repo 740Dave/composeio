@@ -27,7 +27,7 @@ superset model for ``info_list``; this widget only draws what lands there).
 
 ⛔ FUNCTIONAL PLACEHOLDER STYLING — the card chrome mirrors info_list's
 scaffold (dark card, titled, monospace body); the three outcome colors are a
-first pass. David restyles to the Colonial (BSG) visual language; this widget
+first pass. David restyles to the Colonial visual language; this widget
 draws only against the Canvas contract so a restyle is a draw() change, never
 a rewire. Redraw discipline: ``request_redraw()`` with no args
 ([CXC-R-DAMAGE]).

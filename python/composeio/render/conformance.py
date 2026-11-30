@@ -390,7 +390,13 @@ def verify_backend(canvas_factory: Callable[[], Canvas],
     """
     sys.path.insert(0, os.path.join(os.path.dirname(__file__),
                                     os.pardir, os.pardir, "scripts"))
-    from pixel_comparison import pixel_equivalency  # noqa: E402
+    try:
+        from pixel_comparison import pixel_equivalency  # noqa: E402
+    except ImportError as exc:
+        raise ImportError(
+            "verify_backend needs python/scripts/pixel_comparison.py and the "
+            "golden images from a ComposeIO source checkout; neither is part "
+            "of the composeio distribution") from exc
 
     import tempfile
     out_dir = out_dir or tempfile.mkdtemp(prefix="cxc_conformance_")

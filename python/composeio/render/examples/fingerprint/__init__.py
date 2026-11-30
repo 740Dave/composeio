@@ -5,7 +5,7 @@ service (``services/fingerprint_service``): enter people, capture up to two
 templates each, cast people to characters in a game module, define the
 character RBAC, and START a game (which fires the roster push).
 
-The visual design is a scaffold — David redoes the look in the Colonial (BSG)
+The visual design is a scaffold — David redoes the look in the Colonial
 UX.  Everything here is FUNCTION + REUSE:
 
 * ``binder.py``  — in-process controller: owns a FingerprintService +

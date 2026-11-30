@@ -25,7 +25,7 @@ gated_capability, location, capabilities, last_seen_age_s}``.
 
 ⛔ FUNCTIONAL PLACEHOLDER STYLING — the card chrome mirrors
 ``auth_event_feed``'s scaffold (dark card, titled, monospace body); the four
-state colors are a first pass. David restyles to the Colonial (BSG) visual
+state colors are a first pass. David restyles to the Colonial visual
 language; this widget draws only against the Canvas contract so a restyle is
 a draw() change, never a rewire. Redraw discipline: ``request_redraw()``
 with no args ([CXC-R-DAMAGE]).

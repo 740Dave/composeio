@@ -1772,7 +1772,14 @@ class GraphViewerWidget(DecisionsTabWidget):
 
     def _ensure_projector(self) -> Any:
         if self._projector is None:
-            from composeio.decision_ops.graph_projection import GraphProjector
+            try:
+                from composeio.decision_ops.graph_projection import GraphProjector
+            except ImportError as exc:
+                raise ImportError(
+                    "the decisions tab's direct graph query needs "
+                    "composeio.decision_ops, which is not part of the composeio "
+                    "distribution; use it from a ComposeIO source checkout"
+                ) from exc
             self._projector = GraphProjector(
                 style_profiles=self._profiles,
                 default_profile=self._default_profile)

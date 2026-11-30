@@ -165,15 +165,16 @@ def project_dir_key(cwd: str) -> str:
 def agent_descriptor_dirs() -> List[str]:
     """Every directory that holds role descriptors, most-local first.
 
-    Today: the repo's `.claude/agents/` and the FactLattice agent pool
-    (`~/factlattice-internal-dev/agents/`, `FACTLATTICE_AGENTS_DIR` overrides).  A
-    missing directory contributes nothing and is not an error — a machine without the
+    Today: the repo's `.claude/agents/` and, when `FACTLATTICE_AGENTS_DIR` names
+    it, the FactLattice agent pool.  There is no built-in default for the pool: a
+    host that has one sets the variable (the per-host overlay can).  A missing
+    directory contributes nothing and is not an error — a machine without the
     FactLattice deployment simply has fewer roles.
     """
     dirs = [os.path.join(repo_root(), ".claude", "agents")]
-    fl = os.environ.get("FACTLATTICE_AGENTS_DIR")
-    dirs.append(os.path.abspath(os.path.expanduser(
-        fl if fl else "~/factlattice-internal-dev/agents")))
+    fl = os.environ.get("FACTLATTICE_AGENTS_DIR", "").strip()
+    if fl:
+        dirs.append(os.path.abspath(os.path.expanduser(fl)))
     extra = os.environ.get("COMPOSEIO_EXTRA_AGENTS_DIRS", "").strip()
     if extra:
         dirs.extend(os.path.abspath(os.path.expanduser(p))

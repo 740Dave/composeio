@@ -65,14 +65,15 @@ class AccountCardWidget(Widget):
     CONSOLIDATION])."""
 
     def __init__(self, widget_id: str, *,
-                 account_id: str = "david740burnett",
+                 account_id: Optional[str] = None,
                  namespace: str = DEFAULT_NAMESPACE,
                  signin_namespace: str = DEFAULT_SIGNIN_NAMESPACE,
                  **kwargs: Any) -> None:
         super().__init__(widget_id, "account_card", **kwargs)
         # [CXC-R-DAMAGE] the card's ambient drop shadow paints past the rect.
         self.paint_overflow = ct.SHADOW_PAINT_OVERFLOW
-        self.account_id = str(account_id)
+        # No account named: the card shows a bare "ACCOUNT" title.
+        self.account_id = str(account_id or "")
         self.namespace = str(namespace or DEFAULT_NAMESPACE)
         self.signin_namespace = str(signin_namespace
                                     or DEFAULT_SIGNIN_NAMESPACE)
@@ -135,7 +136,8 @@ class AccountCardWidget(Widget):
         canvas.set_font(ct.FONT_MONO, ct.LABEL_MONO, "regular")
         hm = canvas.measure_text("Ag")
         base = rect.y + 13.0 + hm.ascent
-        title = f"ACCOUNT · {self.account_id.upper()}"
+        title = (f"ACCOUNT · {self.account_id.upper()}" if self.account_id
+                 else "ACCOUNT")
         ct.draw_tracked(canvas, title, rect.x + PAD, base, ct.TRACK_LABEL,
                         t.ink)
 

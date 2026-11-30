@@ -137,7 +137,7 @@ def register_kind(name: str, handler: Callable[[Any, dict], dict]) -> None:
 
 
 # --- default declarative mapping ------------------------------------------
-# Generic, platform-pure, overridable. NO game/BSG specifics. Keys are the
+# Generic, platform-pure, overridable. NO game specifics. Keys are the
 # SEMANTIC namespaces the adaptor subscribes; each spec names a `kind` engine.
 DEFAULT_MAPPING: dict[str, dict] = {
     "light/on": {"kind": "on"},
