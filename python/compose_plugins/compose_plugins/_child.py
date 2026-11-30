@@ -92,8 +92,9 @@ def main(argv: "list[str] | None" = None) -> int:
     ui_port = None
     extra = appended[:len(appended) - len(template)] if template else appended
     if extra:       # a word before the port tokens that is not a runner option
-        print(f"unknown runner option {extra[0]!r} before the port tokens "
-              f"(the options are {sorted(RUNNER_OPTIONS)})", file=sys.stderr)
+        why = ("ui port not recovered: " if template else "") + \
+            f"unknown runner option {extra[0]!r} before the port tokens"
+        print(f"{why} (the options are {sorted(RUNNER_OPTIONS)})", file=sys.stderr)
         return 2
     if template is not None:
         try:

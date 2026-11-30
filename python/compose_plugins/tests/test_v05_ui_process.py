@@ -351,7 +351,9 @@ def test_CXC_PC_V05_T_UI_PROCESS_P3_tokens_that_do_not_match_fail_start_naming_u
     status = pm.enable(D, operator="op")
     assert status.startswith("failed(") and "ui port not recovered" in status, status
     assert records(probe_env) == [], "the plug-in's start ran although no port was recovered"
-    assert lsof_pids(p, listen=False) == set()
+    # (only this test's own descendants: another process of the machine may reuse the number)
+    mine = {c.pid for c in psutil.Process().children(recursive=True)}
+    assert lsof_pids(p, listen=False) & mine == set()
 
 
 # =========================================================================== #
