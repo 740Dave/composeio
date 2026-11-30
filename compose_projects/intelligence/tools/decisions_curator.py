@@ -45,6 +45,9 @@ sys.path.insert(0, str(REPO_ROOT))
 
 CURATE_NS = "_app/decisions/curate"
 DECISIONS_NS = "self/decisions"
+#: The park tick, in seconds. The curator has no periodic work of its own; the
+#: tick only lets the shared re-assertion helper renew `self/decisions`.
+TICK_S = 1.0
 DEFAULT_CORPUS = "composeux-architect"
 
 # how a corpus id maps to its source decision-graph .lts (the real layout —
@@ -175,6 +178,24 @@ def run(mqtt_url: str, corpus: str, factlattice_root: str,
                        label="decisions projection")
     source_bus.manifest(SRC)
 
+    # [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON] the projection is published only
+    # after a curate operation, so its retained copy would lapse after the
+    # horizon. The shared helper renews the LAST projection this curator
+    # published, unchanged, within H/3; before the first curate there is nothing
+    # of ours to renew and nothing is published. `last` is read and written only
+    # inside the helper's calls, under its lock.
+    reassert = source_bus.RetainedReassert(b, DECISIONS_NS, tick_s=TICK_S, source=SRC)
+    last: Dict[str, Any] = {}
+
+    def _publish_new(pl) -> None:
+        last["pl"] = pl
+        b.publish_state(DECISIONS_NS, pl, source=SRC)
+
+    def renew() -> None:
+        if "pl" in last:
+            reassert.try_resend(
+                lambda: b.publish_state(DECISIONS_NS, last["pl"], source=SRC))
+
     def on_curate(ns: str, value, _old) -> None:
         if ns != CURATE_NS:
             return                       # another `_app/decisions/*` member
@@ -188,7 +209,7 @@ def run(mqtt_url: str, corpus: str, factlattice_root: str,
             pl = curator.reproject(str(intent.get("corpus") or corpus),
                                    anchor or str(intent.get("id") or ""))
             if pl is not None:
-                b.publish_state(DECISIONS_NS, pl, source=SRC)
+                reassert.send(lambda: _publish_new(pl))   # a NEW value of our own
 
     b.subscribe_pattern("_app/decisions/*", on_curate)
     sys.stderr.write(f"[decisions_curator] listening {CURATE_NS}\n")
@@ -196,7 +217,7 @@ def run(mqtt_url: str, corpus: str, factlattice_root: str,
         # bounded run, for a test harness — the ONLY caller that passes _loops
         time.sleep(0.5 * _loops)
         return 0
-    source_bus.park(stop)
+    source_bus.park(stop, poll_s=TICK_S, on_tick=renew)
     return 0
 
 

@@ -24,7 +24,10 @@ THE WIRE  (both, on sibling namespaces)
 ---------------------------------------
     <subject>/at   target absolute Unix timestamp, uint32 seconds.  RETAINED,
                    published once per schedule, not per tick.  The authoritative,
-                   durable fact.
+                   durable fact.  While the service runs it re-sends the
+                   unchanged value once per third of the retained expiry horizon
+                   (the shared `source_bus.RetainedReassert`), so a countdown more
+                   than one horizon away does not go blank on the broker.
     <subject>/in   remaining SIGNED whole seconds.  Derived, republished every
                    tick, declares a PERIODIC cadence so a receiver can tell when
                    the deriver stopped.
@@ -60,6 +63,7 @@ import logging
 import time
 from typing import Any
 
+from composeio import source_bus
 from composeio.bus_clock import BusClock, shared_clock
 from composeio.namespace import Scope
 from composeio.transport import BusMessage
@@ -163,6 +167,17 @@ class CountdownService:
         self._bus = bus
         self._clock = clock if clock is not None else shared_clock()
         self.active: dict[str, Countdown] = {}
+        #: `/at` namespace -> the shared re-assertion helper for it, for the
+        #: schedules THIS service published ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]).
+        #: Kept per namespace and reused across re-schedules of a subject: the
+        #: helper observes the namespace for the life of the bus, so one per
+        #: subject rather than one per schedule.
+        self._reasserts: dict[str, source_bus.RetainedReassert] = {}
+        #: Subjects whose `/at` this service published and still renews. An
+        #: ADOPTED schedule (another writer's `/at`) is never in it: its value is
+        #: that writer's to renew, and re-sending it here would be inventing a
+        #: publish this service never made.
+        self._renewing: set[str] = set()
         self._clock.attach(self._tick, interval=COUNTDOWN_INTERVAL_S)
         # Adopt schedules published by ANYONE, so an app that simply publishes
         # `<subject>/at` gets a countdown without importing this module. That is
@@ -193,14 +208,22 @@ class CountdownService:
         self._claim(subject)
 
         cd = Countdown(subject, at_unix, linger_s, at_age_s)
+        # OWNED from here on, BEFORE the re-assertion helper subscribes `/at`:
+        # the broker answers that subscribe with whatever copy it holds, possibly
+        # another writer's older schedule, and a retained delivery must never
+        # override the value this call is about to publish (`_on_bus_message`).
         self.active[subject] = cd
+        self._renewing.add(subject)
         self._declare_namespaces(cd)
 
         # `/at` FIRST, then `/in`. A subscriber that sees the derived value
         # before the fact it derives from has a moment where it cannot check the
         # arithmetic, and on a retained bus that moment survives a restart.
-        self._bus.publish_state(cd.at_namespace, int(at_unix),
-                                source="countdown")
+        # A NEW value of our own, through the re-assertion helper, so the
+        # retained copy is renewed within the horizon while this service runs.
+        self._reassert_for(cd.at_namespace).send(
+            lambda: self._bus.publish_state(cd.at_namespace, int(at_unix),
+                                            source="countdown"))
         self._publish_remaining(cd, now)
         return cd
 
@@ -224,6 +247,7 @@ class CountdownService:
             # Idempotent: a scene tearing down defensively must not have to know
             # whether it ever scheduled.
             return False
+        self._renewing.discard(subject)
         self._bus.publish_state(f"{subject}/{AT_SUFFIX}", None,
                                 source="countdown")
         self._bus.publish_state(f"{subject}/{IN_SUFFIX}", None,
@@ -235,6 +259,7 @@ class CountdownService:
     # --- the deriver ------------------------------------------------------ #
 
     def _tick(self, now: float) -> None:
+        self._renew_targets()
         for subject in list(self.active):
             cd = self.active.get(subject)
             if cd is None:
@@ -248,6 +273,30 @@ class CountdownService:
                 self._retire(cd)
                 continue
             self._publish_remaining(cd, now)
+
+    def _reassert_for(self, ns: str) -> source_bus.RetainedReassert:
+        helper = self._reasserts.get(ns)
+        if helper is None:
+            helper = source_bus.RetainedReassert(
+                self._bus, ns, tick_s=COUNTDOWN_INTERVAL_S, source="countdown")
+            self._reasserts[ns] = helper
+        return helper
+
+    def _renew_targets(self) -> None:
+        """Re-send each `/at` this service published, unchanged, when the shared
+        helper says it is due ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]). The
+        helper declines while another writer's value is the current one."""
+        for subject in list(self._renewing):
+            cd = self.active.get(subject)
+            if cd is None:
+                self._renewing.discard(subject)
+                continue
+            helper = self._reasserts.get(cd.at_namespace)
+            if helper is None:
+                continue
+            helper.try_resend(
+                lambda cd=cd: self._bus.publish_state(
+                    cd.at_namespace, int(cd.at_unix), source="countdown"))
 
     def _publish_remaining(self, cd: Countdown, now: float) -> None:
         remaining = cd.remaining(now)
@@ -268,6 +317,7 @@ class CountdownService:
         dead — a false alarm produced by orderly completion.
         """
         self._bus.publish_state(cd.in_namespace, None, source="countdown")
+        self._renewing.discard(cd.subject)
         self.active.pop(cd.subject, None)
         self._release(cd.subject)
 
@@ -287,8 +337,19 @@ class CountdownService:
         if msg.source == "countdown":
             return                      # our own publish — the loop guard
         subject = msg.namespace[: -(len(AT_SUFFIX) + 1)]
+        if subject in self._renewing:
+            if getattr(msg, "retained", False):
+                # A RETAINED delivery is an old copy the broker held, not a new
+                # write, and it never overrides a schedule this service
+                # published: the subscribe the re-assertion helper makes can
+                # hand back another writer's earlier `/at`.
+                return
+            # A LIVE write by another writer: it is the schedule now. Adopt it
+            # (below) and stop renewing our superseded value.
+            self._renewing.discard(subject)
         if msg.value is None:
             if subject in self.active:
+                self._renewing.discard(subject)
                 self.active.pop(subject, None)
                 self._release(subject)
             return
