@@ -757,6 +757,10 @@ class RenderApp:
                     _fresh["timeout"] = float(ns_def["timeout"])
                 if ns_def.get("quiet_by_construction"):
                     _fresh["quiet_by_construction"] = True
+                if "hold" in ns_def:
+                    # worthless once stale: dropped, not held, while a
+                    # transport is disconnected (`Namespace.hold`)
+                    _fresh["hold"] = bool(ns_def["hold"])
                 if _fresh:
                     # register_namespace honours a RE-declaration of the
                     # freshness contract; ensure_namespace does not carry it.

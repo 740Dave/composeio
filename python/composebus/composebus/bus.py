@@ -256,12 +256,22 @@ class ComposeIOBus:
         # The engines are `json` deliberately: `_bus/time` carries a uint32 and
         # `_bus/heartbeat` a small dict, and a `binary` engine handed either one
         # raises inside a Tk callback and aborts the process.
+        #
+        # Both declare `hold=False`: each tick is worthless once the next one
+        # is due, and a tick a transport held through a link drop and flushed
+        # on reconnect would be aged from its ARRIVAL by every receiver
+        # ([CXC-FRESH-MONOTONIC]) — a beat for a node removed during the drop
+        # would make it read alive for three more intervals. The bus stamps the
+        # declaration onto each message (`_send_message`); the transports drop
+        # such a message while disconnected instead of queueing it.
         self.register_namespace(
             "_bus/time", "json", scope=Scope.GLOBAL,
-            label="Bus Time", refresh_interval=BUS_TIME_INTERVAL_S)
+            label="Bus Time", refresh_interval=BUS_TIME_INTERVAL_S,
+            hold=False)
         self.register_namespace(
             "_bus/heartbeat", "json", scope=Scope.GLOBAL,
-            label="Bus Heartbeat", refresh_interval=BUS_HEARTBEAT_INTERVAL_S)
+            label="Bus Heartbeat", refresh_interval=BUS_HEARTBEAT_INTERVAL_S,
+            hold=False)
 
         self._clock: "BusClock | None" = None
         # NOTE: the `_bus/time` cadence bookkeeping (`clock_interval`) now lives
@@ -713,16 +723,27 @@ class ComposeIOBus:
         refresh_interval: float | None = None,
         timeout: float | None = None,
         quiet_by_construction: bool = False,
+        hold: bool | None = None,
     ) -> Namespace:
         """Register a namespace on the bus. Creates state engine from config.
 
         `refresh_interval` / `timeout` / `quiet_by_construction` are [D4]'s
         declared freshness contract; see `Namespace.staleness_timeout`.
+        `hold=False` declares the namespace's messages worthless once stale, so
+        a transport drops them while disconnected instead of holding them; see
+        `Namespace.hold`. None = not declared here (True for a new namespace;
+        unchanged on a re-registration).
         """
         if name in self._namespaces:
             ns = self._namespaces[name]
             if label and not ns.label:
                 ns.label = label  # Update label if not already set
+            if hold is not None and bool(hold) != ns.hold:
+                if not hold and ns.quiet_by_construction:
+                    raise ValueError(
+                        f"namespace {name!r} is quiet_by_construction; "
+                        f"hold=False is for periodic namespaces")
+                ns.hold = bool(hold)
             # A RE-DECLARATION of the freshness contract is honoured, because
             # this is the one path an app has to declare a cadence on an
             # infrastructure namespace the bus registered for itself — which is
@@ -745,6 +766,7 @@ class ComposeIOBus:
             access_publish=access_publish, access_subscribe=access_subscribe,
             refresh_interval=refresh_interval, timeout=timeout,
             quiet_by_construction=quiet_by_construction,
+            hold=True if hold is None else bool(hold),
             # THE BUS'S monotonic clock, not the namespace's own default: every
             # age on this bus must be measured against ONE clock, or two
             # namespaces in the same freshness class could disagree about how
@@ -1441,7 +1463,16 @@ class ComposeIOBus:
         MULTI-ATTACH: every connector of the routed scope-class receives the
         message. `_remember_emitted` runs ONCE before the external group (its
         fingerprint is the message, not the connector), which is why a single
-        echo is suppressed across all of them ([CXC-PS-NO-SELF-ECHO])."""
+        echo is suppressed across all of them ([CXC-PS-NO-SELF-ECHO]).
+
+        THE DO-NOT-HOLD MARK is resolved HERE, once, from the namespace's
+        declaration: a namespace declared `hold=False` stamps `message.hold =
+        False`, and every transport with a hold queue drops such a message
+        while disconnected. A publisher's own `hold=False` on one message is
+        kept; a declaration never turns it back on."""
+        ns = self._namespaces.get(message.namespace)
+        if ns is not None and not ns.hold:
+            message.hold = False
         # Always deliver locally
         for connector in self._local_connectors:
             connector.send(message)

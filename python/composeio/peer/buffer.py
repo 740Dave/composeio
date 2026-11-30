@@ -42,6 +42,13 @@ class ReplayBuffer:
                 if not dropped:
                     break
 
+    def drop_unheld(self) -> None:
+        """Count a `hold=False` frame dropped instead of buffered
+        (`BusMessage.hold`): a periodic message worthless once stale is never
+        replayed after an outage, and the drop shows in `dropped`."""
+        with self._lock:
+            self.dropped += 1
+
     def _drop_oldest_noncritical(self) -> bool:
         for i, f in enumerate(self._q):
             if f.get("ch") not in (CH_CRIT, CH_ACK):

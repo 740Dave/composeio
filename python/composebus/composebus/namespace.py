@@ -88,6 +88,7 @@ class Namespace:
         timeout: float | None = None,
         quiet_by_construction: bool = False,
         clock: Callable[[], float] | None = None,
+        hold: bool = True,
     ):
         # THE RECEIVER'S CLOCK IS MONOTONIC AND INJECTABLE  [D4].
         #
@@ -145,9 +146,31 @@ class Namespace:
         if timeout is not None and timeout <= 0:
             raise ValueError(
                 f"namespace {name!r}: timeout must be > 0 (got {timeout!r})")
+        # HOLD — may a transport hold this namespace's messages while its link
+        # is down, and flush them on reconnect?  True (the default) for every
+        # namespace whose message is still worth delivering late.  `hold=False`
+        # declares the opposite: a PERIODIC message that is worthless once
+        # stale (`_bus/heartbeat`, `_bus/time`).  A receiver ages a message
+        # from its ARRIVAL ([CXC-FRESH-MONOTONIC]), so a beat held through a
+        # drop and flushed on reconnect is judged brand new, and a node removed
+        # during the drop reads alive for up to three more intervals.  The bus
+        # stamps this onto every outgoing `BusMessage.hold`; the transport
+        # drops such a message instead of queueing it.  DECLARED, not coded:
+        # no transport knows which namespaces these are.
+        #
+        # Refused on a quiet-by-construction namespace: a change-only publisher
+        # has no next message to replace the one dropped, so not holding it
+        # would lose a change outright rather than skip a stale repeat.
+        if not hold and quiet_by_construction:
+            raise ValueError(
+                f"namespace {name!r} declares hold=False AND "
+                f"quiet_by_construction=True. A change-only publisher sends no "
+                f"next message to replace a dropped one, so not holding it "
+                f"loses the change. hold=False is for periodic namespaces.")
         self.refresh_interval = refresh_interval
         self._timeout = timeout
         self.quiet_by_construction = quiet_by_construction
+        self.hold = bool(hold)
 
         self.name = name
         self.label = label  # DP-CIO-2: human-readable display name (machine contract vs human contract)
@@ -341,7 +364,8 @@ class Namespace:
         """
         probe = Namespace(self.name, self.state_engine,
                           refresh_interval=refresh_interval, timeout=timeout,
-                          quiet_by_construction=quiet_by_construction)
+                          quiet_by_construction=quiet_by_construction,
+                          hold=self.hold)
         self.refresh_interval = probe.refresh_interval
         self._timeout = probe._timeout
         self.quiet_by_construction = probe.quiet_by_construction
@@ -506,4 +530,6 @@ class Namespace:
         freshness = self.freshness_to_dict()
         if freshness is not None:
             d["freshness"] = freshness
+        if not self.hold:
+            d["hold"] = False
         return d

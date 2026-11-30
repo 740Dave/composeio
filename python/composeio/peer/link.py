@@ -113,10 +113,15 @@ class PeerLink(Transport):
             fr["ch"] = F.CH_WRITE
         with self._send_lock:
             if self._connected and self._conn is not None:
-                if not self._conn.send(fr):
-                    self._buffer.add(fr)
+                if self._conn.send(fr):
+                    return
+            # Link down (or the send failed): buffer for replay
+            # ([BPR-LINK-DOWN]) UNLESS the message is marked do-not-hold
+            # (`BusMessage.hold`), which is dropped and counted instead.
+            if msg.hold:
+                self._buffer.add(fr)
             else:
-                self._buffer.add(fr)  # link-down buffering ([BPR-LINK-DOWN])
+                self._buffer.drop_unheld()
 
     def subscribe(self, namespace: str, callback) -> None:
         self._subscribers.setdefault(namespace, []).append(callback)

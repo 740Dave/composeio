@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- A heartbeat or `_bus/time` tick made while the MQTT link was down was held in the pending queue and sent on
+  reconnect, where receivers took it as new; a node removed during the drop read alive for up to 3 more intervals.
+  `MQTTTransport` and the peer link now drop a message marked do-not-hold (`BusMessage.hold = False`, declared by
+  composebus 0.1.3 on those two namespaces) while disconnected and count it (`health()["pending_dropped"]`,
+  `ReplayBuffer.dropped`); other messages are still held and flushed in order. A namespace can declare the same in YAML
+  with `freshness: {hold: false}` (or `hold: false` in a scene's namespace entry).
+
 ### Dependencies
 
 - composeio now requires `composebus==0.1.3` (was 0.1.2). A minor, additive kernel change: `ComposeIOBus` gains

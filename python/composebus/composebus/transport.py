@@ -466,6 +466,20 @@ class BusMessage:
     #: undatable value as fresh, which is the precise lie retain must not tell.
     age_s: float | None = 0.0
 
+    # --- SEND-SIDE DELIVERY HINT. Not serialised; see `to_json`. ------------
+    #: False = DO NOT HOLD: a transport that would otherwise hold this message
+    #: in a queue while its link is down (MQTT's pre-connect `_pending`, the
+    #: peer link's replay buffer) DROPS it instead, and counts the drop. For a
+    #: periodic message that is worthless once stale: a liveness beat or a
+    #: `_bus/time` tick flushed late is not late news, it is a FALSE one,
+    #: because a receiver ages a message from its ARRIVAL ([CXC-FRESH-MONOTONIC]).
+    #: The next tick replaces it. Set by the bus from the namespace's declared
+    #: `hold` (`Namespace.hold`), so a transport needs to know nothing about
+    #: namespaces or heartbeats; a publisher may also set it on one message.
+    #: Like the receive-side annotations above it describes delivery, not
+    #: content, so it never travels on the wire.
+    hold: bool = True
+
     def to_json(self) -> dict:
         """Serialize to JSON-compatible dict (MQTT/local/simulator transport).
 
@@ -527,7 +541,18 @@ class BusMessage:
 
 
 class Transport(ABC):
-    """Abstract transport binding."""
+    """Abstract transport binding.
+
+    THE DO-NOT-HOLD MARK ([BLOCK-TRANSPORT-MQTT], spec 49). A transport that
+    keeps a hold or pending queue for messages sent while its link is down MUST
+    honour `BusMessage.hold`: a message with `hold=False` is DROPPED, not
+    queued, while the link is down, and the drop is counted in the transport's
+    existing drop/health counter where it has one. An ordinary message
+    (`hold=True`, the default) is held and flushed exactly as before. The mark
+    is generic: a transport never asks WHY a message is not to be held, and
+    carries no heartbeat- or time-specific logic. A transport with no queue
+    has nothing to honour.
+    """
 
     @abstractmethod
     def send(self, message: BusMessage):

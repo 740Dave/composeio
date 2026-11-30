@@ -261,7 +261,7 @@ Five default plug-ins installed by ComposeIOBus.__init__ through each module's i
 - ships-in: composebus 0.1.2 (LivenessPlugin, name liveness, version 1.0.0)
 - config: none (cadence comes from the _bus/heartbeat namespace declaration)
 - maturity: built-tested
-- evidence: python/composebus/tests/test_liveness_d1_d2_bringup.py 2 passed; python/tests/test_composeserver_default_sheds.py 21 passed; python/tests/test_freshness_receiver.py 18 passed. Live 2026-11-30: observed on the broker from intelligence-console and compose-launch-bar. Proxy beats (0.1.3, unreleased): python/composebus/tests/test_default_plugins_and_proxy_beats.py 13 passed on 2026-11-30, with planted faults (proxy src set to the bus id; time installed on a client bus) each turning 2 tests red.
+- evidence: python/composebus/tests/test_liveness_d1_d2_bringup.py 2 passed; python/tests/test_composeserver_default_sheds.py 21 passed; python/tests/test_freshness_receiver.py 18 passed. Live 2026-11-30: observed on the broker from intelligence-console and compose-launch-bar. Proxy beats (0.1.3, unreleased): python/composebus/tests/test_default_plugins_and_proxy_beats.py 13 passed on 2026-11-30, with planted faults (proxy src set to the bus id; time installed on a client bus) each turning 2 tests red. Across an MQTT drop and reconnect (do-not-hold, 2026-11-30): python/tests/test_composebus_proxy_beats_survive_reconnect.py 7 passed, including test_2_3 (a node removed during the drop reads silent 3 intervals after its last pre-removal beat), which was a strict xfail before the fix and fails again with the transport's honouring disabled.
 - source: python/composebus/composebus/plugins/liveness.py
 - spec: CXC-CS-LIVENESS-FRESHNESS-SPLIT, CXC-CBK-LIVENESS-ORACLE-HOOK, CXC-CS-DEFAULT-PLUGINS (status: proposed, disagrees with the code, see BLOCKFIND-SPEC-VS-CODE-VERSIONS-PORTS)
 - depends-on-blocks: BLOCK-BUS-CLOCK, BLOCK-FRESHNESS-RECEIVER, BLOCK-NAMESPACE, BLOCK-PLUGIN-CONTRACT
@@ -269,6 +269,7 @@ Five default plug-ins installed by ComposeIOBus.__init__ through each module's i
 - depends-on: [BLOCK-BUS-CLOCK], [BLOCK-FRESHNESS-RECEIVER], [BLOCK-NAMESPACE], [BLOCK-PLUGIN-CONTRACT]
 - see-also: [CXC-CS-LIVENESS-FRESHNESS-SPLIT], [CXC-CBK-LIVENESS-ORACLE-HOOK], [CXC-CS-DEFAULT-PLUGINS], [BLOCKFIND-HEARTBEAT-FORMS]
 - part-of: [BLOCK-CATALOG]
+- do-not-hold: composebus 0.1.3 (unreleased): the _bus/heartbeat namespace is declared hold=False at bus construction, so every beat (native and proxy) is stamped BusMessage.hold = False and a transport with a hold queue drops it while disconnected instead of flushing it on reconnect. A flushed beat was aged from its arrival (CXC-FRESH-MONOTONIC), so a node removed with stop_beat_for during a drop read alive for up to 3 more intervals. Receiver-side ageing is unchanged. After a reconnect the next tick beats for every registered node.
 
 #### [BLOCK-BUS-TIME] Bus time kernel plug-in
 
@@ -289,6 +290,7 @@ Five default plug-ins installed by ComposeIOBus.__init__ through each module's i
 - depends-on: [BLOCK-BUS-CLOCK], [BLOCK-NAMESPACE], [BLOCK-PLUGIN-CONTRACT]
 - see-also: [CXC-CS-DEFAULT-PLUGINS], [BLOCKFIND-TIME-PLUGIN-VS-TIME-SERVICE], [BLOCKFIND-BUS-TIME-MULTIPLE-PUBLISHERS]
 - part-of: [BLOCK-CATALOG]
+- do-not-hold: composebus 0.1.3 (unreleased): the _bus/time namespace is declared hold=False, so a tick made while a transport is disconnected is dropped (and counted) rather than flushed late on reconnect; the next tick replaces it. Tested by python/tests/test_transport_mqtt_do_not_hold.py.
 
 #### [BLOCK-BUS-DISCOVERY] Bus discovery kernel plug-in
 
@@ -573,6 +575,7 @@ Spec coverage: DP-CIO-4 (.smd); CXC-THROTTLE-PERCENT-BANDS is cited for percent;
 - bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
 - see-also: [SPEC:CXC-COMPOSEBUS-KERNEL]
 - part-of: [BLOCK-CATALOG]
+- do-not-hold: composebus 0.1.3 (unreleased): BusMessage carries a send-side delivery hint, hold (default True, never serialised). Contract, in the Transport docstring: a transport with a hold or pending queue for a down link DROPS a hold=False message instead of queueing it and counts the drop in its existing drop/health counter; an ordinary message is held as before; no transport carries heartbeat- or namespace-specific logic. The bus stamps hold=False in _send_message from the namespace declaration (Namespace.hold; YAML freshness block key hold). Honoured today by MQTTTransport (_pending, counted in pending_dropped) and PeerLink (ReplayBuffer, counted in dropped).
 
 #### [BLOCK-TRANSPORT-CONTRACT] Transport contract knobs
 
@@ -647,7 +650,7 @@ Reusable library modules in the composeio package (composeio 0.1.0): the transpo
 - ships-in: composeio 0.1.0
 - config: connector keys of BLOCK-TRANSPORT-REGISTRY; env COMPOSEUX_MQTT_BROKER read by callers
 - maturity: built-tested
-- evidence: python/tests/test_transport_mqtt_pending.py 18, python/tests/test_transport_mqtt_reconnect.py 17, python/tests/test_transport_mqtt_retain.py 25, python/tests/test_transport_mqtt_retained_replay.py 24, python/tests/test_paho2_and_bus_client_backoff.py 45, python/tests/test_paho_network_loop_survives.py 31, python/tests/test_mqtt5_negotiation.py 14, python/tests/render/test_no_raw_paho_outside_transport.py 28 passed.
+- evidence: python/tests/test_transport_mqtt_pending.py 18, python/tests/test_transport_mqtt_reconnect.py 17, python/tests/test_transport_mqtt_retain.py 25, python/tests/test_transport_mqtt_retained_replay.py 24, python/tests/test_paho2_and_bus_client_backoff.py 45, python/tests/test_paho_network_loop_survives.py 31, python/tests/test_mqtt5_negotiation.py 14, python/tests/render/test_no_raw_paho_outside_transport.py 28 passed. Do-not-hold mark, 2026-11-30: python/tests/test_transport_mqtt_do_not_hold.py 9 passed and python/tests/test_composebus_proxy_beats_survive_reconnect.py 7 passed (test_2_3 was a strict xfail before the fix); planted fault (send() honouring disabled) turned 10 of those 16 red, test_2_3 with its original message (agent-b dated 8.0 s old by the flush at 22 s).
 - source: python/composeio/transport_mqtt.py
 - spec: spec/01 .smd; CXC-SOURCES-ON-BUS and its CXC-SOB-* nodes
 - depends-on-blocks: BLOCK-TRANSPORT-WAIST, BLOCK-BUS-CLIENT
@@ -655,6 +658,7 @@ Reusable library modules in the composeio package (composeio 0.1.0): the transpo
 - depends-on: [BLOCK-TRANSPORT-WAIST], [BLOCK-BUS-CLIENT]
 - see-also: [SPEC:CXC-SOURCES-ON-BUS], [CAP-BUS-PATTERN-SUB]
 - part-of: [BLOCK-CATALOG]
+- do-not-hold: composeio Unreleased (with composebus 0.1.3): while the link is down (before start, before the first CONNACK, or after a drop) send() DROPS a message whose BusMessage.hold is False instead of appending it to _pending, and counts it in health()["pending_dropped"] (reset by the next connect, like a cap overflow). An ordinary message (hold True, the default) is held and flushed in order exactly as before. The transport carries no heartbeat- or namespace-specific logic: the bus stamps hold from the namespace declaration (Namespace.hold), and today _bus/heartbeat and _bus/time declare hold False. The flush logs a WARNING only for a real cap overflow; the designed drops are one INFO count. Consequence to know: the prompt _bus/time and _bus/heartbeat emitted at start before the first CONNACK are now dropped (DEC-CONSOLE-MQTT-STARTUP-RACE held them); the next tick (1 s / 5 s) replaces them.
 
 #### [BLOCK-TRANSPORT-CAN] CAN transport
 
@@ -1293,6 +1297,7 @@ Blocks that carry the bus across a medium or into another system.
 - bus-identity: n/a (NOT ASSESSED: constructor-argument library; the inventory does not record a peer identity)
 - depends-on: [BLOCK-TRANSPORT-CONTRACT], [BLOCK-TRANSPORT-WAIST], [BLOCK-TRANSPORT-REPLAY]
 - part-of: [BLOCK-CATALOG]
+- do-not-hold: composeio Unreleased: PeerLink.send honours BusMessage.hold. While the link is down (or a send fails) a hold=False message is dropped and counted in ReplayBuffer.dropped instead of being buffered for replay; ordinary frames are buffered and replayed as before. Tested by python/tests/test_transport_mqtt_do_not_hold.py::test_the_peer_link_drops_and_counts_a_do_not_hold_message_while_down.
 
 #### [BLOCK-PEER-CANBRIDGE] Peer-shaped CAN bridge transport
 

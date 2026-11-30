@@ -14,6 +14,12 @@ Minor, additive: two options on existing kernel plug-ins. A bus built without ei
   envelope `src` and `val.node` both `node_id`, `val.interval_s` the declared cadence, `val.uptime_s` since
   `started_at`). `bus.stop_beat_for(node_id)` stops it; receivers then mark the node silent after 3 intervals.
   `bus.publish_heartbeat(node=...)` sends one beat for a given id. `beat_for` refuses the bus's own id.
+- Do-not-hold mark. `BusMessage.hold` (default `True`, not serialised) and the namespace declaration
+  `register_namespace(..., hold=False)` / `Namespace.hold` mark a periodic message that is worthless once stale. The bus
+  stamps the declaration onto each outgoing message, and a transport with a hold queue drops such a message while its
+  link is down instead of flushing it late. `_bus/heartbeat` and `_bus/time` now declare `hold=False`: a heartbeat held
+  through a link drop was aged from its arrival, so a node removed with `stop_beat_for` during the drop read alive for up
+  to 3 more intervals. `hold=False` is refused on a `quiet_by_construction` namespace.
 
 ## 0.1.2
 

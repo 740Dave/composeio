@@ -335,6 +335,11 @@ def _apply_app_config(bus: ComposeIOBus, config: dict):
         #       freshness: {quiet_by_construction: true}
         #     - name: slow/thing
         #       freshness: {refresh_interval: 5.0, timeout: 60.0}
+        #     - name: rig/beat
+        #       freshness: {refresh_interval: 2.0, hold: false}
+        #
+        # `hold: false` = worthless once stale: a transport drops the message
+        # while disconnected instead of flushing it late (`Namespace.hold`).
         #
         # THE CLASS FORM NOW SHIPS TOO — see `freshness_classes:` below. It was
         # deferred here on the reading that David offered it as a FALLBACK ("or
@@ -358,6 +363,7 @@ def _apply_app_config(bus: ComposeIOBus, config: dict):
             refresh_interval=freshness.get("refresh_interval"),
             timeout=freshness.get("timeout"),
             quiet_by_construction=bool(freshness.get("quiet_by_construction")),
+            hold=(bool(freshness["hold"]) if "hold" in freshness else None),
         )
 
     # [D4] FRESHNESS CLASSES — a NAMED group that must ALL be fresh together.

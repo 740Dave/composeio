@@ -2,9 +2,19 @@
 
 THE CLAIM UNDER TEST. "beat_for state lives in the liveness engine inside the
 bus process, independent of the transport; the bus clock keeps ticking through
-a drop, so after reconnect the next tick beats for every registered node. While
+a drop, so after reconnect the next tick beats for every registered node."
+
+THE CLAIM'S SECOND HALF WAS WRONG, AND (2)+(3) SHOWED IT. It went on: "While
 disconnected, the MQTT transport holds outgoing messages in its bounded queue,
-so held beats may flush on reconnect, which is harmless."
+so held beats may flush on reconnect, which is harmless." It is not harmless:
+the receiver ages a beat from its ARRIVAL ([CXC-FRESH-MONOTONIC]), so a flushed
+beat for a node removed during the drop made it read alive for three more
+intervals (test_2_3, a strict xfail until the fix). The fix is the generic
+do-not-hold mark: `_bus/heartbeat` and `_bus/time` declare `hold=False`, the bus
+stamps it onto `BusMessage.hold`, and the transport DROPS such a message while
+disconnected (counted in `pending_dropped`) instead of holding it. (1)+(4) and
+(3) below now assert that: beats keep being CREATED through a drop, none is
+held or flushed, and the first tick after reconnect beats for every node.
 
 THE RIG. No broker. Two buses, each with a real `MQTTTransport` whose paho
 client is a fake (the repo's transport tests fake paho at the same boundary):
@@ -238,8 +248,12 @@ def test_1_4_a_b_c_and_the_hub_beat_fresh_after_a_drop_and_reconnect(wall_marked
     # (4) the hub's own beat rode every tick through the drop: 1 prompt + 7 ticks.
     hub_created = _beat_ts_at_creation(r.hub, "hub")
     assert len(hub_created) == 1 + 7
-    # and every one of them reached the wire, the held ones on reconnect.
-    assert sorted(p["seq"] for p, _ in r.beats("hub")) == sorted(hub_created)
+    # Only the 4 created while LINKED reached the wire (prompt, 5 s, 10 s,
+    # 35 s); the 4 created during the drop were dropped, not held and flushed.
+    on_wire = sorted(p["seq"] for p, _ in r.beats("hub"))
+    assert len(on_wire) == 4 and set(on_wire) <= set(hub_created)
+    assert r.beats(delivered_after=31.0) == r.beats(delivered_after=34.0), \
+        "a beat was flushed at the 32 s reconnect"
 
 
 def test_NEGATIVE_planted_fault_a_drop_that_clears_the_registered_set_fails_1(
@@ -261,20 +275,26 @@ def test_NEGATIVE_planted_fault_a_drop_that_clears_the_registered_set_fails_1(
 
 def test_1_4_the_real_process_clock_keeps_ticking_through_a_drop():
     """The real shared BusClock, at a 50 ms cadence: beats keep being CREATED
-    while the link is down (they land in the held queue), and go out after."""
+    while the link is down (dropped, not held: `hold=False`), and go out after."""
     r = Rig(real_clock=True, cadence=0.05)
     try:
         r.hub.beat_for("agent-a")
         r.drop()
-        held_before = len(r.hub_t._pending)
+        dropped_before = r.hub_t._pending_dropped
         # 10 s, not 2: the shared clock thread re-reads its period only after
         # each wait, so if an earlier rig (5 s cadence) set it, the first tick
         # at 50 ms can be up to one 5 s wait away. Typical runtime is ~0.3 s.
         deadline = time.time() + 10.0
-        while time.time() < deadline and len(r.hub_t._pending) < held_before + 6:
+        while (time.time() < deadline
+               and r.hub_t._pending_dropped < dropped_before + 6):
             time.sleep(0.01)
-        held = [m.value["node"] for m in r.hub_t._pending]
-        assert held.count("hub") >= 3 and held.count("agent-a") >= 3, held
+        created_down = [m.value["node"] for m in r.hub.message_log
+                        if m.namespace == "_bus/heartbeat"
+                        and not m.hold][-6:]
+        assert created_down.count("hub") >= 3, created_down
+        assert created_down.count("agent-a") >= 3, created_down
+        assert r.hub_t._pending_dropped >= dropped_before + 6
+        assert r.hub_t._pending == [], "a do-not-hold beat was held"
         r.reconnect()
         assert r.hub_t._pending == []
         n = len(r.beats("agent-a"))
@@ -322,17 +342,13 @@ def test_2_no_beat_for_a_removed_node_is_created_after_its_removal(rig):
         assert any(p["ts"] > r.removed_wall for p, _ in r.beats(n))
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "DEFECT: a beat held during the drop is flushed on reconnect and the "
-    "HeartbeatReceiver stamps it with its RECEIPT time (it never reads `ts`), "
-    "so a node removed during the drop is judged alive again for a full "
-    "3 intervals after the reconnect"))
 def test_2_3_a_removed_node_is_silent_3_intervals_after_its_last_pre_removal_beat(rig):
     r = rig
     last = _remove_b_during_a_short_drop(r)
-    # rx heard B's 10 s beat before the drop, then the held 15 s beat in the
-    # flush at 22 s. B's last beat was CREATED at 15 s, so from 30 s on it
-    # must read silent, and the age the receiver reports must count from 15 s.
+    # rx heard B's 10 s beat before the drop. B's last beat was CREATED at
+    # 15 s, during the drop; it was a do-not-hold message, so it was dropped
+    # rather than flushed at the 22 s reconnect. From 30 s on B must read
+    # silent. (Before the fix the flush at 22 s made rx date it 8 s old here.)
     r.at(last + SILENT_AFTER)
     age = r.rx._heartbeat_rx.age("agent-b")
     assert not r.alive("agent-b"), (
@@ -343,9 +359,9 @@ def test_2_3_a_removed_node_is_silent_3_intervals_after_its_last_pre_removal_bea
 
 
 # --------------------------------------------------------------------------- #
-# (3) held beats keep their creation ts; the queue bound holds on a long drop
+# (3) beats are not held through a drop; the queue holds none on a long drop
 # --------------------------------------------------------------------------- #
-def test_3_flushed_beats_carry_the_ts_they_were_created_with(rig):
+def test_3_beats_made_during_a_drop_are_dropped_counted_and_never_flushed(rig):
     r = rig
     for n in NODES:
         r.hub.beat_for(n)
@@ -353,24 +369,21 @@ def test_3_flushed_beats_carry_the_ts_they_were_created_with(rig):
     r.drop()
     r.tick(15.0)
     r.tick(20.0)
-    held = list(r.hub_t._pending)
-    assert len(held) == 2 * 4
-    time.sleep(0.002)
-    reconnect_wall = time.time()
+    assert r.hub_t._pending == [], "a do-not-hold beat was held"
+    assert r.hub_t.health()["pending_dropped"] == 2 * 4
     r.at(22.0)
     r.reconnect()
-    flushed = {(p["src"], p["seq"]): p["ts"]
-               for p, at in r.beats(delivered_after=21.0)}
-    for m in held:
-        assert flushed[(m.source, m.sequence)] == m.timestamp
-        assert m.timestamp < reconnect_wall
+    assert r.beats(delivered_after=21.0) == [], "a beat was flushed on reconnect"
+    r.tick(25.0)
+    assert len(r.beats(delivered_after=24.0)) == 4     # the next tick beats all
+    # every beat that DID reach the wire carries the ts it was created with
     for n in (*NODES, "hub"):
         created = _beat_ts_at_creation(r.hub, n)
         for p, _ in r.beats(n):
             assert p["ts"] == created[p["seq"]]
 
 
-def test_3_a_long_drop_never_holds_more_than_the_queue_bound(rig):
+def test_3_a_long_drop_holds_no_beats_at_all(rig):
     r = rig
     for n in NODES:
         r.hub.beat_for(n)
@@ -379,21 +392,19 @@ def test_3_a_long_drop_never_holds_more_than_the_queue_bound(rig):
     r.tick(5.0)
     r.at(6.0)
     r.hub.stop_beat_for("agent-b")       # removed early in a LONG drop
-    cap = MQTTTransport.PENDING_MAX
     peak = 0
     ticks = 100                          # 500 s down, 3 beats per tick
     for i in range(ticks):
         r.tick(10.0 + 5.0 * i)
         peak = max(peak, len(r.hub_t._pending))
-    assert peak == cap
-    assert len(r.hub_t._pending) == cap
-    assert r.hub_t._pending_dropped == 4 + 3 * ticks - cap
-    newest = [m.sequence for m in r.hub_t._pending]
+    assert peak == 0, "do-not-hold beats never occupy the queue"
+    assert r.hub_t._pending_dropped == 4 + 3 * ticks
     r.at(10.0 + 5.0 * ticks)
     r.reconnect()
     after = 10.0 + 5.0 * (ticks - 1)
-    flushed = [p["seq"] for p, _ in r.beats(delivered_after=after)]
-    assert flushed == newest, "the flush is the newest `cap` beats, in order"
-    # B's held beats were the oldest, so the bound evicted them: B stays silent.
+    assert r.beats(delivered_after=after) == [], "nothing flushed on reconnect"
+    assert r.hub_t._pending_dropped == 0             # reset by the reconnect
+    assert not any(r.alive(n) for n in (*NODES, "hub"))
+    r.tick(10.0 + 5.0 * ticks + 1.0)                 # the first tick after
     assert not r.alive("agent-b")
     assert all(r.alive(n) for n in ("agent-a", "agent-c", "hub"))

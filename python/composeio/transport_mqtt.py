@@ -556,9 +556,10 @@ class LinkHealth:
         """The health() structure of MQTTTransport and bus_client, key for key.
 
         `pending` is how many messages are held for the first (or next)
-        connect; `pending_dropped` is how many older held messages were
-        dropped at the cap since the queue was last flushed
-        ([CXC-SOB-PRE-START-HOLD]). Both are None for a link that keeps no
+        connect; `pending_dropped` is how many messages were dropped while
+        the link was down since the queue was last flushed: older held ones at
+        the cap ([CXC-SOB-PRE-START-HOLD]) plus every `hold=False` message,
+        which is dropped instead of held (`BusMessage.hold`). Both are None for a link that keeps no
         queue (bus_client). `retained_cached` is how many retained STATE topics
         the transport holds for replay on reconnect and `retained_replayed` how
         many the most recent connect replayed
@@ -650,7 +651,13 @@ class MQTTTransport(Transport):
         # connect boundary rather than lossy at exactly the moment a peer
         # announces itself.  Bounded, so an unreachable broker can't grow it.
         self._pending: list[BusMessage] = []
+        #: messages dropped while the link was down since the last flush: the
+        #: oldest held ones at the cap, PLUS every `hold=False` message, which
+        #: is never held at all (`BusMessage.hold`). `_pending_unheld` is the
+        #: second part alone, so the flush can tell a cap overflow (a WARNING)
+        #: from the designed drop of stale-worthless ticks (not one).
         self._pending_dropped = 0
+        self._pending_unheld = 0
         # [CXC-SOB-PRE-START-HOLD] `_pending` is appended from every source
         # thread that publishes on the injected bus, and flushed on paho's
         # network thread. This lock makes "check the link, then hold" in
@@ -842,6 +849,16 @@ class MQTTTransport(Transport):
         """
         with self._pending_lock:
             if not self._connected or self._client is None:
+                if not message.hold:
+                    # THE DO-NOT-HOLD MARK ([BLOCK-TRANSPORT-MQTT]). The
+                    # message declared itself worthless once stale; flushed on
+                    # reconnect it would be aged from its arrival and read as
+                    # new. Dropped, and counted in the same health counter as
+                    # a cap overflow. No log line: dropping it is the design,
+                    # and it recurs on every tick of an outage.
+                    self._pending_dropped += 1
+                    self._pending_unheld += 1
+                    return
                 first_pre_start = self._client is None and not self._pending
                 self._pending.append(message)
                 if len(self._pending) > self.PENDING_MAX:
@@ -1424,19 +1441,28 @@ class MQTTTransport(Transport):
 
     def _flush_pending(self) -> int:
         """Publish everything held across the connect boundary, in order."""
+        unheld, self._pending_unheld = self._pending_unheld, 0
         if not self._pending:
+            if unheld:
+                self._pending_dropped = 0
+                logger.info(f"MQTT reconnected; {unheld} do-not-hold "
+                            f"message(s) were dropped while disconnected")
             return 0
         held, self._pending = self._pending, []
         dropped, self._pending_dropped = self._pending_dropped, 0
         for msg in held:
             self._send_now(msg)
-        if dropped:
+        overflow = dropped - unheld
+        unheld_note = (f"; {unheld} do-not-hold message(s) dropped while "
+                       f"disconnected" if unheld else "")
+        if overflow:
             logger.warning(
                 f"MQTT flushed {len(held)} pre-connect message(s); "
-                f"{dropped} older one(s) were dropped "
-                f"(queue cap {self.PENDING_MAX})")
+                f"{overflow} older one(s) were dropped "
+                f"(queue cap {self.PENDING_MAX}){unheld_note}")
         else:
-            logger.info(f"MQTT flushed {len(held)} pre-connect message(s)")
+            logger.info(f"MQTT flushed {len(held)} pre-connect "
+                        f"message(s){unheld_note}")
         return len(held)
 
     def _on_disconnect(self, client, userdata, rc, properties=None):
