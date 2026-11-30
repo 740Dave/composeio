@@ -152,7 +152,7 @@ launch transcript_publisher compose_projects/intelligence/publisher/transcript_p
 for _iid in $INSTANCE_IDS; do
   launch "channel_bridge-$_iid" intelligence/publisher/channel_bridge.py --id "$_iid"
 done
-# 3b. fleet_roster         — THE one subscriber to compose_projects/intelligence/+/channel/alive -> fleet/roster.
+# 3b. fleet_roster         — THE one subscriber to intelligence/+/channel/alive -> fleet/roster.
 #    [CXC-FC-S3-ROSTER] one computation, one topic, N readers.  Per-pane discovery would be N
 #    implementations of one liveness rule, guaranteed to disagree under load.
 launch fleet_roster        compose_projects/intelligence/publisher/fleet_roster.py --mqtt "$MQTT" \

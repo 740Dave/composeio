@@ -639,7 +639,7 @@ def build_console_sources(
                             ["--id", entry["id"], "--mqtt", mqtt_url]))
 
     # ONE ROSTER COMPUTATION, NEVER ONE PER PANE ([CXC-FC-S3-ROSTER]).  A single
-    # subscriber to `compose_projects/intelligence/+/channel/alive` applies the liveness rule and
+    # subscriber to `intelligence/+/channel/alive` applies the liveness rule and
     # publishes `fleet/roster`.  N per-pane discoveries would be N implementations of
     # one liveness rule, guaranteed to disagree under load — fork-divergence BY
     # CONSTRUCTION.  The declared pairs are handed in so a declared instance's role is
@@ -1077,7 +1077,7 @@ def _selftest() -> int:
         session_jsonl="/tmp/x.jsonl", intelligence_id="architect",
         mqtt_url="mqtt://x:1883", ledger="l.lts", session="2026-07-22")]
     # 20 -> 21: [CXC-FC-S3-ROSTER] added `fleet_roster`, THE one subscriber to
-    # `compose_projects/intelligence/+/channel/alive`. The bridge name also gained its instance suffix
+    # `intelligence/+/channel/alive`. The bridge name also gained its instance suffix
     # (`channel_bridge:<id>`) because there is now one PER DECLARED INSTANCE
     # ([CXC-FC-S1-BRIDGES]) — a bare `channel_bridge` would be the singleton again.
     # 21 -> 22: `hookup_viewer_launcher`, the consumer half of

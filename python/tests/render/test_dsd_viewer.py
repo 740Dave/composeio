@@ -577,7 +577,7 @@ def test_registration_selftest_at_new_count():
     assert "meta_publisher" in src_all
     assert "daemon_watch" in src_all
     # 20 -> 21 ([SPEC:CXC-FLEET] [CXC-FC-S3-ROSTER]): `fleet_roster` is THE one
-    # subscriber to `compose_projects/intelligence/+/channel/alive`, publishing `fleet/roster`. Per-pane
+    # subscriber to `intelligence/+/channel/alive`, publishing `fleet/roster`. Per-pane
     # discovery would be N implementations of one liveness rule, guaranteed to disagree
     # under load, so it is a SINGLE registered source. The bridge also gained an instance
     # suffix (`channel_bridge:<id>`) — there is one PER DECLARED INSTANCE now

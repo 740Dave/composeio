@@ -589,6 +589,20 @@ def run(jsonl_path: str, intelligence_id: str, mqtt_url: str, from_start: bool =
             source_bus.manifest(SRC, only_if_grown=True)
         b.publish_state(namespace, payload, source=SRC)
 
+    # [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON] the avatar expression is published
+    # on a TRANSITION only, so on a steady expression the broker's retained copy
+    # would lapse after its horizon. The shared helper says when the unchanged
+    # value must be re-sent; every avatar publish restarts its timer.
+    _avatar_ns = (scope_namespace(NS_AVATAR, intelligence_id, _ID_FAMILIES)
+                  if namespace_by_id else NS_AVATAR)
+    reassert = source_bus.RetainedReassert(b, _avatar_ns, tick_s=AVATAR_POLL_S)
+    last_av: list = [None]
+
+    def emit_avatar(av) -> None:
+        emit(*av)
+        last_av[0] = av
+        reassert.sent()
+
     _feeds = ("thread/narration, self/activity, self/subagents, self/avatar/expression"
               if not namespace_by_id else
               f"thread/{intelligence_id}/narration, self/{intelligence_id}/activity, "
@@ -601,7 +615,7 @@ def run(jsonl_path: str, intelligence_id: str, mqtt_url: str, from_start: bool =
         # Establish the avatar baseline immediately so the console leaves the frozen scene seed.
         av = pub.avatar_event(time.time())
         if av:
-            emit(*av)
+            emit_avatar(av)
         last_avatar = [time.time()]  # boxed so the idle callback can update it
 
         def _idle() -> None:
@@ -618,7 +632,9 @@ def run(jsonl_path: str, intelligence_id: str, mqtt_url: str, from_start: bool =
                 last_avatar[0] = now
                 av = pub.avatar_event(now)
                 if av:
-                    emit(*av)
+                    emit_avatar(av)
+            if last_av[0] is not None and reassert.due():
+                emit_avatar(last_av[0])          # the unchanged value, renewed
 
         # follow_lines yields only COMPLETE lines — a partial mid-write line (e.g. a large Agent
         # dispatch/completion still being flushed) is BUFFERED, never dropped as a fragment.
@@ -637,7 +653,10 @@ def run(jsonl_path: str, intelligence_id: str, mqtt_url: str, from_start: bool =
                 last_avatar[0] = now
                 av = pub.avatar_event(now)
                 if av:
-                    emit(*av)
+                    emit_avatar(av)
+                # R3: a transcript that never reaches EOF never runs `_idle`
+                if last_av[0] is not None and reassert.due():
+                    emit_avatar(last_av[0])
         except _Stopped:
             pass                       # the supervisor asked us to stand down
     return 0

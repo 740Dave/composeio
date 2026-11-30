@@ -379,6 +379,47 @@ def test_FC_C10_an_independently_launched_peer_appears_in_the_roster():
     assert entry["instance"] == "uuid-1"         # the key to its transcript
 
 
+# The spec's heartbeat topic, written ONCE here as the spec writes it ([CXC-FC-S3-ROSTER]).
+# It is a bus NAME, not a repo path: a directory move must never rewrite it.
+SPEC_ALIVE_FILTER = "intelligence/+/channel/alive"
+
+
+@pytest.mark.parametrize("iid", ["architect", "architect-hosted", "somebody-elses-agent"])
+def test_FC_C10_a_heartbeat_on_the_spec_topic_reaches_the_roster_through_the_filter(iid):
+    """The filter and the parse are ONE fact. Every other roster test hands `ingest` a
+    hand-typed topic and so never exercises the SUBSCRIPTION: a filter rewritten to a
+    topic nothing publishes (the 2026-08-18 reorg sweep did exactly this) left them all
+    green while the live roster was `[]`. This test drives the topic through the same
+    matcher the MQTT transport uses to deliver a foreign frame, then through `ingest`,
+    and it checks the two peers that must agree on the topic: the spec, and the
+    channel_bridge relay that subscribes the same raw heartbeat."""
+    import fleet_roster                                            # type: ignore
+    import channel_bridge                                          # type: ignore
+    from composeio.bus_client import topic_matches
+
+    assert fleet_roster.ALIVE_FILTER == SPEC_ALIVE_FILTER
+    topic = f"intelligence/{iid}/channel/alive"
+    assert topic in channel_bridge._raw_topics(iid)      # the relay's peer topic
+    assert topic_matches(fleet_roster.ALIVE_FILTER, topic), "the subscription must DELIVER it"
+    assert fleet_roster.RosterComputation.id_from_topic(topic) == iid
+
+    r = fleet_roster.RosterComputation(role_resolver=lambda i: "unknown")
+    assert r.ingest(topic, b'{"pid": 9, "instance": "uuid-1"}') is True
+    assert [e["id"] for e in r.roster()] == [iid]
+
+
+def test_FC_C10_every_topic_the_filter_delivers_is_parsed_and_no_other():
+    """No topic may pass one half and fail the other (the shape of the defect)."""
+    import fleet_roster                                            # type: ignore
+    from composeio.bus_client import topic_matches
+    for t in ("intelligence/x/channel/alive", "compose_projects/intelligence/x/channel/alive",
+              "intelligence/x/out", "intelligence/x/channel/alive/extra",
+              "composeio/global/intelligence/x/channel/alive"):
+        delivered = topic_matches(fleet_roster.ALIVE_FILTER, t)
+        parsed = fleet_roster.RosterComputation.id_from_topic(t) != ""
+        assert delivered == parsed, (t, delivered, parsed)
+
+
 def test_FC_C10_role_and_hosted_are_UNKNOWN_when_unresolvable_never_guessed():
     """Measured 2026-08-12: `role` and `hosted` are NOT on the heartbeat.  A guessed
     role keys nothing (and would mis-key a memory store); a guessed `hosted` mislabels a
@@ -675,7 +716,7 @@ def test_FC_C15_exactly_one_wildcard_alive_subscription_exists():
                                         ast.ClassDef))}
         for node in ast.walk(tree):
             if (isinstance(node, ast.Constant) and isinstance(node.value, str)
-                    and "compose_projects/intelligence/+/channel/alive" in node.value
+                    and node.value == SPEC_ALIVE_FILTER
                     and id(node.value) not in docstrings):
                 hits.append(f"{p}:{node.lineno}")
     assert len(hits) == 1, f"expected exactly ONE wildcard-alive site, found {hits}"

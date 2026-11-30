@@ -373,8 +373,9 @@ def _will_properties(delay_s: int):
     return props
 
 
-#: the clock the connect-failure log throttle reads; a module attribute so a
-#: test can drive it without sleeping.
+#: the clock the connect-failure log throttle AND the retained-replay cache
+#: ([CXC-SOB-RETAINED-REASSERT-ON-RECONNECT]: entry age, remaining expiry) read;
+#: a module attribute so a test can drive it without sleeping.
 _monotonic = time.monotonic
 
 
@@ -530,17 +531,25 @@ class LinkHealth:
             "last_success": self.last_success,
         }
 
-    def health(self, *, started: bool, pending, pending_dropped) -> dict:
+    def health(self, *, started: bool, pending, pending_dropped,
+               retained_cached=None, retained_replayed=None) -> dict:
         """The health() structure of MQTTTransport and bus_client, key for key.
 
         `pending` is how many messages are held for the first (or next)
         connect; `pending_dropped` is how many older held messages were
         dropped at the cap since the queue was last flushed
         ([CXC-SOB-PRE-START-HOLD]). Both are None for a link that keeps no
-        queue (bus_client).
+        queue (bus_client). `retained_cached` is how many retained STATE topics
+        the transport holds for replay on reconnect and `retained_replayed` how
+        many the most recent connect replayed
+        ([CXC-SOB-RETAINED-REASSERT-ON-RECONNECT]); both None on bus_client,
+        which keeps no cache. The keys are always present so the two builders
+        stay key for key identical.
         """
         return {**self.snapshot(), "started": started, "pending": pending,
-                "pending_dropped": pending_dropped}
+                "pending_dropped": pending_dropped,
+                "retained_cached": retained_cached,
+                "retained_replayed": retained_replayed}
 
 
 class MQTTTransport(Transport):
@@ -623,6 +632,15 @@ class MQTTTransport(Transport):
         # log handler that publishes on the bus would re-enter `send()` on
         # the same thread: a plain Lock would deadlock paho's thread there.
         self._pending_lock = threading.RLock()
+        # [CXC-SOB-RETAINED-REASSERT-ON-RECONNECT] the last STATE payload this
+        # transport sent per retained topic, replayed on every (re)connect so a
+        # broker that lost its retained store is healed without waiting for a
+        # source to change. A last-value MAP (one entry per topic, replaced by
+        # the next send), not a queue: it holds nothing waiting to go out and
+        # has no ordering contract. Read and written under `_pending_lock`.
+        # topic -> {payload, qos, expiry, sent_at (monotonic), identity}
+        self._retained_cache: dict[str, dict] = {}
+        self._retained_replayed = 0
         # FOREIGN channel filter -> callbacks. Re-subscribed on every
         # (re)connect exactly like `_subscribers` and `_pattern_topics`; a
         # foreign subscription that silently failed to survive a reconnect
@@ -697,11 +715,22 @@ class MQTTTransport(Transport):
         Where nothing is declared, the horizon applies and the age carries the
         truth instead. See `RETAIN_EXPIRY_DEFAULT_S`.
         """
-        interval = self._refresh_intervals.get(message.namespace)
+        return self._expiry_for_namespace(message.namespace)
+
+    def _expiry_for_namespace(self, namespace: str) -> int:
+        """The one place a namespace's retained expiry is computed; both
+        `_expiry_for` (what goes on the wire) and `retain_horizon_s` (what a
+        source reads) call it, so they cannot disagree."""
+        interval = self._refresh_intervals.get(namespace)
         if interval is None:
             return self.RETAIN_EXPIRY_DEFAULT_S
         timeout = max(3.0 * interval, interval + 0.1)
         return max(1, math.ceil(timeout))
+
+    def retain_horizon_s(self, namespace: str) -> float | None:
+        """H for `namespace`: exactly the expiry a retained publish of it
+        carries ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON])."""
+        return float(self._expiry_for_namespace(namespace))
 
     #: DP-CIO-18's 256-byte guideline is a DESIGN guideline for constrained
     #: substrates (CAN frames, a UART line), not a runtime alarm for MQTT.
@@ -855,6 +884,26 @@ class MQTTTransport(Transport):
                 f"guideline; fine on MQTT, would need fragmenting on CAN/UART)"
             )
 
+        if retain and message.type is MessageType.STATE:
+            # Publish AND record under the one lock the connect's replay takes
+            # ([CXC-SOB-RETAINED-REASSERT-ON-RECONNECT]). Without it a connect
+            # on the network thread could replay the PREVIOUS value after this
+            # send went out and before its cache entry landed, leaving the
+            # broker's retained copy stale until the next send. paho's publish
+            # queues the packet and does not wait on the network, so holding
+            # the lock across it does not stall the network thread. Recorded
+            # only AFTER publish returned without raising: a send that failed
+            # was never on the wire, so it is not a value to restore.
+            with self._pending_lock:
+                self._client.publish(topic, payload, qos=qos, retain=retain,
+                                     properties=props)
+                self._retained_cache[topic] = {
+                    "payload": payload, "qos": qos, "expiry": expiry,
+                    "sent_at": _monotonic(),
+                    "identity": (message.source, message.sequence,
+                                 message.timestamp),
+                }
+            return
         self._client.publish(topic, payload, qos=qos, retain=retain,
                              properties=props)
 
@@ -1140,7 +1189,9 @@ class MQTTTransport(Transport):
         """
         return self._link.health(started=self._client is not None,
                                  pending=len(self._pending),
-                                 pending_dropped=self._pending_dropped)
+                                 pending_dropped=self._pending_dropped,
+                                 retained_cached=len(self._retained_cache),
+                                 retained_replayed=self._retained_replayed)
 
     def _on_connect_fail(self, client, userdata):
         """paho could not open the connection; its loop thread will retry."""
@@ -1219,6 +1270,7 @@ class MQTTTransport(Transport):
         each subscription is tried on its own, and the flush is in `finally`.
         """
         failed = self._link.record_success()
+        connect_started = _monotonic()
         try:
             if failed:
                 logger.info(f"MQTT connected after {failed} failed attempt(s)")
@@ -1249,7 +1301,64 @@ class MQTTTransport(Transport):
                     client.message_callback_add(f, self._on_foreign_message)
                 self._resub(_foreign, filt)
         finally:
+            # Order is re-subscribe, flush, replay ([CXC-SOB-RETAINED-REASSERT-
+            # ON-RECONNECT]): a topic sent by the flush is newer than any cached
+            # copy and must go out once, so the replay runs after it and skips
+            # whatever was sent from `connect_started` on.
             self._flush_pending()
+            self._replay_retained(connect_started)
+
+    def _replay_retained(self, connect_started: float) -> int:
+        """Re-publish each cached retained STATE value, byte for byte, with its
+        REMAINING expiry. Called with `_pending_lock` held, from the connect.
+
+        The payload string is the one first sent: `seq`, `ts`, `src`, `val` and
+        `exp` are the original's, nothing is rebuilt and no sequence number is
+        drawn, so an old value is not presented as freshly made. The Message
+        Expiry Interval is what is LEFT of the original, so a receiver's
+        `age = exp - remaining` keeps counting from the original send
+        ([DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT]). Renewing a copy's
+        life is the live source's job, not this one's.
+        """
+        now = _monotonic()
+        replayed = skipped_flushed = skipped_expired = 0
+        for topic, entry in list(self._retained_cache.items()):
+            if entry["sent_at"] >= connect_started:
+                skipped_flushed += 1
+                continue
+            remaining = entry["expiry"] - int(now - entry["sent_at"])
+            if remaining < 1:
+                skipped_expired += 1
+                continue
+            try:
+                self._client.publish(
+                    topic, entry["payload"], qos=entry["qos"], retain=True,
+                    properties=_publish_properties(remaining))
+                replayed += 1
+            except Exception as e:                           # noqa: BLE001
+                logger.error(f"MQTT retained replay of '{topic}' failed: "
+                             f"{type(e).__name__}: {e}")
+        self._retained_replayed = replayed
+        logger.info(
+            f"MQTT retained replay: {replayed} topic(s) replayed, "
+            f"{skipped_flushed + skipped_expired} skipped "
+            f"({skipped_flushed} sent by this connect's flush, "
+            f"{skipped_expired} expired)")
+        return replayed
+
+    def _forget_if_superseded(self, topic: str, payload: dict, mqtt_msg) -> None:
+        """A LIVE message on a cached topic from a different writer means a
+        newer value exists: drop the cache entry so a replay cannot overwrite it
+        ([DD-SOB-RETAINED-REPLAY-SCOPE]). Our own echo has the same identity and
+        keeps the entry; a retained delivery (re-subscribe) never invalidates."""
+        if topic is None or getattr(mqtt_msg, "retain", False):
+            return
+        identity = (payload.get("src", ""), payload.get("seq", 0),
+                    payload.get("ts"))
+        with self._pending_lock:
+            entry = self._retained_cache.get(topic)
+            if entry is not None and entry["identity"] != identity:
+                del self._retained_cache[topic]
 
     @staticmethod
     def _resub(do, what: str) -> None:
@@ -1349,6 +1458,8 @@ class MQTTTransport(Transport):
             payload = json.loads(mqtt_msg.payload.decode())
             msg = BusMessage.from_json(payload)
             self._annotate_age(msg, payload, mqtt_msg)
+            self._forget_if_superseded(getattr(mqtt_msg, "topic", None), payload,
+                                       mqtt_msg)
 
             # Dispatch to namespace-specific subscribers
             for cb in self._subscribers.get(msg.namespace, []):

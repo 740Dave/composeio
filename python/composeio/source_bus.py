@@ -65,9 +65,11 @@ audit reference, not a runtime artifact.
 """
 from __future__ import annotations
 
+import collections
 import logging
 import sys
 import threading
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from composeio.bus import ComposeIOBus
@@ -77,6 +79,7 @@ logger = logging.getLogger("composeio.source_bus")
 
 __all__ = [
     "acquire_bus", "declare", "declared_namespaces", "manifest", "park",
+    "RetainedReassert", "retain_horizon_s",
     "parse_mqtt_url", "mqtt_spec", "reset_for_tests", "ScopeConflictError",
 ]
 
@@ -205,6 +208,232 @@ def acquire_bus(mqtt_url: str = "", *, label: str,
                   f"{spec.get('type')!r} {key[1]!r} (1 transport for all "
                   f"self-creating sources in this process)\n")
         return new_bus
+
+
+# --------------------------------------------------------------------------- #
+# re-assert — a change-only retained STATE source keeps its copy alive
+# --------------------------------------------------------------------------- #
+#: The one monotonic clock the re-assertion timer reads. A module attribute so a
+#: test can replace it (`monkeypatch.setattr(source_bus, "_monotonic", ...)`)
+#: without changing any `run()` signature ([CXC-SOB-HANDLE]).
+_monotonic = time.monotonic
+
+
+def retain_horizon_s(bus, ns: str) -> Optional[float]:
+    """The retained-expiry horizon H for `ns` on `bus`, in seconds: the SMALLEST
+    horizon any GLOBAL transport of the bus reports, or None when none does (no
+    transport, or one with no expiring retained store).
+
+    Reads only the bus's PUBLIC surface (`bus.connectors("global")`, present in
+    composebus 0.1.2) and each transport's own `retain_horizon_s`, which
+    composeio's `MQTTTransport` defines. No composebus API is added, so this runs
+    on the composebus that is installed and pinned
+    ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON], [DD-SOB-RETAINED-HORIZON-ACCESSOR])."""
+    horizons = []
+    for transport in bus.connectors("global"):
+        ask = getattr(transport, "retain_horizon_s", None)
+        if ask is None:
+            continue
+        h = ask(ns)
+        if h is not None:
+            horizons.append(float(h))
+    return min(horizons) if horizons else None
+
+
+def _composebus_ident() -> str:
+    mod = sys.modules.get("composebus")
+    ver = getattr(mod, "__version__", None)
+    if ver is None:
+        try:
+            from importlib import metadata
+            ver = metadata.version("composebus")
+        except Exception:                                     # noqa: BLE001
+            ver = "unknown"
+    return f"composebus {ver} at {getattr(mod, '__file__', '?')}"
+
+
+class RetainedReassert:
+    """When must a change-only source re-send its unchanged retained value?
+
+    [SPEC:CXC-SOURCES-ON-BUS] [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]. A source
+    that publishes a retained STATE namespace only when its value changes would
+    let the broker's copy lapse after the expiry horizon H. It must re-send the
+    current value at least once per H/3. This is the ONE shared due-test: a
+    per-source copy of the arithmetic, or a hardcoded 8 h, is the fork-divergence
+    class ([DX-NARROW-WAIST]).
+
+    H comes from `retain_horizon_s(bus, ns)` on EVERY call, never cached. The
+    interval is timed on a monotonic clock from the source's last send.
+
+    MORE THAN ONE WRITER. With `source` given the helper watches the namespace and
+    goes quiet (`superseded`) once ANOTHER writer has written it since this
+    source's last value; it stays quiet until this source publishes a NEW value
+    of its own. Publish through `send(publish)` (a new value) and
+    `try_resend(publish)` (an unchanged value). Rules, each pinned by a test:
+      * only a LIVE message counts: a retained delivery is never a write;
+      * outside a window "mine" is decided by ENVELOPE `(source, seq, ts)`, never
+        by name and never by a log window: `send` and `try_resend` open an
+        own-publish WINDOW on the calling thread, under the helper's lock (windows
+        nest). Inside it only a message carrying this source's own name is
+        recorded as own; any other message seen there is another writer's and
+        silences the source only if it is NEWER on the wire (a higher seq on one
+        bus) than the source's own message in that window. A message outside a
+        window is another writer's, unless its envelope was recorded (the
+        broker's echo, or the transport's reconnect replay, which re-sends the
+        stored payload byte for byte). Another publisher on the same bus, even
+        with the same source name, is another writer;
+      * check-and-send is one step under the lock, and only the source's own NEW
+        value (`send`) clears the quiet flag, never a re-send.
+
+    Runs on composebus 0.1.2 (public `connectors`, `subscribe`, `on_message`
+    only). If the bus lacks what it needs, it says so LOUDLY once at construction
+    (naming the composebus version and file); the source still runs, and there is
+    never a silent fallback to identity by name.
+    """
+
+    _OWN_KEEP = 256          # own envelopes remembered (bounded)
+
+    def __init__(self, bus, ns: str, *, tick_s: float,
+                 source: Optional[str] = None):
+        self._bus = bus
+        self._ns = ns
+        self._tick_s = float(tick_s)
+        self._last: Optional[float] = None
+        self._lock = threading.RLock()
+        self._win: Optional[dict] = None      # the open own-publish window, if any
+        self._own = collections.deque(maxlen=self._OWN_KEEP)
+        #: True once ANOTHER writer has written `ns` since this source's last
+        #: value. While set, `due()` is False. Cleared only by `send`.
+        self.superseded = False
+        self._source = source
+        self._check_bus()
+        if source is not None:
+            self._observe()
+
+    def _loud(self, what: str) -> None:
+        sys.stderr.write(
+            f"[source_bus] !! {self._ns}: {what} ({_composebus_ident()}); the "
+            f"retained-copy re-assertion for this namespace is "
+            f"{'OFF' if what.startswith('cannot read') else 'UNGUARDED against another writer'}"
+            f"; the source keeps running\n")
+
+    def _check_bus(self) -> None:
+        if getattr(self._bus, "connectors", None) is None:
+            self._loud("cannot read the retain horizon: the bus has no public connectors()")
+
+    def _observe(self) -> None:
+        """Subscribe the namespace (so a standalone bus's transport delivers it)
+        and register a bus-level monitor, which sees this bus's own sends
+        (synchronously, on the sending thread) and inbound traffic alike."""
+        bus = self._bus
+        sub, mon = getattr(bus, "subscribe", None), getattr(bus, "on_message", None)
+        if sub is None or mon is None:
+            self._loud("cannot observe the bus (no subscribe/on_message)")
+            return
+        try:
+            sub(self._ns, lambda *a: None)
+        except Exception as exc:                              # noqa: BLE001
+            logger.warning("RetainedReassert: cannot subscribe %s: %r", self._ns, exc)
+
+        mon(self._on_seen)
+
+    # -- the two predicates a test can replace to prove each rule can fail ------- #
+    @staticmethod
+    def _is_retained(msg) -> bool:
+        return bool(getattr(msg, "retained", False))
+
+    def _known_own(self, envelope) -> bool:
+        return envelope in self._own
+
+    def _on_seen(self, msg) -> None:
+        if (getattr(msg, "namespace", None) != self._ns
+                or getattr(getattr(msg, "type", None), "value", None) != "state"):
+            return
+        envelope = (getattr(msg, "source", None), getattr(msg, "sequence", None),
+                    getattr(msg, "timestamp", None))
+        seq = getattr(msg, "sequence", None) or 0
+        with self._lock:     # another thread's message waits out an open window
+            win = self._win
+            if win is not None and win["thread"] == threading.get_ident():
+                # Inside our own publish window, on the publishing thread. Only
+                # a message carrying this source's own name is ours; anything
+                # else seen here (a monitor or subscriber that wrote the
+                # namespace re-entrantly) is another writer's, and makes the
+                # source quiet only if it is NEWER on the wire (higher seq on
+                # one bus) than our own message in this window.
+                if envelope[0] == self._source:
+                    self._own.append(envelope)
+                    win["own_seq"] = seq
+                    if any(f > seq for f in win["pending"]):
+                        self.superseded = True
+                    win["pending"].clear()
+                elif win["own_seq"] is None:
+                    win["pending"].append(seq)       # own message not seen yet
+                elif seq > win["own_seq"]:
+                    self.superseded = True
+                return
+            if self._is_retained(msg):
+                return                           # an old value, not a write
+            if self._known_own(envelope):
+                return                           # our own echo / replay
+            self.superseded = True               # another writer, by envelope
+
+    def _windowed(self, publish) -> None:
+        """Run `publish()` inside an own-publish window on this thread. Windows
+        NEST: the previous one is restored on exit, never reset to none."""
+        prev = self._win
+        self._win = {"thread": threading.get_ident(), "own_seq": None, "pending": []}
+        try:
+            publish()
+        finally:
+            self._win = prev
+
+    def send(self, publish) -> None:
+        """Publish a NEW value of this source's own through `publish()`. The quiet
+        flag is cleared BEFORE the publish (its own newest value is the current
+        one), so another writer's newer value seen inside the window survives it;
+        then the timer restarts."""
+        with self._lock:
+            self.superseded = False
+            self._windowed(publish)
+            self._last = _monotonic()
+
+    def sent(self) -> None:
+        """Record that the namespace was just published by this source, for a source
+        with NO guard (built without `source`). A guarded helper refuses: it must
+        publish through `send` or `try_resend`, or it would silence itself."""
+        if self._source is not None:
+            raise RuntimeError(
+                f"RetainedReassert({self._ns!r}, source={self._source!r}) is guarded: "
+                f"publish through send() or try_resend(), never sent()")
+        with self._lock:
+            self._last = _monotonic()
+
+    def due(self) -> bool:
+        """True when a re-send is due. False before the first send and while
+        another writer's value is the current one."""
+        with self._lock:
+            return self._due_locked()
+
+    def _due_locked(self) -> bool:
+        if self._last is None or self.superseded:
+            return False
+        horizon = retain_horizon_s(self._bus, self._ns) \
+            if getattr(self._bus, "connectors", None) is not None else None
+        if horizon is None:
+            return False
+        return (_monotonic() - self._last) >= horizon / 3.0 - self._tick_s
+
+    def try_resend(self, publish) -> bool:
+        """Check and send in ONE step: under the lock, if a re-send is due and no
+        other writer is current, publish the unchanged value inside an own-publish
+        window and restart the timer. Does not clear the quiet flag."""
+        with self._lock:
+            if not self._due_locked():
+                return False
+            self._windowed(publish)
+            self._last = _monotonic()
+            return True
 
 
 # --------------------------------------------------------------------------- #

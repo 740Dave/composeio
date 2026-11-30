@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fleet_roster — THE roster computation ([SPEC:CXC-FLEET] [CXC-FC-S3-ROSTER], FC-C10).
 
-EXACTLY ONE subscriber to `compose_projects/intelligence/+/channel/alive` applies a liveness timeout and publishes
+EXACTLY ONE subscriber to `intelligence/+/channel/alive` applies a liveness timeout and publishes
 `fleet/roster` = `[{id, role, pid, instance, last_seen, hosted}]`.
 
 WHY ONE, AND WHY THIS IS NOT A PER-PANE CONCERN.  If each pane did its own wildcard discovery
@@ -69,7 +69,11 @@ SRC = "fleet-roster"                     # FROZEN wire field ([CXC-SOB-CONTRACT-
 ROSTER_NS = "fleet/roster"
 # THE ONE wildcard. A second spelling of this filter anywhere is a second discovery path, which
 # FC-C15 guards machine-checkably.
-ALIVE_FILTER = "compose_projects/intelligence/+/channel/alive"
+# ⛔ A BUS NAME, NOT A REPO PATH ([CXC-FC-S3-ROSTER]). The 2026-08-18 directory reorg rewrote
+# this to `compose_projects/intelligence/...` while `id_from_topic` kept the spec's shape, so no
+# topic satisfied both and the roster was `[]` from then on. `id_from_topic` now reads its
+# shape FROM this constant, so the subscription and the parse cannot disagree again.
+ALIVE_FILTER = "intelligence/+/channel/alive"
 DEFAULT_LIVENESS_S = 45.0                # channel.mjs heartbeats well inside this
 DEFAULT_PUBLISH_S = 5.0
 UNKNOWN = "unknown"
@@ -142,11 +146,23 @@ class RosterComputation:
 
     @staticmethod
     def id_from_topic(topic: str) -> str:
-        """`compose_projects/intelligence/<id>/channel/alive` -> `<id>` ("" when it is not that shape)."""
+        """`intelligence/<id>/channel/alive` -> `<id>` ("" when it is not that shape).
+
+        The shape is ALIVE_FILTER itself, the `+` level being the id: one definition of the
+        topic for the subscription and the parse, so a topic the filter delivers is a topic
+        this accepts.
+        """
+        pattern = ALIVE_FILTER.split("/")
         parts = str(topic or "").split("/")
-        if len(parts) == 4 and parts[0] == "intelligence" and parts[2:] == ["channel", "alive"]:
-            return parts[1]
-        return ""
+        if len(parts) != len(pattern):
+            return ""
+        iid = ""
+        for want, got in zip(pattern, parts):
+            if want == "+":
+                iid = got
+            elif want != got:
+                return ""
+        return iid
 
     def ingest(self, topic: str, payload) -> bool:
         """Fold one heartbeat in. Returns True when the roster's CONTENT changed."""
@@ -226,13 +242,19 @@ def run(mqtt_url: str, *, hosted_ids: Optional[List[str]] = None,
     source_bus.manifest(SRC)
 
     last: List[dict] = []
+    # [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON] this namespace is published on change only, so
+    # the broker's retained copy would lapse after the expiry horizon H on a quiet fleet. The
+    # shared helper says when an UNCHANGED roster must be re-sent (every H/3, read from the
+    # transport), and a re-send is the same publish as a change.
+    reassert = source_bus.RetainedReassert(b, ROSTER_NS, tick_s=publish_s)
 
     def _publish(force: bool = False) -> None:
         nonlocal last
         current = computation.roster()
-        if force or current != last:
+        if force or current != last or reassert.due():
             last = current
             b.publish_state(ROSTER_NS, current, source=SRC)
+            reassert.sent()
 
     def _on_alive(topic: str, payload) -> None:
         # Republish on CONTENT change only; the periodic tick below covers expiry, which no

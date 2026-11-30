@@ -187,6 +187,14 @@ def run(ledger_path: str, mqtt_url: str, interval: float,
                      f"ledger={ledger_path}; interval={interval}s\n")
     sys.stderr.flush()
 
+    # [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON] alerts are published when a file's
+    # content changes, so the broker's retained copy of each alert namespace would
+    # lapse after its horizon. On the real bus path `resend_due` re-sends the last
+    # alert of each namespace within H/3 through the shared helper; an injected
+    # `emit` (tests) has no bus to renew and keeps the no-op.
+    def resend_due() -> None:
+        return None
+
     if emit is None:
         # SINGLETON ([SPEC:CXC-IC-SINGLETON]): console-global. Only the REAL
         # bus path (emit is None) contends for the lock; an injected-emit test
@@ -207,8 +215,19 @@ def run(ledger_path: str, mqtt_url: str, interval: float,
                                label="deliverable alert")
         source_bus.manifest(SRC)
 
+        reasserts = {ns: source_bus.RetainedReassert(b, ns, tick_s=interval, source=SRC)
+                     for ns in ALERT_NAMESPACES}
+        last_alert: Dict[str, dict] = {}
+
         def emit(ns, val, seq):  # noqa: E306
-            _emit(b, ns, val, seq)
+            reasserts[ns].send(lambda: _emit(b, ns, val, seq))   # a NEW value of our own
+            last_alert[ns] = val
+
+        def resend_due() -> None:  # noqa: E306
+            for ns, val in list(last_alert.items()):
+                # the guard (another writer since our last alert) lives only in the
+                # helper: try_resend declines while it is quiet
+                reasserts[ns].try_resend(lambda ns=ns, val=val: _emit(b, ns, val, 0))
 
     state = {"prev": prev, "seq": 0}
 
@@ -234,6 +253,7 @@ def run(ledger_path: str, mqtt_url: str, interval: float,
                              f"{alert['path']}\n")
             sys.stderr.flush()
         state["prev"] = cur
+        resend_due()
 
     if _loops is None:
         # THE REAL PATH: park through the ONE helper ([CXC-SOB-RUN-BLOCKS]).

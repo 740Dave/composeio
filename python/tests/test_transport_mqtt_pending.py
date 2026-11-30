@@ -281,6 +281,12 @@ def test_concurrent_senders_and_flushes_lose_nothing_and_keep_per_thread_order(s
     n_threads, per_thread = 8, 300
     t, fake = _wired()
     t.PENDING_MAX = n_threads * per_thread * 2      # no cap drops in this test
+    # EXACTLY ONCE is a property of the held-message FLUSH. Every connect also
+    # replays each topic's last retained STATE value ([CXC-SOB-RETAINED-REASSERT-
+    # ON-RECONNECT]), a deliberate byte-identical duplicate of what was already
+    # sent, so it is switched off here and the same stress runs with it on, under
+    # its own weaker contract, in test_transport_mqtt_retained_replay.py.
+    t._replay_retained = lambda connect_started: 0
     stop = threading.Event()
     go = threading.Barrier(n_threads + 1)
     pauses = [[rng.random() < 0.05 for _ in range(per_thread)]

@@ -75,9 +75,9 @@ loudly, DEC-HOP-OLD-BROKER-OFFLINE-ON-PURPOSE-2026-11-27). So, per broker:
     by the same `transport_mqtt.LinkHealth.health()`: `connected`, `started`,
     `broker`, `connect_failures` (consecutive, since the last success),
     `last_error`, `last_success` (epoch seconds, None if never) and
-    `pending` and `pending_dropped`, both None here: bus_client keeps no
-    queue of its own, and the QoS 1/2 messages paho holds are not counted by
-    paho's API.
+    `pending`, `pending_dropped`, `retained_cached` and `retained_replayed`,
+    all None here: bus_client keeps no queue and no replay cache of its
+    own, and the QoS 1/2 messages paho holds are not counted by paho's API.
 
 Clients are built with `paho_compat.new_paho_client` (re-exported by
 `transport_mqtt`), so paho 1.x and 2.x both construct (2.x gets
