@@ -21,10 +21,19 @@ plugin overrides this default one, and `node_is_alive` falls back to this
 engine's receiver when no oracle is set. A bare `ComposeIOBus()` is byte-identical
 before/after — the receiver it consults and the beat it emits are the same, only
 their code now lives here.
+
+PROXY BEATS. One bus can also beat on behalf of other nodes (`beat_for` /
+`stop_beat_for`): a hub that knows which agent sessions are live publishes one
+beat per session, in exactly the wire shape a native beat has, so the existing
+receiver judges each session as a node. Proxy beats ride the SAME clock tick as
+the bus's own beat (one clock subscriber, not one per node). A node removed from
+the set simply stops beating; there is no goodbye message, so every receiver
+marks it silent after 3 declared intervals, as for a node that died.
 """
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 from composebus.bus_clock import shared_clock
@@ -56,6 +65,11 @@ class LivenessEngine:
         # `uninstall`, so a node whose liveness plugin was torn down stops
         # reporting ITSELF alive ([DEC-PHASE1-DSD-CALLS-SETTLED]).
         self._installed = False
+        # PROXY BEATS: node id -> wall-clock start (for val.uptime_s). Written
+        # from any thread, read on the clock thread, so it is locked and the
+        # tick iterates a snapshot.
+        self._proxies: dict[str, float] = {}
+        self._proxies_lock = threading.Lock()
 
     def install(self) -> None:
         """Wire onto the bus's start/stop lifecycle seam."""
@@ -79,7 +93,7 @@ class LivenessEngine:
     def on_bus_start(self, bus) -> None:
         """Fired at the site the bus starts its BusClock ticks: a prompt beat,
         then the periodic beat attached at the DECLARED cadence."""
-        self.publish_heartbeat()
+        self._beat_all()
         ns = bus.get_namespace("_bus/heartbeat")
         if ns is None or ns.cadence is not Cadence.PERIODIC:
             return
@@ -91,15 +105,63 @@ class LivenessEngine:
         shared_clock().detach(self._tick)
 
     def _tick(self, now: float) -> None:
+        self._beat_all()
+
+    def _beat_all(self) -> None:
+        """This bus's own beat, then one beat per proxied node."""
         self.publish_heartbeat()
+        for node in self.proxied_nodes:
+            self.publish_heartbeat(node)
+
+    # --- proxy beats ----------------------------------------------------- #
+    @property
+    def proxied_nodes(self) -> tuple[str, ...]:
+        """The node ids this bus currently beats for, in the order added."""
+        with self._proxies_lock:
+            return tuple(self._proxies)
+
+    def beat_for(self, node: str, *, started_at: float | None = None) -> None:
+        """Beat on `node`'s behalf on every heartbeat tick from now on.
+
+        `started_at` is the node's wall-clock start (`time.time()` units), the
+        origin of its `uptime_s`; default now. Idempotent: adding a node twice
+        keeps its first start. If the bus is already running, one prompt beat
+        goes out at once, so a new node is alive at receivers immediately
+        rather than one interval later.
+
+        ⛔ Refuses this bus's own id: the bus already beats for itself, and a
+        proxy entry would double that beat. A single explicit beat for any id,
+        including the bus's own, is `publish_heartbeat(node=...)`.
+        """
+        if not isinstance(node, str) or not node:
+            raise ValueError(f"beat_for needs a non-empty node id, got {node!r}")
+        if node == self._bus.bus_id:
+            raise ValueError(
+                f"beat_for({node!r}) names this bus's own id; the bus already "
+                f"beats for itself")
+        with self._proxies_lock:
+            if node in self._proxies:
+                return
+            self._proxies[node] = (
+                time.time() if started_at is None else float(started_at))
+        if self._bus.is_clock_running and self._installed:
+            self.publish_heartbeat(node)
+
+    def stop_beat_for(self, node: str) -> bool:
+        """Stop beating for `node`. Returns True if it was being beaten for.
+        No message is sent: receivers mark the node silent after 3 declared
+        intervals with no beat."""
+        with self._proxies_lock:
+            return self._proxies.pop(node, None) is not None
 
     def heartbeat_interval(self) -> float | None:
         ns = self._bus.get_namespace("_bus/heartbeat")
         return None if ns is None else ns.refresh_interval
 
     # --- the send (former bus.publish_heartbeat) ------------------------- #
-    def publish_heartbeat(self) -> None:
-        """Publish this node's liveness beat.
+    def publish_heartbeat(self, node: str | None = None) -> None:
+        """Publish one liveness beat: this bus's own (`node=None`), or a proxy
+        beat for `node`, in the identical wire shape.
 
         THE PAYLOAD NAMES ITS NODE. A beat that does not say whose it is cannot
         mark a node dead; `source` carries it on the envelope and `val.node` in
@@ -108,15 +170,25 @@ class LivenessEngine:
         the publisher SAID rather than a configured copy of it.
         """
         bus = self._bus
+        if node is None:
+            node, started = bus.bus_id, bus._started_at
+        else:
+            with self._proxies_lock:
+                started = self._proxies.get(node)
+            if started is None:
+                # A one-off beat for a node not in the proxy set.
+                started = bus._started_at if node == bus.bus_id else time.time()
         bus.send_message(BusMessage(
             namespace="_bus/heartbeat",
             type=MessageType.HEARTBEAT,
             value={
-                "node": bus.bus_id,
-                "uptime_s": int(time.time() - bus._started_at),
+                "node": node,
+                "uptime_s": int(time.time() - started),
                 "interval_s": self.heartbeat_interval(),
             },
-            source=bus.bus_id,
+            # src and val.node are the SAME id, always: a receiver keys on
+            # val.node, a projection that dropped the payload keys on src.
+            source=node,
             scope="global",
             sequence=bus._next_seq(),
         ))

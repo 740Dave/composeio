@@ -16,7 +16,7 @@ import json
 import threading
 import time
 import logging
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 from composebus.namespace import Namespace, Scope, Authority, Cadence
 from composebus.freshness import (
     UNKNOWN, FreshnessClass, Verdict, is_unknown,
@@ -52,6 +52,23 @@ BUS_TIME_INTERVAL_S = 1.0
 # it at 1 Hz would quintuple the fleet's idle traffic to sharpen a verdict
 # nobody consumes faster.
 BUS_HEARTBEAT_INTERVAL_S = 5.0
+
+
+# --- The default plug-ins a bus installs at construction ---------------------
+#
+# [CXC-CS-DEFAULT-PLUGINS] / [CXC-CS-DEFAULT-PLUGIN-HOOKS]: every ComposeIOBus
+# installs these five through each plug-in module's `install_default(bus)`.
+# The names are the plug-ins' own `ComposePlugin.name` values. Listed in
+# INSTALL ORDER, which is behaviour: time registers its start hook before
+# liveness, so a starting bus ticks `_bus/time` before it beats.
+#
+# `ComposeIOBus(default_plugins=...)` chooses a subset. The usual reason is a
+# CLIENT bus sharing a broker with a bus master: it must not put a second
+# publisher on `_bus/time` (a namespace it does not own), but it should still
+# beat, which `start(announce_time=False)` cannot give it because that skips
+# every start hook, liveness included.
+DEFAULT_PLUGINS: tuple[str, ...] = (
+    "state_manager", "discovery", "time", "liveness", "log")
 
 
 # --- Namespace patterns (trailing-glob) --------------------------------------
@@ -107,8 +124,33 @@ class ComposeIOBus:
         global_transport: Transport | None = None,
         remote_transport: Transport | None = None,
         clock: Callable[[], float] | None = None,
+        default_plugins: "Iterable[str] | None" = None,
     ):
+        """`default_plugins` names the default plug-ins to install (see
+        `DEFAULT_PLUGINS`). None, the default, installs all five, exactly as
+        before. A name not in `DEFAULT_PLUGINS` raises ValueError. A bus
+        without a plug-in refuses that plug-in's delegating methods with a
+        RuntimeError naming it (`add_binding` needs state_manager,
+        `publish_log` needs log, `publish_heartbeat`/`beat_for` and the
+        heartbeat receiver need liveness)."""
         self.bus_id = bus_id
+        if default_plugins is None:
+            chosen = frozenset(DEFAULT_PLUGINS)
+        else:
+            if isinstance(default_plugins, str):
+                # A bare string would iterate as characters and fail on 's'.
+                raise TypeError(
+                    "default_plugins takes a collection of plug-in names, "
+                    f"not a single string ({default_plugins!r})")
+            chosen = frozenset(default_plugins)
+            unknown = sorted(chosen - frozenset(DEFAULT_PLUGINS))
+            if unknown:
+                raise ValueError(
+                    f"unknown default plug-in(s) {unknown}; the defaults are "
+                    f"{list(DEFAULT_PLUGINS)}")
+        #: The default plug-ins this bus installed, in install order.
+        self.default_plugins: tuple[str, ...] = tuple(
+            n for n in DEFAULT_PLUGINS if n in chosen)
         # THE RECEIVER'S MONOTONIC CLOCK  [D4]. Named `_mono`, not `_clock`:
         # `self._clock` is already the BusClock (the periodic TICK SOURCE), and
         # these are opposite things — one DRIVES emissions, the other MEASURES
@@ -241,14 +283,16 @@ class ComposeIOBus:
         # via the post-publish hook, fired at the exact site the baked-in engine
         # used, so ordering is preserved.
         self._binding_engine = None
-        from composebus.plugins.state_manager import install_default as _sm_install
-        _sm_install(self)
+        if "state_manager" in chosen:
+            from composebus.plugins.state_manager import install_default as _sm_install
+            _sm_install(self)
 
         # DEFAULT PLUGIN: module DISCOVERY (`_bus/discovery`) is shed to the
         # discovery plugin, installed by default so a bare bus still announces
         # module registrations — but the announce CODE lives in the plugin.
-        from composebus.plugins.discovery import install_default as _disc_install
-        _disc_install(self)
+        if "discovery" in chosen:
+            from composebus.plugins.discovery import install_default as _disc_install
+            _disc_install(self)
 
         # DEFAULT PLUGIN: the `_bus/time` 1 Hz publisher is shed to the TIME
         # plugin ([CXC-CS-EXTRACTION-INVENTORY] extraction 2). Installed by
@@ -257,8 +301,9 @@ class ComposeIOBus:
         # at the exact site `start()` used. (Registered BEFORE liveness so the
         # start-hook order is time-then-heartbeat, matching the former `start()`.)
         self._time_engine = None
-        from composebus.plugins.time import install_default as _time_install
-        _time_install(self)
+        if "time" in chosen:
+            from composebus.plugins.time import install_default as _time_install
+            _time_install(self)
 
         # DEFAULT PLUGIN: the `_bus/heartbeat` publisher + node-liveness RECEIVER
         # are shed to the LIVENESS plugin ([CXC-CS-EXTRACTION-INVENTORY]
@@ -266,8 +311,9 @@ class ComposeIOBus:
         # so a bare bus still beats AND still has a receiver backing
         # `node_is_alive`; the oracle seam (`set_liveness_oracle`) is unchanged.
         self._liveness_engine = None
-        from composebus.plugins.liveness import install_default as _live_install
-        _live_install(self)
+        if "liveness" in chosen:
+            from composebus.plugins.liveness import install_default as _live_install
+            _live_install(self)
 
         # DEFAULT PLUGIN: log-mode publishing (`publish_log`) is shed to the LOG
         # plugin ([CXC-CS-EXTRACTION-INVENTORY] extraction 5). `bus.publish_log`
@@ -275,8 +321,9 @@ class ComposeIOBus:
         # over a purer 'publish to the log namespace directly' shape, per the
         # governing decision). Non-periodic: it has no lifecycle hook.
         self._log_engine = None
-        from composebus.plugins.log import install_default as _log_install
-        _log_install(self)
+        if "log" in chosen:
+            from composebus.plugins.log import install_default as _log_install
+            _log_install(self)
 
     # --- Self-echo suppression ([SPEC:CXC-PATSUB] [CXC-PS-NO-SELF-ECHO]) ---
     #
@@ -725,7 +772,18 @@ class ComposeIOBus:
         single-namespace freshness read-path (`note_heartbeat`, `node_is_alive`'s
         fallback, `_dispatch_freshness`, `status`) consults the same object
         unchanged — the receiver moved out of the kernel, not the read-path."""
-        return self._liveness_engine.receiver
+        return self._require_engine("_liveness_engine", "liveness").receiver
+
+    def _require_engine(self, attr: str, plugin: str):
+        """The engine a delegating method needs, or a RuntimeError that names
+        the default plug-in this bus was built without. Better than the
+        AttributeError on None the caller would otherwise get."""
+        eng = getattr(self, attr, None)
+        if eng is None:
+            raise RuntimeError(
+                f"bus {self.bus_id!r} was built without the {plugin!r} default "
+                f"plug-in (default_plugins={list(self.default_plugins)})")
+        return eng
 
     def note_heartbeat(self, node: str, interval_s: float | None = None) -> None:
         """Record a liveness beat from `node`.
@@ -839,7 +897,10 @@ class ComposeIOBus:
             # my steady self-beat MASK a dead same-`bus_id` peer: the record for
             # that shared id would read FRESH off my beat while the real peer is
             # gone. My own id is answered separately by `_self_is_alive`.
-            if node and node != self.bus_id:
+            # A bus built without the liveness plug-in has no receiver; the
+            # beat is still dispatched to subscribers like any message.
+            if (node and node != self.bus_id
+                    and self._liveness_engine is not None):
                 self._heartbeat_rx.note(node, interval)
             return
 
@@ -1070,7 +1131,8 @@ class ComposeIOBus:
         module log helpers keep working byte-for-byte (behavior-preservation over
         a purer 'publish to the log namespace directly' shape, per
         [DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS])."""
-        return self._log_engine.publish_log(namespace, value, source)
+        return self._require_engine("_log_engine", "log").publish_log(
+            namespace, value, source)
 
     # NOTE: `publish_critical` / `publish_ack` — the critical/ACK FRAME-STAMP
     # helpers — used to live here. They are transport QoS, not bus-core, and
@@ -1263,20 +1325,22 @@ class ComposeIOBus:
         """The bindings list, now owned by the default state_manager engine.
         Read by `status()`; exposed as a property so the historical attribute
         keeps answering."""
-        return self._binding_engine.bindings
+        eng = self._binding_engine
+        return [] if eng is None else eng.bindings
 
     def add_binding(self, source_ns: str, target_ns: str,
                     transform_config: list[dict] | None = None):
         """Add a simple sensor-to-actuator binding (delegates to state_manager)."""
-        self._binding_engine.add_binding(source_ns, target_ns, transform_config)
+        self._require_engine("_binding_engine", "state_manager").add_binding(
+            source_ns, target_ns, transform_config)
 
     def add_compound_binding(self, config: dict):
         """Add a compound multi-source binding (delegates to state_manager)."""
-        self._binding_engine.add_compound_binding(config)
+        self._require_engine("_binding_engine", "state_manager").add_compound_binding(config)
 
     def add_event_binding(self, config: dict):
         """Add an event-triggered binding (delegates to state_manager)."""
-        self._binding_engine.add_event_binding(config)
+        self._require_engine("_binding_engine", "state_manager").add_event_binding(config)
 
     # --- Selectors (DP-CIO-21) ---
 
@@ -1424,9 +1488,26 @@ class ComposeIOBus:
     # `publish_heartbeat` STAYS a callable bus method delegating to the LIVENESS
     # engine, so existing callers (and the heartbeat test) keep working.
 
-    def publish_heartbeat(self):
-        """Publish this node's liveness beat (delegates to the liveness plugin)."""
-        self._liveness_engine.publish_heartbeat()
+    def publish_heartbeat(self, node: str | None = None):
+        """Publish one liveness beat (delegates to the liveness plugin).
+
+        `node=None` is this bus's own beat, as before. `node="<id>"` is one
+        PROXY beat for that node, in the same wire shape (envelope src and
+        val.node both the given id)."""
+        self._require_engine("_liveness_engine", "liveness").publish_heartbeat(
+            node)
+
+    def beat_for(self, node: str, *, started_at: float | None = None) -> None:
+        """Beat on `node`'s behalf on every heartbeat tick until
+        `stop_beat_for(node)`. See `LivenessEngine.beat_for`."""
+        self._require_engine("_liveness_engine", "liveness").beat_for(
+            node, started_at=started_at)
+
+    def stop_beat_for(self, node: str) -> bool:
+        """Stop proxy beats for `node`; True if it was being beaten for. The
+        node goes silent at every receiver after 3 declared intervals."""
+        return self._require_engine(
+            "_liveness_engine", "liveness").stop_beat_for(node)
 
     # --- Introspection ---
 

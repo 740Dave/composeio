@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Dependencies
+
+- composeio now requires `composebus==0.1.3` (was 0.1.2). A minor, additive kernel change: `ComposeIOBus` gains
+  `default_plugins=` (choose the default plug-ins, for example a client bus without the `_bus/time` publisher) and
+  proxy heartbeats (`beat_for` / `stop_beat_for`). Existing code is unaffected.
+
 ### Changed (breaking for MCP client configs)
 
 - The MCP server that lets an agent drive the Composer app (the ComposeUX

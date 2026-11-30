@@ -1,5 +1,20 @@
 # composebus changelog
 
+## Unreleased (0.1.3)
+
+Minor, additive: two options on existing kernel plug-ins. A bus built without either option behaves exactly as in 0.1.2.
+
+- `ComposeIOBus(default_plugins=...)` chooses which of the five default plug-ins a bus installs (`state_manager`,
+  `discovery`, `time`, `liveness`, `log`; the tuple is `composebus.bus.DEFAULT_PLUGINS`). The default, `None`, installs
+  all five. A client bus that shares a broker with a bus master can leave out `time`, so it does not add a second
+  `_bus/time` publisher, and still beat. An unknown name raises `ValueError`. On a bus without a plug-in, that plug-in's
+  delegating methods (`add_binding`, `publish_log`, `publish_heartbeat`) raise a `RuntimeError` naming it.
+- Proxy heartbeats. `bus.beat_for(node_id, started_at=None)` makes the liveness plug-in beat on behalf of `node_id` on
+  every heartbeat tick, in the same wire shape as the bus's own beat (namespace `_bus/heartbeat`, type heartbeat,
+  envelope `src` and `val.node` both `node_id`, `val.interval_s` the declared cadence, `val.uptime_s` since
+  `started_at`). `bus.stop_beat_for(node_id)` stops it; receivers then mark the node silent after 3 intervals.
+  `bus.publish_heartbeat(node=...)` sends one beat for a given id. `beat_for` refuses the bus's own id.
+
 ## 0.1.2
 
 0.1.2: replace device identifiers in a source comment with documentation-range placeholders; no code change.

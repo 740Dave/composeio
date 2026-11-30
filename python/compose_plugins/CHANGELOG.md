@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Requires `composebus==0.1.3` (was 0.1.2), to stay on the in-tree kernel. A minor, additive kernel change; no
+  compose-plugins code changes.
+
 ### Added
 
 - **A new install-log finding, `snapshot-changed-without-event`.**

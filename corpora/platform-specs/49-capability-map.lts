@@ -248,20 +248,20 @@ created: 2026-07-28
 
 ### 3.1 Kernel plug-ins
 
-Five default plug-ins installed by ComposeIOBus.__init__ through each module's install_default(bus), so they run on every bus instance in any process (not only under ComposeServer). Each also has a ComposePlugin wrapper with default_loaded = True for the ComposeServer standup path. None has config keys.
+Five default plug-ins installed by ComposeIOBus.__init__ through each module's install_default(bus), so they run on every bus instance in any process (not only under ComposeServer). From composebus 0.1.3 a bus can be built with a subset (ComposeIOBus(default_plugins=...), see BLOCK-BUS-KERNEL config); the default is all five. Each also has a ComposePlugin wrapper with default_loaded = True for the ComposeServer standup path. None has config keys.
 
 #### [BLOCK-BUS-LIVENESS] Bus liveness kernel plug-in
 
 - kind: block
 - block-kind: kernel-plugin
 - purpose: Publishes this node's heartbeat and owns the heartbeat receiver behind bus.node_is_alive; leaves the liveness-oracle seat empty so a richer plug-in can take it.
-- publishes: _bus/heartbeat (type HEARTBEAT, scope global, value node/uptime_s/interval_s, cadence = the namespace's declared cadence, BUS_HEARTBEAT_INTERVAL_S = 5.0)
+- publishes: _bus/heartbeat (type HEARTBEAT, scope global, value node/uptime_s/interval_s, cadence = the namespace's declared cadence, BUS_HEARTBEAT_INTERVAL_S = 5.0); from composebus 0.1.3 also PROXY beats for named nodes on the same tick (bus.beat_for(node_id) / bus.stop_beat_for(node_id), or one beat by bus.publish_heartbeat(node=...)), each in the identical wire shape with envelope src = val.node = the proxied id; never the bus's own id unless asked by publish_heartbeat(node=bus_id)
 - subscribes: _bus/heartbeat (declared); in practice the kernel feeds the receiver from ANY inbound HEARTBEAT-typed message whatever its namespace (bus._dispatch_freshness), keyed by val.node over src, excluding its own bus_id
 - runs-in: any bus instance
 - ships-in: composebus 0.1.2 (LivenessPlugin, name liveness, version 1.0.0)
 - config: none (cadence comes from the _bus/heartbeat namespace declaration)
 - maturity: built-tested
-- evidence: python/composebus/tests/test_liveness_d1_d2_bringup.py 2 passed; python/tests/test_composeserver_default_sheds.py 21 passed; python/tests/test_freshness_receiver.py 18 passed. Live 2026-11-30: observed on the broker from intelligence-console and compose-launch-bar.
+- evidence: python/composebus/tests/test_liveness_d1_d2_bringup.py 2 passed; python/tests/test_composeserver_default_sheds.py 21 passed; python/tests/test_freshness_receiver.py 18 passed. Live 2026-11-30: observed on the broker from intelligence-console and compose-launch-bar. Proxy beats (0.1.3, unreleased): python/composebus/tests/test_default_plugins_and_proxy_beats.py 13 passed on 2026-11-30, with planted faults (proxy src set to the bus id; time installed on a client bus) each turning 2 tests red.
 - source: python/composebus/composebus/plugins/liveness.py
 - spec: CXC-CS-LIVENESS-FRESHNESS-SPLIT, CXC-CBK-LIVENESS-ORACLE-HOOK, CXC-CS-DEFAULT-PLUGINS (status: proposed, disagrees with the code, see BLOCKFIND-SPEC-VS-CODE-VERSIONS-PORTS)
 - depends-on-blocks: BLOCK-BUS-CLOCK, BLOCK-FRESHNESS-RECEIVER, BLOCK-NAMESPACE, BLOCK-PLUGIN-CONTRACT
@@ -277,7 +277,7 @@ Five default plug-ins installed by ComposeIOBus.__init__ through each module's i
 - purpose: Publishes _bus/time (whole UNIX seconds, uint32) promptly at start() and then at the namespace's declared cadence (1 Hz).
 - publishes: _bus/time
 - subscribes: NONE
-- runs-in: any bus instance, unless constructed with announce_time=False (bus.py:522)
+- runs-in: any bus instance, unless constructed with default_plugins that omit time (composebus 0.1.3) or started with announce_time=False (bus.py start(), which also silences the heartbeat)
 - ships-in: composebus 0.1.2 (TimePlugin, name time)
 - config: none (cadence from the namespace declaration; opt-out is the constructor flag announce_time)
 - maturity: built-tested
@@ -367,7 +367,7 @@ Machinery the plug-ins and apps use. These python/composebus/composebus modules 
 - subscribes: NONE
 - runs-in: in-process library, any process that imports it
 - ships-in: composebus 0.1.2
-- config: none
+- config: default_plugins (constructor, from composebus 0.1.3, unreleased): the default plug-ins to install, a subset of DEFAULT_PLUGINS = state_manager, discovery, time, liveness, log; None (the default) installs all five. Example: a client bus omits time so it adds no _bus/time publisher, and keeps liveness.
 - maturity: built-tested
 - evidence: python/composebus/tests/test_bus.py 25, python/composebus/tests/test_bus_concurrent_publish.py 4, python/composebus/tests/test_bus_scope_auto_resolve_union.py 9, python/composebus/tests/test_closure.py 1 passed.
 - source: python/composebus/composebus/bus.py
