@@ -1,6 +1,6 @@
 # composebus changelog
 
-## Unreleased (0.1.3)
+## 0.1.3 (2026-11-30)
 
 Minor, additive: two options on existing kernel plug-ins. A bus built without either option behaves exactly as in 0.1.2.
 
