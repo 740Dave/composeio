@@ -568,7 +568,9 @@ def test_real_paho_acquire_against_a_closed_port_returns_and_retries(monkeypatch
         assert h["connect_failures"] >= 2, "paho's loop thread did not retry"
         assert h["connected"] is False and h["started"] is True
     finally:
-        c.loop_stop()
+        from composeio.paho_compat import stop_network_loop
+        stop_network_loop(c, timeout=2)
+        bc._reset_for_tests()
 
 
 # --------------------------------------------------------------------------- #

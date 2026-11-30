@@ -151,6 +151,8 @@ import ast
 import os
 from pathlib import Path
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -684,3 +686,109 @@ def test_the_scan_actually_found_something():
     """A scanner that silently walks an empty tree passes leg 1 forever, and would
     make leg 2 fail for the wrong reason. Pin that it is really reading the repo."""
     assert _FOUND, "the paho scan found NOTHING — the walk is broken, not the repo clean"
+
+
+# --------------------------------------------------------------------------- #
+# [CXC-SOB-NETWORK-LOOP-SURVIVES] — no raw paho NETWORK LOOP outside paho_compat
+# --------------------------------------------------------------------------- #
+# paho's own `loop_start` thread dies on any exception its loop does not
+# classify, and then nothing reconnects and nothing reads the link as down
+# (the Intelligence Console was off the bus for 14 h on 2026-11-29). Every paho loop therefore
+# runs under `paho_compat.start_network_loop` / `stop_network_loop`. Outside
+# paho_compat, in scope (tests excluded: a test may drive a raw client to verify
+# the waist), each of these is a fork of that invariant:
+#   * any attribute reference `<expr>.loop_start` / `.loop_stop` / `.loop_forever`,
+#     called or not (`run = c.loop_start; run()` is the same call);
+#   * a string constant that IS one of those names, which is how
+#     `getattr(c, "loop_stop")` and `for fn in ("loop_stop", ...): getattr(c, fn)()`
+#     reach them (the launcher's own shape at 30fb95c7).
+# A method DEFINITION of that name on a test double is not a reference, and
+# prose that merely mentions a name is not a constant equal to it. AST, not grep.
+# An in-scope file that does not PARSE fails too: an unreadable file could hide
+# any of the above. KNOWN LIMIT (recorded in the spec): a COMPUTED name
+# (`getattr(c, "loop_" + "start")`, an f-string) is not seen.
+_RAW_LOOP_METHODS = frozenset({"loop_start", "loop_stop", "loop_forever"})
+_LOOP_OWNER = "python/composeio/paho_compat.py"
+
+
+class Unparseable(Exception):
+    """An in-scope file the raw-loop scan cannot read."""
+
+
+def raw_loop_calls_in(source: str, filename: str = "<scan>") -> list[int]:
+    """Line numbers referencing paho's own loop methods (see above).
+    Raises Unparseable for a file that does not parse."""
+    try:
+        tree = ast.parse(source, filename=filename)
+    except SyntaxError as e:
+        raise Unparseable(f"{filename}:{e.lineno}: {e.msg}") from e
+    lines = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _RAW_LOOP_METHODS:
+            lines.add(node.lineno)
+        elif (isinstance(node, ast.Constant) and isinstance(node.value, str)
+              and node.value in _RAW_LOOP_METHODS):
+            lines.add(node.lineno)
+    return sorted(lines)
+
+
+_UNPARSEABLE: dict[str, str] = {}
+
+
+def _scan_raw_loops() -> dict[str, list[int]]:
+    found: dict[str, list[int]] = {}
+    _UNPARSEABLE.clear()
+    for dirpath, dirs, files in os.walk(_REPO_ROOT):
+        dirs[:] = [d for d in dirs
+                   if d not in _SKIP_DIRS and not d.startswith(_SKIP_DIR_PREFIXES)]
+        for fn in files:
+            if not fn.endswith(".py"):
+                continue
+            path = Path(dirpath) / fn
+            rel = path.relative_to(_REPO_ROOT).as_posix()
+            if rel == _LOOP_OWNER or not _in_scope(rel):
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            try:
+                hits = raw_loop_calls_in(text, filename=str(path))
+            except Unparseable as e:
+                _UNPARSEABLE[rel] = str(e)
+                continue
+            if hits:
+                found[rel] = hits
+    return found
+
+
+def test_no_raw_paho_network_loop_outside_paho_compat():
+    offenders = _scan_raw_loops()
+    assert not _UNPARSEABLE, (
+        "in-scope file(s) the raw-loop scan cannot parse (they could hide a raw "
+        f"paho loop): {_UNPARSEABLE}")
+    detail = "\n".join(f"  {rel}:{','.join(map(str, ls))}"
+                       for rel, ls in sorted(offenders.items()))
+    assert not offenders, (
+        f"raw paho network-loop references outside {_LOOP_OWNER} "
+        f"([CXC-SOB-NETWORK-LOOP-SURVIVES]):\n{detail}\n"
+        "Use composeio.paho_compat.start_network_loop / stop_network_loop: "
+        "paho's own loop thread dies silently on an unclassified exception.")
+
+
+@pytest.mark.parametrize("src,n", [
+    ("c.loop_start()\n", 1),                                        # call
+    ("self._mqtt_client.loop_stop()\n", 1),
+    ("client.loop_forever(retry_first_connection=True)\n", 1),
+    ("run = self._mqtt_client.loop_start\nrun()\n", 1),             # an alias
+    ("for fn in ('loop_stop', 'disconnect'):\n    getattr(m, fn)()\n", 1),  # getattr by name
+    ("getattr(c, 'loop_forever')()\n", 1),
+    ("# client.loop_start() in a comment\ns = 'c.loop_stop() is prose'\n", 0),
+    ('"""Docs: we never call loop_start here."""\n', 0),
+    ("class Fake:\n    def loop_forever(self):\n        pass\n", 0),  # test double
+    ("start_network_loop(client)\n", 0),
+])
+def test_the_raw_loop_scan_sees_references_not_prose(src, n):
+    assert len(raw_loop_calls_in(src)) == n
+
+
+def test_an_unparseable_file_is_not_a_silent_pass():
+    with pytest.raises(Unparseable):
+        raw_loop_calls_in("def broken(:\n    c.loop_start()\n", "broken.py")

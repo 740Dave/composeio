@@ -340,8 +340,9 @@ def _publish_intent_mqtt(mqtt_url: str, payload: dict) -> None:
     the process may exit immediately. The old code called
     ``info.wait_for_publish``; ``bus.publish_state`` returns as soon as the
     transport has queued the frame, so the transport is stopped explicitly —
-    ``MQTTTransport.stop`` runs ``loop_stop`` + ``disconnect``, which flushes
-    paho's outbound queue. Dropping that would make a QoS-1 intent vanish on a
+    ``MQTTTransport.stop`` runs ``paho_compat.stop_network_loop``, which waits
+    (bounded) for accepted QoS 1/2 publishes and writes every queued packet
+    before DISCONNECT. Dropping that would make a QoS-1 intent vanish on a
     fast exit, silently, which is the failure mode this file has already had once.
     """
     from composeio import source_bus

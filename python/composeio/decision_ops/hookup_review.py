@@ -535,8 +535,8 @@ def _publish_intent_bus(mqtt_url: str, payload: dict) -> None:
 
     ONE-SHOT, SO IT FLUSHES: this runs inside an MCP server process with no bus
     and no event loop, and may exit immediately after; ``bus.stop()`` runs the
-    transport's ``loop_stop`` + ``disconnect``, which flushes paho's outbound
-    queue.  Without it a QoS-1 intent vanishes silently on a fast exit."""
+    transport's ``paho_compat.stop_network_loop``, which flushes paho's
+    outbound queue.  Without it a QoS-1 intent vanishes silently on a fast exit."""
     from composeio import source_bus
     from composeio.namespace import Scope
     bus = source_bus.acquire_bus(mqtt_url, label=f"{SRC}-{os.getpid()}")

@@ -5,8 +5,8 @@ Phase 2a step 2a of the bus-connection collapse (2026-08-08).
 
 THE MEASUREMENT THAT MOTIVATED THIS. The live console process held **20 TCP
 connections to the broker and 45 threads**, because 17 of its 18 in-process data
-sources each constructed their own `mqtt.Client()` — and every paho
-`loop_start()` spawns its own network thread. All of that traffic is intra-app:
+sources each constructed their own `mqtt.Client()` — and each client's paho
+network loop ran its own thread. All of that traffic is intra-app:
 the widgets subscribing it live in the SAME process.
 
 WHY IT LOOKED LIKE THAT, AND WHY THE REASON EXPIRED. Per
@@ -45,7 +45,7 @@ CONNECTING — THE CALLER-VISIBLE CONTRACT (w-26, 2026-11-27)
 that was down at start raised `ConnectionRefusedError` (or another `OSError`) to
 the caller, and nothing ever retried. They now start the client through
 `transport_mqtt.connect_with_backoff`, the same backoff + `connect_async` +
-`loop_start` sequence `MQTTTransport.start()` uses since PR #16. So:
+supervised-loop sequence `MQTTTransport.start()` uses ([CXC-SOB-NETWORK-LOOP-SURVIVES]). So:
 
   * they return a client whose connection is IN PROGRESS, not established, and
     they do not raise for an unreachable broker; paho's loop thread retries with
@@ -77,7 +77,9 @@ loudly, DEC-HOP-OLD-BROKER-OFFLINE-ON-PURPOSE-2026-11-27). So, per broker:
     `last_error`, `last_success` (epoch seconds, None if never) and
     `pending`, `pending_dropped`, `retained_cached` and `retained_replayed`,
     all None here: bus_client keeps no queue and no replay cache of its
-    own, and the QoS 1/2 messages paho holds are not counted by paho's API.
+    own, and the QoS 1/2 messages paho holds are not counted by paho's API;
+    plus `loop_alive` and `loop_crashes`, the paho network thread's state. A
+    dead loop reads `connected: False` ([CXC-SOB-NETWORK-LOOP-SURVIVES]).
 
 Clients are built with `paho_compat.new_paho_client` (re-exported by
 `transport_mqtt`), so paho 1.x and 2.x both construct (2.x gets
@@ -208,12 +210,14 @@ def _wire_health(client, host: str, port: int) -> None:
                f"{MQTTTransport.RECONNECT_MAX_DELAY_S}s")
 
     def on_connect_fail(client, userdata):
+        from composeio.transport_mqtt import outage_log_level
         link.record_failure(
             "connection attempt failed",
             f"MQTT connect to {target} FAILED (bus_client shared connection); "
             f"is this the broker this process should use? Retrying with "
             f"backoff {backoff}",
-            f"MQTT connect to {target} still failing (bus_client)")
+            f"MQTT connect to {target} still failing (bus_client)",
+            level=outage_log_level(link, client))
 
     def on_connect(client, userdata, flags, rc, properties=None):
         code = getattr(rc, "value", rc)
@@ -266,12 +270,18 @@ def health(mqtt_url: str) -> dict:
     None (see the module docstring).
     """
     host, port = parse_mqtt_url(mqtt_url)
+    from composeio.paho_compat import network_loop_state
     with _LOCK:
         link = _HEALTH.get((host, port))
-        started = (host, port) in _SHARED
+        client = _SHARED.get((host, port))
+        started = client is not None
     if link is None:
         link = _new_link(f"{host}:{port}")
-    return link.health(started=started, pending=None, pending_dropped=None)
+    # A dead network loop reads DOWN ([CXC-SOB-NETWORK-LOOP-SURVIVES]).
+    alive, crashes = (network_loop_state(client) if client is not None
+                      else (None, None))
+    return link.health(started=started, pending=None, pending_dropped=None,
+                       loop_alive=alive, loop_crashes=crashes)
 
 
 # --------------------------------------------------------------------------- #
@@ -378,9 +388,10 @@ def subscribe(mqtt_url: str, topic_filter: str, handler, *, label: str,
     and any later drop. bus_client owns `on_connect`, `on_connect_fail`,
     `on_disconnect` and `on_message`; do not reassign any of them.
 
-    IMPORTANT — the caller must NOT call `loop_forever()` on the returned client.
-    The shared client already runs `loop_start()`, and a second loop would
-    conflict. A source whose `run()` used `loop_forever()` to stay alive must
+    IMPORTANT — the caller must NOT run a network loop on the returned client.
+    The shared client already runs the supervised loop
+    (`paho_compat.start_network_loop`), and a second loop would conflict. A
+    source whose `run()` used paho's blocking loop to stay alive must
     park on its own stop-Event instead: under `DataSourceSupervisor`, a clean
     RETURN is read as "yielded my singleton" and triggers a reclaim RETRY loop,
     so returning early is not harmless.

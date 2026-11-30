@@ -604,7 +604,7 @@ class Launcher:
         # CallbackAPIVersion). Lazy, like every composeio import here.
         if _PY_ROOT not in sys.path:
             sys.path.insert(0, _PY_ROOT)
-        from composeio.paho_compat import new_paho_client
+        from composeio.paho_compat import new_paho_client, start_network_loop
         client = new_paho_client(mqtt=mqtt,
                                  client_id=f"intelligence-launcher-{self.id}",
                                  protocol=mqtt.MQTTv5)
@@ -622,8 +622,12 @@ class Launcher:
                 self._log(f"[launcher] {_iso_now()} bus connect failed rc={rc}")
 
         client.on_connect = _on_connect
-        client.connect(host, port, keepalive=60)
-        client.loop_start()
+        # connect_async: the loop thread makes the connection (and retries it),
+        # so on_connect runs on the loop thread, never on this one; and a
+        # broker that is down at start is retried, not raised.
+        client.connect_async(host, port, keepalive=60)
+        # The supervised loop ([CXC-SOB-NETWORK-LOOP-SURVIVES]), never loop_start.
+        start_network_loop(client, name=f"launcher-{self.id}")
         self._mqtt = client
         return client
 
@@ -790,11 +794,11 @@ class Launcher:
             except Exception:
                 pass
         if self._mqtt is not None:
-            for fn in ("loop_stop", "disconnect"):
-                try:
-                    getattr(self._mqtt, fn)()
-                except Exception:
-                    pass
+            try:
+                from composeio.paho_compat import stop_network_loop
+                stop_network_loop(self._mqtt)
+            except Exception:
+                pass
         self.child.shutdown()   # SIGTERM the child + close the master fd ([CXC-TERM-PTYCORE])
 
 

@@ -28,7 +28,9 @@ from composeio.transport import Transport, BusMessage, MessageType
 from composeio.bus_client import topic_matches as _topic_matches
 # paho 1.x / 2.x construction lives in a pure helper module so code that must
 # not import a transport (the launcher) can use it too; re-exported here.
-from composeio.paho_compat import new_paho_client  # noqa: E402,F401
+from composeio.paho_compat import (new_paho_client, network_loop_state,  # noqa: E402,F401
+                                   start_network_loop, stop_network_loop,
+                                   last_logged_crash)
 
 logger = logging.getLogger("composeio.transport.mqtt")
 
@@ -424,7 +426,8 @@ def connect_with_backoff(client, host, port, *, keepalive=60, min_delay=None,
     so ``bus_client`` runs the same one instead of a copy: bounded backoff via
     ``reconnect_delay_set`` (defaults: ``MQTTTransport.RECONNECT_MIN_DELAY_S`` /
     ``RECONNECT_MAX_DELAY_S``, read at call time), then ``connect_async`` (which
-    records the target and does no I/O) and ``loop_start``. paho's loop thread
+    records the target and does no I/O) and ``paho_compat.start_network_loop``
+    (the supervised loop, [CXC-SOB-NETWORK-LOOP-SURVIVES]). The loop thread
     makes the first attempt and every later one, so "broker down at start" and
     "broker dropped mid-run" are the same case and neither raises to the
     caller. The caller re-subscribes in ``on_connect``: a ``subscribe()`` made
@@ -440,7 +443,23 @@ def connect_with_backoff(client, host, port, *, keepalive=60, min_delay=None,
         max_delay = MQTTTransport.RECONNECT_MAX_DELAY_S
     client.reconnect_delay_set(min_delay=min_delay, max_delay=max_delay)
     client.connect_async(host, port, keepalive=keepalive, **connect_kwargs)
-    client.loop_start()
+    # The supervised loop, never paho's loop_start: it survives any exception
+    # and marks the link down ([CXC-SOB-NETWORK-LOOP-SURVIVES]).
+    start_network_loop(client, name=f"{host}:{port}", min_delay=min_delay,
+                       max_delay=max_delay)
+
+
+def outage_log_level(link, client) -> int:
+    """ERROR, or WARNING when this outage already has its loud line.
+
+    One loud line per outage ([CXC-SOB-NETWORK-LOOP-SURVIVES]): if the
+    supervised loop logged a crash (at ERROR) after the link's last successful
+    connect, the connect-failed line for the same outage is a WARNING."""
+    crashed = last_logged_crash(client) if client is not None else None
+    if crashed is not None and (link.last_success is None
+                                or crashed >= link.last_success):
+        return logging.WARNING
+    return logging.ERROR
 
 
 class LinkHealth:
@@ -532,7 +551,8 @@ class LinkHealth:
         }
 
     def health(self, *, started: bool, pending, pending_dropped,
-               retained_cached=None, retained_replayed=None) -> dict:
+               retained_cached=None, retained_replayed=None,
+               loop_alive=None, loop_crashes=None) -> dict:
         """The health() structure of MQTTTransport and bus_client, key for key.
 
         `pending` is how many messages are held for the first (or next)
@@ -545,11 +565,23 @@ class LinkHealth:
         ([CXC-SOB-RETAINED-REASSERT-ON-RECONNECT]); both None on bus_client,
         which keeps no cache. The keys are always present so the two builders
         stay key for key identical.
+
+        `loop_alive` is whether the paho network thread is running and
+        `loop_crashes` how many exceptions its supervisor caught
+        ([CXC-SOB-NETWORK-LOOP-SURVIVES]); both None when the client cannot
+        say (not built by `new_paho_client`). A DEAD loop forces `connected`
+        to False whatever the link flag says: a crashed thread runs no
+        `on_disconnect`, so the flag alone would keep reading True for a
+        socket that is gone (seen on the live console, 2026-11-29).
         """
-        return {**self.snapshot(), "started": started, "pending": pending,
+        snap = self.snapshot()
+        if loop_alive is False:
+            snap["connected"] = False
+        return {**snap, "started": started, "pending": pending,
                 "pending_dropped": pending_dropped,
                 "retained_cached": retained_cached,
-                "retained_replayed": retained_replayed}
+                "retained_replayed": retained_replayed,
+                "loop_alive": loop_alive, "loop_crashes": loop_crashes}
 
 
 class MQTTTransport(Transport):
@@ -1081,7 +1113,7 @@ class MQTTTransport(Transport):
             # thread makes the first attempt and every later one with the
             # backoff above, so "down at start" and "dropped mid-run" are now
             # the same case, and `on_connect` re-subscribes + flushes on each.
-            # The sequence (backoff, connect_async, loop_start) is
+            # The sequence (backoff, connect_async, supervised loop) is
             # `connect_with_backoff`, shared with `bus_client`.
             connect_with_backoff(self._client, self._broker, self._port,
                                  keepalive=60,
@@ -1142,13 +1174,19 @@ class MQTTTransport(Transport):
     def stop(self):
         """Disconnect from MQTT broker."""
         if self._client:
-            self._client.loop_stop()
-            self._client.disconnect()
+            # disconnect() behind every pending packet, then join the loop.
+            stop_network_loop(self._client)
             self._connected = False
 
     @property
     def is_connected(self) -> bool:
-        return self._connected
+        """`health()["connected"]`: the link flag AND a network loop that is
+        not known dead ([CXC-SOB-NETWORK-LOOP-SURVIVES])."""
+        if not self._connected:
+            return False
+        alive, _ = (network_loop_state(self._client)
+                    if self._client is not None else (None, None))
+        return alive is not False
 
     # The link state lives in `self._link` (a `LinkHealth`, shared with
     # bus_client); these keep the names the rest of this class uses.
@@ -1187,11 +1225,14 @@ class MQTTTransport(Transport):
         says why it is false: never started, or how many attempts have failed
         since the last success and with what error.
         """
+        alive, crashes = (network_loop_state(self._client)
+                          if self._client is not None else (None, None))
         return self._link.health(started=self._client is not None,
                                  pending=len(self._pending),
                                  pending_dropped=self._pending_dropped,
                                  retained_cached=len(self._retained_cache),
-                                 retained_replayed=self._retained_replayed)
+                                 retained_replayed=self._retained_replayed,
+                                 loop_alive=alive, loop_crashes=crashes)
 
     def _on_connect_fail(self, client, userdata):
         """paho could not open the connection; its loop thread will retry."""
@@ -1201,13 +1242,16 @@ class MQTTTransport(Transport):
             f"MQTT connect to {self._broker}:{self._port} failed; retrying "
             f"with backoff {self.RECONNECT_MIN_DELAY_S}-"
             f"{self.RECONNECT_MAX_DELAY_S}s, {len(self._pending)} message(s) "
-            f"held")
+            f"held",
+            level=outage_log_level(self._link, self._client))
 
-    def _record_failure(self, kind: str, first_line: str) -> None:
+    def _record_failure(self, kind: str, first_line: str,
+                        level: int = logging.ERROR) -> None:
         """Count one failed attempt, and log it through the throttle."""
         self._link.record_failure(
             kind, first_line,
             f"MQTT connect to {self._broker}:{self._port} still failing ({kind})",
+            level=level,
             extra=lambda: f", {len(self._pending)} message(s) held")
 
     def _throttled_log(self, level: int, kind: str, first_line: str,

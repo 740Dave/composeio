@@ -904,15 +904,18 @@ class CANMQTTBridge:
             # already un-ageable, so this hop is the first one that CAN date a
             # value.
             # Built at the paho seam so paho 2.x constructs too.
-            from composeio.paho_compat import new_paho_client
+            from composeio.paho_compat import new_paho_client, start_network_loop
             self._mqtt_client = new_paho_client(mqtt=mqtt,
                                                 client_id=MQTT_CLIENT_ID,
                                                 protocol=mqtt.MQTTv5)
             self._mqtt_client.on_connect = self._on_mqtt_connect
             self._mqtt_client.on_message = self._on_mqtt_message
-            self._mqtt_client.connect(MQTT_BROKER, MQTT_PORT, keepalive=60)
-            self._mqtt_client.loop_start()
-            logger.info(f"MQTT connected: {MQTT_BROKER}:{MQTT_PORT}")
+            # connect_async: callbacks run on the loop thread, and a broker
+            # that is down at start is retried ([CXC-SOB-NETWORK-LOOP-SURVIVES]).
+            self._mqtt_client.connect_async(MQTT_BROKER, MQTT_PORT, keepalive=60)
+            # Supervised ([CXC-SOB-NETWORK-LOOP-SURVIVES]), never loop_start.
+            start_network_loop(self._mqtt_client, name="can-mqtt-bridge")
+            logger.info(f"MQTT connecting: {MQTT_BROKER}:{MQTT_PORT} (supervised loop)")
         except Exception as e:
             logger.error(f"MQTT setup failed: {e}")
 
@@ -964,8 +967,8 @@ class CANMQTTBridge:
         if self._can_bus:
             self._can_bus.close()
         if self._mqtt_client:
-            self._mqtt_client.loop_stop()
-            self._mqtt_client.disconnect()
+            from composeio.paho_compat import stop_network_loop
+            stop_network_loop(self._mqtt_client)
         logger.info("bridge down. relayed CAN->MQTT=%d MQTT->CAN=%d "
                     "(echo guard dropped %d, filter dropped %d, "
                     "learned %d namespace(s), status published %d time(s))",

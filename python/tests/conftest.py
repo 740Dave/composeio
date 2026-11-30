@@ -245,3 +245,34 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config) -> None:
     else:
         write(f"mcp-config gate: INERT — {st['path']} is present, so all {st['marked']} "
               f"gated test(s) RAN.")
+
+
+# --------------------------------------------------------------------------- #
+# [CXC-SOB-NETWORK-LOOP-SURVIVES]: no test module may LEAK a supervised MQTT
+# loop thread. A leaked `mqtt-loop-*` thread keeps reconnecting until the
+# session ends (a raw `loop_stop()` teardown once did this, which is a
+# silent no-op on a supervised client). Checked per MODULE, so the error lands
+# on the module that leaked it; a short grace lets a stopping loop finish.
+# --------------------------------------------------------------------------- #
+import threading as _threading  # noqa: E402
+import time as _time  # noqa: E402
+
+
+def _live_loop_threads(exclude) -> list:
+    return [t for t in _threading.enumerate()
+            if t.name.startswith("mqtt-loop-") and t.is_alive() and t not in exclude]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _no_leaked_mqtt_loop_thread(request):
+    before = set(_threading.enumerate())
+    yield
+    deadline = _time.monotonic() + 3.0
+    leaked = _live_loop_threads(before)
+    while leaked and _time.monotonic() < deadline:
+        _time.sleep(0.05)
+        leaked = _live_loop_threads(before)
+    if leaked:
+        pytest.fail(f"{request.module.__name__} leaked supervised MQTT loop "
+                    f"thread(s) {[t.name for t in leaked]}: stop each client "
+                    f"with paho_compat.stop_network_loop", pytrace=False)
