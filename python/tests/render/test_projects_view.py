@@ -279,26 +279,22 @@ def test_parser_wires_one_subscription():
 # glass-checkable PNG proofs (roster + a project selected)
 # =============================================================================
 
-def test_projects_view_render_png():
+def test_projects_view_render_png(capture_dir):
     """Golden capture: the full roster + the (compliant, own-repo) default
     selection showing the Open ▸ decision seam."""
     w, _ = _mounted()
     c = _drawn(w)
-    cap_dir = os.path.join(HERE, "captures")
-    os.makedirs(cap_dir, exist_ok=True)
-    out = os.path.join(cap_dir, "projects_view.png")
+    out = str(capture_dir / "projects_view.png")
     c.save_png(out)
     assert os.path.exists(out) and os.path.getsize(out) > 3000
 
 
-def test_projects_view_flagged_selection_png():
+def test_projects_view_flagged_selection_png(capture_dir):
     """A flagged project selected (monorepo, NO decision-LTS) — the
     missing-decision nag + the structure-gap list."""
     w, _ = _mounted()
     w._selected = "visual-composer"
     c = _drawn(w)
-    cap_dir = os.path.join(HERE, "captures")
-    os.makedirs(cap_dir, exist_ok=True)
-    out = os.path.join(cap_dir, "projects_view_flagged.png")
+    out = str(capture_dir / "projects_view_flagged.png")
     c.save_png(out)
     assert os.path.exists(out) and os.path.getsize(out) > 3000

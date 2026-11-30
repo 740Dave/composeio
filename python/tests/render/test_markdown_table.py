@@ -331,7 +331,7 @@ def test_table_and_prose_coexist_in_one_bubble():
 
 # ── seeded full-scene render (glass-checkable PNG) ────────────────────────────
 
-def test_seeded_console_table_render(tmp_path):
+def test_seeded_console_table_render(tmp_path, capture_dir):
     w = ChatThreadWidget("console")
     w.on_bus_state("thread/narration",
                    {"from": "architect",
@@ -345,7 +345,5 @@ def test_seeded_console_table_render(tmp_path):
     out = tmp_path / "chat_thread_table.png"
     c.save_png(str(out))
     assert out.exists() and out.stat().st_size > 3000
-    # also drop a copy into the repo captures dir for the human glass-check
-    cap_dir = os.path.join(HERE, "captures")
-    os.makedirs(cap_dir, exist_ok=True)
-    c.save_png(os.path.join(cap_dir, "chat_thread_table.png"))
+    # also drop a copy into the capture dir for the human glass-check
+    c.save_png(str(capture_dir / "chat_thread_table.png"))

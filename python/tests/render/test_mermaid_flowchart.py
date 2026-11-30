@@ -340,7 +340,7 @@ def test_mixed_doc_lays_out_taller_than_prose_only():
 
 # ── seeded PNG for a human glass-check ──────────────────────────────────────
 
-def test_seeded_mermaid_render_png(tmp_path):
+def test_seeded_mermaid_render_png(tmp_path, capture_dir):
     doc = ("# Deployment Flow\n\nThe boot sequence:\n\n```mermaid\n" + FLOW
            + "```\n\nAcross client and server:\n\n```mermaid\n" + SWIM
            + "```\n\nAn unsupported type:\n\n```mermaid\nsequenceDiagram\n"
@@ -351,6 +351,4 @@ def test_seeded_mermaid_render_png(tmp_path):
     out = tmp_path / "mermaid_markdown.png"
     c.save_png(str(out))
     assert out.exists()
-    cap_dir = os.path.join(HERE, "captures")
-    os.makedirs(cap_dir, exist_ok=True)
-    c.save_png(os.path.join(cap_dir, "mermaid_markdown.png"))
+    c.save_png(str(capture_dir / "mermaid_markdown.png"))

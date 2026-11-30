@@ -16,8 +16,9 @@ Goldens live in reference_images/ and regenerate via:
     CXC_REGEN_GOLDENS=1 python3 -m pytest tests/render/test_lottie.py
 
 Cross-platform byte-identity evidence: test_capture_sampled_frames writes
-PNGs + decoded-RGBA SHA-256 hashes to captures/lottie/<platform>/ — run
-the file on macOS and the RPi and diff the manifests.
+PNGs + decoded-RGBA SHA-256 hashes to <capture dir>/lottie/<platform>/ — run
+the file on macOS and the RPi with COMPOSEIO_CAPTURE_DIR set and diff the
+manifests.
 """
 
 from __future__ import annotations
@@ -541,12 +542,12 @@ def test_stale_instance_hygiene_unmount_unregisters(slider_src):
 # Cross-platform byte-identity capture ([CXC-LOT-C1] evidence)
 # ---------------------------------------------------------------------------
 
-def test_capture_sampled_frames_for_crosscheck():
+def test_capture_sampled_frames_for_crosscheck(capture_dir):
     """Write sampled dradis frames + decoded-RGBA SHA-256 hashes to
-    captures/lottie/<platform>/.  Run on macOS and the RPi, then diff
+    <capture dir>/lottie/<platform>/.  Run on macOS and the RPi, then diff
     the manifests — identical hashes == byte-identical frames."""
     plat = "darwin" if sys.platform == "darwin" else "linux"
-    out_dir = os.path.join(HERE, "captures", "lottie", plat)
+    out_dir = str(capture_dir / "lottie" / plat)
     os.makedirs(out_dir, exist_ok=True)
 
     samples = [0.0, 0.25, 0.5, 1.0, 1.5, 1.9833333333, 2.25, 2.5]

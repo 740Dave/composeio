@@ -59,6 +59,21 @@ def _no_stale_child_mcp_configs():
 
 
 @pytest.fixture
+def capture_dir(tmp_path) -> Path:
+    """Where a test writes its glass-check PNGs.
+
+    Defaults to a per-test temporary directory, so a test run never writes into
+    the tracked ``captures/`` folder (an untracked or modified capture there makes
+    the next run's capture-drift check fail).  Set ``COMPOSEIO_CAPTURE_DIR`` to
+    write the PNGs somewhere you can look at them.
+    """
+    override = os.environ.get("COMPOSEIO_CAPTURE_DIR")
+    path = Path(override) if override else tmp_path / "captures"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@pytest.fixture
 def canvas() -> SkiaCanvas:
     """A 200x200 SkiaCanvas ready for drawing."""
     c = SkiaCanvas()

@@ -211,7 +211,7 @@ def test_parser_wires_open_and_meta():
 # seeded full render (glass-checkable PNG)
 # =============================================================================
 
-def test_seeded_doc_browser_render_png():
+def test_seeded_doc_browser_render_png(capture_dir):
     w, _ = _mounted()
     w.on_bus_state(DEFAULT_DOCS_NAMESPACE, META)
     w.on_bus_state(DEFAULT_OPEN_NAMESPACE, PRINCIPLES)
@@ -220,8 +220,6 @@ def test_seeded_doc_browser_render_png():
     c.set_fill_color(0x07, 0x0A, 0x0F, 255)
     c.fill_rect(0, 0, 1256, 1524)
     w.draw(c, RECT)
-    cap_dir = os.path.join(HERE, "captures")
-    os.makedirs(cap_dir, exist_ok=True)
-    out = os.path.join(cap_dir, "doc_browser.png")
+    out = str(capture_dir / "doc_browser.png")
     c.save_png(out)
     assert os.path.exists(out) and os.path.getsize(out) > 5000

@@ -19,7 +19,7 @@ a stationary throttle dead.  So:
   negative  an UNDECLARED namespace silent forever     -> UNtreated (C8)
   negative  a live publisher restating a steady value  -> UNtreated (C9)
 
-Captures land in tests/render/captures/staleness/ for David's eyes — this is a
+Captures land in the capture dir (see the `capture_dir` fixture) for David's eyes — this is a
 visual-language change and it cannot be self-certified.
 """
 
@@ -48,7 +48,13 @@ from composeio.render.widget import Rect, Widget
 
 from .conftest import surface_to_array
 
-CAPTURES = Path(HERE) / "captures" / "staleness"
+CAPTURES = Path(HERE) / "captures" / "staleness"   # rebound per test below
+
+
+@pytest.fixture(autouse=True)
+def _captures_to_capture_dir(capture_dir, monkeypatch):
+    """Send this module's PNGs to the per-run capture dir, not the tracked folder."""
+    monkeypatch.setattr(sys.modules[__name__], "CAPTURES", capture_dir / "staleness")
 
 
 # --------------------------------------------------------------------------- #
