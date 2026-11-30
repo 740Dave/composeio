@@ -274,8 +274,8 @@ class InstallLog:
 @dataclass(frozen=True)
 class InstallLogFinding:
     """One install-log finding ([CXC-PC-V02-INSTALL-LOG-FINDINGS-METHOD]):
-    ``kind`` is unreflected-event, snapshot-ahead, malformed-line, seq-gap, (0.3) staged-data-left or
-    unreadable. ``message`` never quotes a line or an exception's text."""
+    ``kind`` is unreflected-event, snapshot-ahead, snapshot-changed-without-event,
+    malformed-line, seq-gap, (0.3) staged-data-left or unreadable. ``message`` never quotes a line or an exception's text."""
 
     kind: str
     domain: "str | None"
@@ -346,6 +346,23 @@ def install_log_findings(log_path: Path, installs_path: Path) -> "tuple[InstallL
                     f"installs.jsonl event {e['seq']} ({e['event']} of {domain} "
                     f"{e['version']}) is not reflected in installs.json "
                     f"(record is at event {at})"))
+        # A record whose event_seq names an event, but which no longer says what that
+        # event did: installs.json was rewritten with no event appended (a library
+        # older than the log, which keeps the unknown event_seq key, or a hand edit).
+        by_seq = {e["seq"]: e for e in events}
+        for domain, rec in records.items():
+            at = _record_seq(rec)
+            e = by_seq.get(at) if at > 0 else None
+            if not isinstance(rec, dict) or e is None or e["domain"] != domain \
+                    or e["event"] == "abort" or e["event"] in NON_SNAPSHOT_EVENTS:
+                continue
+            differs = _snapshot_differs(rec, e)
+            if differs:
+                out.append(InstallLogFinding(
+                    "snapshot-changed-without-event", domain, at, None, None,
+                    f"installs.json record for {domain} is at event {at} "
+                    f"({e['event']}) but differs from it in {', '.join(differs)}; "
+                    "installs.json changed without an installs.jsonl event"))
         last = events[-1]["seq"] if events else 0
         for domain, rec in records.items():
             at = _record_seq(rec)
@@ -356,6 +373,20 @@ def install_log_findings(log_path: Path, installs_path: Path) -> "tuple[InstallL
                     f"last event {last} of installs.jsonl"))
     out.sort(key=lambda f: (f.kind, f.domain or "", f.line or 0, f.seq or 0))
     return tuple(out)
+
+
+def _snapshot_differs(rec: dict, event: dict) -> "list[str]":
+    """The fields in which a record differs from the event its ``event_seq`` names:
+    ``state`` against the event's ``to_state``, ``version`` (``last_version`` once
+    uninstalled) and, while the record carries one, ``manifest_sha256``."""
+    out = []
+    if rec.get("state") != event["to_state"]:
+        out.append("state")
+    if rec.get("version", rec.get("last_version")) != event["version"]:
+        out.append("version")
+    if "manifest_sha256" in rec and rec["manifest_sha256"] != event["manifest_sha256"]:
+        out.append("manifest_sha256")
+    return out
 
 
 def _record_seq(rec: Any) -> int:

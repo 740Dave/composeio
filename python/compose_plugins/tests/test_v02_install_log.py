@@ -568,7 +568,10 @@ def test_CXC_PC_V02_T_INSTALL_LOG_FINDINGS_METHOD(tmp_path):
     _append_raw(pm, b"{not json\n")
     scenarios["malformed-line"] = (h, pm, dict(domain=None, seq=None, line=2, code="not-json"))
     h, pm = _installed(tmp_path, "gap")
-    _append_raw(pm, line(3, event="enable", from_state="installed", to_state="enabled"))
+    # the forged event says what the record says, so the gap is the only finding
+    # (a record that differs from its event is snapshot-changed-without-event)
+    _append_raw(pm, line(3, event="install", from_state="available", to_state="installed",
+                         manifest_sha256=pm.record(D)["manifest_sha256"]))
     _set_event_seq(h, 3)
     scenarios["seq-gap"] = (h, pm, dict(domain=None, seq=3, line=2, code=None))
     h, pm = _installed(tmp_path, "unreadable")

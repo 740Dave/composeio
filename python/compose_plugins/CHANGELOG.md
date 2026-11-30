@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A new install-log finding, `snapshot-changed-without-event`.**
+  `install_log_findings()` reports a record in `installs.json` whose `event_seq` names an
+  event of `installs.jsonl` but which no longer says what that event did: its `state`
+  differs from the event's `to_state`, its `version` (`last_version` once uninstalled)
+  from the event's `version`, or its `manifest_sha256` from the event's. That is a snapshot
+  that changed with no event logged, for example after compose-plugins 0.1.0 (which has
+  no install log and keeps the `event_seq` key when it rewrites a record) enabled,
+  disabled or upgraded a plug-in, or after a hand edit. The finding carries the domain and
+  the `seq` the record points at, and its message names the fields that differ. Like every
+  finding, it is reported and never repaired or blocking. The package version is
+  unchanged.
+
 ## 0.5.1
 
 Clarifies how a plug-in's `ui` is served. The contract stays "0.5": no manifest field,
@@ -414,3 +430,167 @@ New: `tests/test_v03_*.py`, one test or more per v0.3 test node of spec 95 and e
 control, named with the node id. Tests of 0.2 whose assertion IS the library's own contract
 constant, the footer, the key set of a library-written log line, or the old `accepted=False`
 behaviour were adapted and are listed in the build report; the 0.2 fixtures are unmodified.
+
+## 0.2.0
+
+Implements the Shared Plug-in Contract v0.2 (ComposeIO spec 95 revision r24 plus its v0.2
+delta, the `CXC-PC-V02-*` nodes; tag `plugin-contract-v0.2`). Contract 0.2 is an additive
+MINOR over 0.1. `HOST_CONTRACT` is `"0.2"`: the library reads manifests that state 0.1 or
+0.2 and refuses a newer MINOR naming both versions. A 0.1 host refuses a "0.2" manifest.
+This entry was written after the release, from the tags `plugin-contract-v0.1` and
+`plugin-contract-v0.2` and from spec 95; the release had no changelog of its own.
+
+### Added
+
+- **`license`** (optional manifest field): an SPDX expression, shape-checked, shown on the
+  consent screen as declared and not verified. It is never part of a grant and never a
+  reason to ask for consent again (`[CXC-PC-V02-LICENSE-FIELD]`).
+- **`eula`** (optional manifest field): the path of one UTF-8 text file inside the package,
+  read without running any plug-in code (`[CXC-PC-V02-EULA-FIELD]`). A declared EULA is
+  part of the consent content: `ConsentContent.eula` carries its exact text and sha256, and
+  `ConsentContent.text()` and the library's consent screen show the text unaltered before
+  the accept and refuse controls (`[CXC-PC-V02-EULA-DISPLAY]`).
+- **`license` and `eula` are valid only in a manifest that states `contract: "0.2"`**: a
+  "0.1" manifest that carries either is refused at install, naming the key and "defined
+  from contract 0.2" (`[CXC-PC-V02-VERSION-0-2]`).
+- **Two schema files**, selected by the manifest's `contract`: `manifest-0.1.schema.json`,
+  byte-identical to 0.1.0's, and `manifest-0.2.schema.json`
+  (`[CXC-PC-V02-SCHEMA-FILES]`).
+- **`consented_eula_sha256`**, a new optional keyword argument of `PluginManager.install`
+  and `PluginManager.upgrade`. For a manifest that declares `eula` the caller passes the
+  sha256 of the EULA the operator was shown; the library re-reads the file and raises
+  `EulaShaMismatch` (naming `consented_eula_sha256`), before the gate and with nothing
+  written, when the argument is missing, malformed, given for a manifest without `eula`,
+  or different from the file's digest (`[CXC-PC-V02-EULA-HASH-RECORD]`).
+- **Re-consent on a changed EULA**: an upgrade whose EULA digest differs from the one the
+  installed version was consented to runs the gate even when no permission widens; a
+  removed EULA does not. The gate runs once when both a widening and a changed EULA apply
+  (`[CXC-PC-V02-EULA-RECONSENT]`).
+- **`PluginManager.record_decline(prompt, *, decided_by)`**: appends exactly one `refused`
+  consent record for a prompt this manager prepared (`prepare_install` or
+  `prepare_upgrade`) and returns it. It writes nothing else, calls no gate and no host
+  callback, and never contacts the plug-in. A prompt this manager did not prepare raises
+  `PromptNotPrepared`; a prompt whose domain's install record changed since it was
+  prepared, or that was already declined, raises `PromptStale`; each refusal writes nothing
+  (`[CXC-PC-V02-RECORD-DECLINE]`, `[CXC-PC-V02-RECORD-DECLINE-PROMPT-VALIDITY]`,
+  `[CXC-PC-V02-RECORD-DECLINE-SIDE-EFFECTS]`).
+- **The install log, `installs.jsonl`**: an append-only event log beside `installs.json`
+  (`InstallLog`, `PluginManager.install_log`). Every snapshot write (`install`, `upgrade`,
+  `enable`, `disable`, `uninstall`) is preceded by one event, appended and synced before
+  `installs.json` is rewritten; the record then carries `event_seq`, the `seq` of that
+  event. A failure after the append leaves an `abort` event naming the exception class,
+  never its message. Each event carries the manifest sha256 in force and the consent it
+  happened under (`consent_basis`: `recorded`, `carried` or `none`). The file is created on
+  the first transition and never back-filled; the library never rewrites, truncates or
+  prunes it (`[CXC-PC-V02-INSTALL-LOG-FILE]`, `[CXC-PC-V02-INSTALL-LOG-EVENT]`,
+  `[CXC-PC-V02-INSTALL-LOG-WRITE-ORDER]`, `[CXC-PC-V02-INSTALL-LOG-FAILURE-TEXT]`).
+- **`PluginManager.install_log_findings()`**: a tuple of `InstallLogFinding(kind, domain,
+  seq, line, code, message)`, read afresh on each call, never written, never raising, and
+  never repairing or blocking anything. Kinds: `unreflected-event`, `snapshot-ahead`,
+  `malformed-line`, `seq-gap`, `unreadable`. The web manager's index page lists the same
+  messages under "Install log findings" (`[CXC-PC-V02-INSTALL-LOG-DIVERGENCE]`,
+  `[CXC-PC-V02-INSTALL-LOG-MALFORMED-LINES]`, `[CXC-PC-V02-INSTALL-LOG-FINDINGS-METHOD]`).
+- **The fixture `hello-world-eula`** (contract 0.2, declares a EULA) and the helper
+  `eula_text_shown(rendered, prompt)` for a host's own consent-screen test.
+- **Top-level exports**: 0.1.0 exported only `__version__`; 0.2.0 adds `EulaShaMismatch`,
+  `InstallLog`, `InstallLogFinding`, `InstallLogRefused`, `PromptNotPrepared`,
+  `PromptStale` and `eula_text_shown`.
+
+### What a host moving from 0.1 must do
+
+- **Show the EULA or refuse.** A host whose consent screen offers accept for a prompt whose
+  `content.eula` is not None MUST show `content.eula.text` exactly and in full on that
+  screen, before the accept control. A host that cannot show it MUST refuse to install that
+  manifest and MUST NOT offer accept without it. A summary, a truncation or a newline
+  normalisation does not count. Test your screen with `eula_text_shown` and the
+  `hello-world-eula` fixture; a host with no screen asserts that installing the fixture is
+  refused (`[CXC-PC-V02-EULA-HOST-OBLIGATION]`). A caller written for 0.1 that omits
+  `consented_eula_sha256` is refused with `EulaShaMismatch` for a manifest that declares
+  `eula`, and only for such a manifest.
+- **Record a decline you handle yourself.** A host that shows its own consent screen and
+  takes the operator's refusal without calling `install` or `upgrade` records it with
+  `record_decline(prompt, decided_by=...)`. The refusal path of `install` and `upgrade`
+  with a refusing decision is unchanged from 0.1.
+- **Read the install log's findings.** `install_log_findings()` is for the host to act on
+  (for example, to raise an alert); the library only reports.
+- **Expect `enable`, `disable`, `uninstall` and a non-widening `upgrade` to read
+  `consent.jsonl`.** The event of each carries the most recent granted consent record for
+  the domain, so a consent store with an unreadable line makes those operations fail with
+  `InstallLogRefused` (cause class `ConsentRefused`), nothing changed. In 0.1 they never
+  read the consent store.
+- **Uninstall from the web manager now takes two steps.** `POST .../uninstall` shows a
+  confirm screen listing what will be removed, and only the confirm uninstalls; a confirm
+  for a plug-in that changed after the screen was shown is refused
+  (`[CXC-PC-V02-UNINSTALL-CONFIRM]`, `[CXC-PC-V02-UNINSTALL-CONFIRM-BINDING]`). This is the
+  one change that is not additive, for a scripted client of that route.
+- **No new `Host` member is required.** A `Host` written against 0.1 runs unchanged
+  (`[CXC-PC-V02-STORES-COMPAT]`).
+
+### State files
+
+- **`consent.jsonl`**: a record has the eight 0.1 keys (`domain`, `version`,
+  `manifest_sha256`, `granted`, `decided_by`, `decided_at`, `host`, `decision`) plus, only
+  when the manifest declares `eula`, `eula_sha256` (64 lowercase hex, omitted rather than
+  null, written on a `refused` record as well as a `granted` one). The hash is not a grant
+  string. A record for a manifest without a EULA, including a `record_decline` record for
+  one, has exactly the eight keys; a refusal record carries no `kind` key. The 0.2 reader
+  accepts the eight keys plus `eula_sha256` and refuses any other key set, naming the key.
+- **`installs.json`**: still `{domain: record}`. A record gains two optional keys,
+  `event_seq` and `eula_sha256` (present while the installed manifest declares `eula`; an
+  upgrade to a manifest without one removes it). A 0.1 file is read unchanged; a record
+  without `event_seq` reads as event 0.
+- **`installs.jsonl`**: new; absent under 0.1. A state root written only by 0.1 yields no
+  install-log finding.
+
+### A 0.1.0 library on a state root a newer library wrote
+
+Read from the 0.1.0 code at `plugin-contract-v0.1`, and confirmed by running the released
+0.1.0 on a state root that 0.5.1 wrote:
+
+- **`consent.jsonl`**: 0.1.0 accepts a consent record only when its keys are exactly the
+  eight above. Any other key raises `ConsentRefused` ("keys must be exactly ..."). The keys
+  newer libraries add are `eula_sha256` (0.2.0, a plug-in that declares a EULA),
+  `acknowledged_warnings` (0.3.0, a warning was acknowledged) and `ui_exposure` (0.5.0, a
+  host that exposes plug-in UIs beyond loopback). The store is append-only, so from the
+  first such line on, every 0.1.0 read of the consent store (its consent list and the web
+  manager's consent-records page) raises. 0.1.0 appends a consent record without reading
+  the file, and its `enable` and `disable` never read it.
+- **`installs.json`**: 0.1.0 ignores record keys it does not know. Its `enable`, `disable`
+  and `upgrade` rewrite the record and keep those keys, `event_seq` among them; its
+  `install` and `uninstall` write a new record without them.
+- **`installs.jsonl`**: 0.1.0 never opens or writes it, so a transition it makes leaves no
+  event, and the record can then point at an event that no longer describes it.
+- Hosts move their pin forward; restore a byte copy of the state root before running an
+  older library on it.
+
+### Tests and conformance
+
+The compose_plugins suite at the `plugin-contract-v0.2` commit: 1359 passed, 0 skipped (as
+recorded in spec 95). Conformance counts for 0.2.0: not recorded.
+
+## 0.1.0
+
+The first release: the shared plug-in contract library, implementing the Shared Plug-in
+Contract v0.1 (ComposeIO spec 95 revision r24; tag `plugin-contract-v0.1`). Its only
+runtime dependency is `composebus==0.1.2`. This entry was written after the release, from
+that tag and its message; the release had no changelog of its own.
+
+- `HOST_CONTRACT` is `"0.1"`: a manifest with the same MAJOR and a MINOR at or below the
+  host's is accepted; a newer MINOR or another MAJOR is refused naming both versions.
+- The manifest validator and the JSON Schema `manifest-0.1.schema.json`; the manifest
+  reader, which runs no plug-in code, and the `manifest_sha256` rule (the exact bytes, no
+  canonicalisation).
+- Consent content rendered from the manifest alone, the granted set, the widening rule (an
+  upgrade runs the consent gate when it widens), and the append-only consent store
+  `consent.jsonl`. A consent record has exactly the keys `domain`, `version`,
+  `manifest_sha256`, `granted`, `decided_by`, `decided_at`, `host` and `decision`.
+- The `Host` protocol and `PluginManager` with `install`, `enable`, `disable`, `upgrade`
+  and `uninstall`; install records in `installs.json` (`{domain: record}`), kept after
+  uninstall as `state: "uninstalled"`; stored config validated before the plug-in is
+  instantiated.
+- `compose-plugin build` and the enable-time drift check; the in-process and subprocess
+  runner; the plain web Plugin Manager; the conformance script with the hello-world v1 and
+  v2 fixtures.
+- The top-level `compose_plugins` package exports only `__version__`.
+- Conformance at the tag: 19/19 in-process, 21/21 subprocess (hello-world fixture,
+  ComposeIO target).
