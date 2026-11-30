@@ -305,6 +305,7 @@ run_toplevel=0        # tests/**.py OR corpora/**.lts changed -> pytest tests (r
 run_fpstorage=0       # services/fingerprint_service/**.py changed -> pytest services/fingerprint_service/tests
 run_timeservice=0     # services/time_service/**.py changed -> pytest services/time_service/tests
 run_storagemon=0      # services/storage_monitor/**.py changed -> pytest services/storage_monitor/tests
+run_composermcp=0     # services/composer_mcp/**.py changed -> pytest services/composer_mcp/tests
 run_fpexample=0       # examples/fingerprint/**.py changed -> pytest examples/fingerprint
 run_scripts=0         # scripts/branch_hygiene.py OR scripts/*.sh changed -> pytest scripts/tests
 run_composebus=0      # python/composebus/** changed -> pytest python/composebus/tests (stacks with run_python)
@@ -387,6 +388,11 @@ while IFS= read -r f; do
     services/storage_monitor/*.py) run_storagemon=1 ;;
   esac
 
+  # services/composer_mcp/ ships its OWN suite (services/composer_mcp/tests), same shape.
+  case "$f" in
+    services/composer_mcp/*.py) run_composermcp=1 ;;
+  esac
+
   # python/composebus/ is the ComposeBus kernel distribution ([SPEC:CXC-COMPOSEBUS-KERNEL] §7).
   # It ships its OWN kernel-only suite (python/composebus/tests) BESIDE it. A stacking block:
   # `python/*.py) run_python=1` above already fires too, which is RIGHT — composeio aliases the
@@ -442,6 +448,7 @@ plan=""
 [ "$run_fpstorage" -eq 1 ] && plan="$plan services/fingerprint_service/tests"
 [ "$run_timeservice" -eq 1 ] && plan="$plan services/time_service/tests"
 [ "$run_storagemon" -eq 1 ] && plan="$plan services/storage_monitor/tests"
+[ "$run_composermcp" -eq 1 ] && plan="$plan services/composer_mcp/tests"
 [ "$run_fpexample" -eq 1 ] && plan="$plan examples/fingerprint"
 [ "$run_scripts" -eq 1 ] && plan="$plan scripts/tests"
 [ "$run_composebus" -eq 1 ] && plan="$plan python/composebus/tests"
@@ -595,6 +602,19 @@ if [ "$run_storagemon" -eq 1 ]; then
       fail=1
     fi
     ran="$ran services/storage_monitor/tests"
+  fi
+fi
+
+if [ "$run_composermcp" -eq 1 ]; then
+  echo "  -> composer_mcp suite (services/composer_mcp/tests)"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "     (dry-run: not executed)"
+  else
+    if ! ( cd "$REPO_ROOT" && "$PY" -m pytest services/composer_mcp/tests -q -p no:cacheprovider ) ; then
+      echo "  !! COMPOSER_MCP SUITE FAILED"
+      fail=1
+    fi
+    ran="$ran services/composer_mcp/tests"
   fi
 fi
 
