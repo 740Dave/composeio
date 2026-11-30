@@ -57,9 +57,6 @@
 #ifndef BUS_STORAGE_URL
 #define BUS_STORAGE_URL "http://mqtt-broker.local:8420"
 #endif
-#ifndef DOCUMENT_STORE_URL
-#define DOCUMENT_STORE_URL "http://mqtt-broker.local:8421"
-#endif
 #ifndef MQTT_PORT
 #define MQTT_PORT 1883
 #endif
@@ -271,7 +268,9 @@ static BusBinding compiled_floor(void) {
     binding_clear(&b);
     snprintf(b.name,  sizeof(b.name),  "compiled");
     snprintf(b.store, sizeof(b.store), "%s", BUS_STORAGE_URL);
-    snprintf(b.docs,  sizeof(b.docs),  "%s", DOCUMENT_STORE_URL);
+    /* [SPEC:CXC-STORE] document_store is retired; the vestigial docs plane
+     * mirrors the store (see cyd/src/bus_binding.cpp).  Nothing reads it. */
+    snprintf(b.docs,  sizeof(b.docs),  "%s", BUS_STORAGE_URL);
     /* mqtt floor = compiled IP derived from the store host + MQTT_PORT, so it
      * is NEVER the `.local` MQTT_BROKER default ([DEC-REPOINT-RESCUE-FLOOR-IS-
      * COMPILED-IP]).  An explicit -DMQTT_BROKER_URI overrides. */
@@ -321,7 +320,6 @@ static void resolve(void) {
 
 const char* bus_binding_active_mqtt(void)  { resolve(); return s_active.mqtt; }
 const char* bus_binding_active_store(void) { resolve(); return s_active.store; }
-const char* bus_binding_active_docs(void)  { resolve(); return s_active.docs; }
 const char* bus_binding_active_name(void)  { resolve(); return s_active.name; }
 uint8_t     bus_binding_active_source(void){ resolve(); return (uint8_t)s_source; }
 bool        bus_binding_active_is_trial(void){ resolve(); return s_is_trial; }

@@ -1,23 +1,31 @@
 /*
- * capture_push.cpp — Push framebuffer captures to document_store
+ * capture_push.cpp — Push framebuffer captures to the store (bus_storage)
  *
- * Captures the current framebuffer as a BMP and POSTs it to the
- * document_store endpoint configured in wifi_config.h.
+ * Captures the current framebuffer as a BMP and PUTs it to the unified store
+ * as the blob bus://captures/cyd/<uptime_ms>.bmp ([SPEC:CXC-STORE]).  The base
+ * URL is the ACTIVE binding's store plane; the retired document_store
+ * (:8421, POST /api/v1/documents/...) is no longer addressed.
+ *
+ * ⚠ NOT COMPILED TODAY: no idf_component_register SRCS list names this file
+ * and nothing calls capture_and_push().  The pull server (capture_http*.cpp)
+ * is the live capture path.  The URL it builds is host-tested through
+ * store_paths.h (env:native_bus_binding); the HTTP PUT itself is not.
  *
  * BMP is built scanline-by-scanline: one 720-byte row buffer on stack,
  * no full-image buffering. The HTTP client streams the body via a
- * chunked POST or Content-Length with repeated writes.
+ * chunked PUT or Content-Length with repeated writes.
  *
- * Since esp_http_client doesn't support streaming POST body easily,
+ * Since esp_http_client doesn't support streaming request body easily,
  * we buffer the full BMP in PSRAM... but CYD has no PSRAM. So we
- * use a simpler approach: build the BMP in chunks and POST with
+ * use a simpler approach: build the BMP in chunks and PUT with
  * Content-Length pre-calculated.
  */
 
 #include "capture_server.h"
 #include "wifi_config.h"
 #include "wifi.h"
-#include "bus_binding.h"   /* [CXC-REPOINT] active-tier docstore URL, not the #define */
+#include "bus_binding.h"   /* [CXC-REPOINT] active-tier store URL, not the #define */
+#include "store_paths.h"   /* [SPEC:CXC-STORE] the one place store paths are built */
 
 #include <cstring>
 #include <cstdio>
@@ -52,7 +60,7 @@ static inline void rgb565be_to_rgb888(uint16_t pixel, uint8_t& r, uint8_t& g, ui
 }
 
 /* ------------------------------------------------------------------ */
-/* BMP construction + HTTP POST                                        */
+/* BMP construction + HTTP PUT                                         */
 /* ------------------------------------------------------------------ */
 
 /* BMP row stride: 3 bytes per pixel, padded to 4-byte boundary */
@@ -75,10 +83,13 @@ int capture_and_push(void) {
     /* Build timestamp for filename */
     int64_t uptime_ms = esp_timer_get_time() / 1000;
     char url[256];
-    /* [CXC-REPOINT] docstore base = the ACTIVE tier's binding; DOCUMENT_STORE_URL
-     * is now the rescue floor alone. */
-    snprintf(url, sizeof(url), "%s/api/v1/documents/captures/cyd/%lld.bmp",
-             bus_binding_active_docs(), (long long)uptime_ms);
+    /* [CXC-REPOINT] store base = the ACTIVE tier's binding; BUS_STORAGE_URL is
+     * the rescue floor alone.  [SPEC:CXC-STORE] one face: a blob PUT. */
+    if (store_capture_url(url, sizeof(url), bus_binding_active_store(), "cyd",
+                          (long long)uptime_ms) == 0) {
+        ESP_LOGE(TAG, "Capture URL does not fit %u bytes", (unsigned)sizeof(url));
+        return -1;
+    }
 
     ESP_LOGI(TAG, "Capturing %dx%d → %s (%d bytes)", s_width, s_height, url, file_size);
 
@@ -127,10 +138,10 @@ int capture_and_push(void) {
         dst += stride;
     }
 
-    /* -- HTTP POST -- */
+    /* -- HTTP PUT (bus_storage's blob route has no POST) -- */
     esp_http_client_config_t config = {};
     config.url = url;
-    config.method = HTTP_METHOD_POST;
+    config.method = HTTP_METHOD_PUT;
     config.timeout_ms = 10000;
 
     esp_http_client_handle_t client = esp_http_client_init(&config);

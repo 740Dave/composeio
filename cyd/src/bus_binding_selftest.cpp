@@ -22,6 +22,7 @@
 #ifdef BUS_BINDING_CORPUS_TEST
 
 #include "bus_binding_core.h"
+#include "store_paths.h"
 
 #include <cstdio>
 #include <cstring>
@@ -44,18 +45,20 @@ static BusBinding mk(const char* name, const char* mqtt, const char* store,
     return b;
 }
 
-/* Canonical maker / buildhost / haven test bindings. */
+/* Canonical maker / buildhost / haven test bindings.  [SPEC:CXC-STORE]: the
+ * document store is retired, so the vestigial docs plane mirrors the store
+ * (what the compiled floor now does) — no fixture names :8421. */
 static BusBinding maker() {
     return mk("maker", "mqtt://192.0.2.90:1883",
-              "http://192.0.2.90:8420", "http://192.0.2.90:8421");
+              "http://192.0.2.90:8420", "http://192.0.2.90:8420");
 }
 static BusBinding buildhost() {
     return mk("buildhost", "mqtt://198.51.100.19:1883",
-              "http://198.51.100.19:8420", "http://198.51.100.19:8421");
+              "http://198.51.100.19:8420", "http://198.51.100.19:8420");
 }
 static BusBinding compiled_floor() {
     return mk("rescue", "mqtt://mqtt-broker.local:1883",
-              "http://mqtt-broker.local:8420", "http://mqtt-broker.local:8421");
+              "http://mqtt-broker.local:8420", "http://mqtt-broker.local:8420");
 }
 
 /* ================================================================== */
@@ -65,7 +68,7 @@ static void test_parse_serialize(void) {
     /* full valid payload */
     BindParseResult r = binding_parse(
         "bus=maker mqtt=mqtt://192.0.2.90:1883 "
-        "store=http://192.0.2.90:8420 docs=http://192.0.2.90:8421 "
+        "store=http://192.0.2.90:8420 docs=http://192.0.2.90:8420 "
         "confirm=120");
     CHECK(r.status == BindParse::Ok, "full payload parses Ok");
     CHECK(r.has_name && r.has_mqtt && r.has_store && r.has_docs,
@@ -127,7 +130,7 @@ static void test_parse_serialize(void) {
     binding_canonical(&m1, canon, sizeof(canon));
     CHECK(strcmp(canon,
                  "mqtt://192.0.2.90:1883|http://192.0.2.90:8420|"
-                 "http://192.0.2.90:8421") == 0,
+                 "http://192.0.2.90:8420") == 0,
           "canonical is <mqtt>|<store>|<docs>");
 
     /* merge: present overwrites, absent inherits */
@@ -233,7 +236,7 @@ static void test_commit_confirmed(void) {
 
     /* SINGLE-TRIAL: a second change while trialling is REFUSED, prev intact */
     BusBinding other = mk("other", "mqtt://198.51.100.15:1883",
-                          "http://198.51.100.15:8420", "http://198.51.100.15:8421");
+                          "http://198.51.100.15:8420", "http://198.51.100.15:8420");
     BusBinding prev_before = r.prev;
     BindArm a = binding_arm_trial(&r, &other, ack, sizeof(ack));
     CHECK(a == BindArm::RefusedTrial, "2nd change during trial REFUSED");
@@ -290,7 +293,7 @@ static void test_bounce(void) {
      * the latch stands (a latch that blocks everything is the stranding it
      * was built to prevent). */
     BusBinding good = mk("haven", "mqtt://198.51.100.14:1883",
-                         "http://198.51.100.14:8420", "http://198.51.100.14:8421");
+                         "http://198.51.100.14:8420", "http://198.51.100.14:8420");
     a = binding_arm_trial(&r, &good, ack, sizeof(ack));
     CHECK(a == BindArm::Armed, "a DIFFERENT target is accepted despite the latch");
 
@@ -421,6 +424,58 @@ static void test_announce(void) {
 }
 
 /* ================================================================== */
+/* [SPEC:CXC-STORE] the store paths the firmware builds.  ONE base URL (the
+ * active binding's store plane), bus_storage routes only.  The NEGATIVE
+ * controls prove the checker can fail: a retired document-store URL must be
+ * recognised as retired, and every URL the firmware builds must NOT be. */
+static void test_store_paths(void) {
+    printf("-- store paths ([SPEC:CXC-STORE] one face) --\n");
+    const char* store = "http://192.0.2.90:8420";
+    char url[256];
+
+    /* capture upload: PUT <store>/api/v1/blob/captures/<cls>/<ms>.bmp */
+    size_t n = store_capture_url(url, sizeof(url), store, "cyd", 6891LL);
+    CHECK(n > 0 && strcmp(url,
+          "http://192.0.2.90:8420/api/v1/blob/captures/cyd/6891.bmp") == 0,
+          "capture -> <store>/api/v1/blob/captures/cyd/<ms>.bmp");
+    CHECK(!store_url_is_retired(url), "capture URL is not a retired path");
+
+    /* asset fetch: bus://assets/<rel> -> <store>/api/v1/assets/<rel> */
+    n = store_asset_url(url, sizeof(url), store,
+                        "displays/cyd-00bad8.compose.yaml");
+    CHECK(n > 0 && strcmp(url,
+          "http://192.0.2.90:8420/api/v1/assets/displays/cyd-00bad8.compose.yaml")
+          == 0, "asset -> <store>/api/v1/assets/<rel>");
+    CHECK(!store_url_is_retired(url), "asset URL is not a retired path");
+
+    /* a document is a blob: doc://apps/launcher == bus://apps/launcher.json */
+    n = store_blob_url(url, sizeof(url), store, "apps/launcher.json");
+    CHECK(n > 0 && strcmp(url,
+          "http://192.0.2.90:8420/api/v1/blob/apps/launcher.json") == 0,
+          "document -> <store>/api/v1/blob/<coll>/<id>.json");
+    CHECK(!store_url_is_retired(url), "blob URL is not a retired path");
+
+    /* NEGATIVE controls: the retired document store, every form it took */
+    CHECK(store_url_is_retired(
+              "http://192.0.2.90:8421/api/v1/documents/captures/cyd/1.bmp"),
+          "old capture POST target (:8421 /api/v1/documents) is RETIRED");
+    CHECK(store_url_is_retired(
+              "http://192.0.2.90:8420/api/v1/documents/captures/cyd/1.bmp"),
+          "/api/v1/documents on the RIGHT port is still RETIRED");
+    CHECK(store_url_is_retired("http://h:8420/api/v1/docs/apps/x"),
+          "/api/v1/docs is RETIRED");
+    CHECK(store_url_is_retired("http://h:8420/api/v1/collections/captures/x"),
+          "/api/v1/collections is RETIRED");
+    CHECK(store_url_is_retired("doc://apps/launcher"), "doc:// is RETIRED");
+
+    /* never a silently shortened URL: too small a buffer returns 0 + "" */
+    char tiny[16];
+    n = store_capture_url(tiny, sizeof(tiny), store, "cyd", 6891LL);
+    CHECK(n == 0 && tiny[0] == '\0', "overflow -> 0 and empty, never truncated");
+
+}
+
+/* ================================================================== */
 int main(void) {
     printf("bus_binding core host test ([SPEC:CXC-REPOINT] §9)\n");
     test_parse_serialize();
@@ -431,6 +486,7 @@ int main(void) {
     test_confirm_gate();
     test_hatch();
     test_announce();
+    test_store_paths();
 
     int total = s_pass + s_fail;
     printf("%d/%d checks pass\n", s_pass, total);

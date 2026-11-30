@@ -3,8 +3,8 @@
  * [SPEC:CXC-REPOINT] [DEC-BUS-BINDING-IS-STATE-NOT-A-COMMAND]
  *                    [DEC-REPOINT-ESCAPE-HATCH-IS-TWO-STAGE]
  *
- * A device's bus binding — MQTT broker + bus_storage + document_store URLs,
- * which move together as ONE fact — is retained config STATE the device
+ * A device's bus binding — MQTT broker + bus_storage URLs (plus a retired
+ * document-store plane kept for compatibility), which move together as ONE fact — is retained config STATE the device
  * reacts to, NOT a command sent to it.  This file owns every DECISION that
  * mechanism makes and NONE of the platform it makes them on: no NVS, no
  * esp_timer, no esp-mqtt, no GPIO.  It is PURE C++ (the restart.cpp / dsl.h
@@ -46,7 +46,10 @@ struct BusBinding {
     char name[kBindNameMax];   /* human label (Haven / maker / another project) */
     char mqtt[kBindUriMax];    /* broker URI      (mqtt://host:port)           */
     char store[kBindUriMax];   /* bus_storage URL (http://host:port)           */
-    char docs[kBindUriMax];    /* document_store URL (http://host:port)        */
+    char docs[kBindUriMax];    /* RETIRED document_store plane ([SPEC:CXC-STORE]):
+                                * still parsed, stored and fingerprinted so the
+                                * wire, NVS layout and fleet fingerprints do not
+                                * move; no firmware reads it (no accessor).      */
 };
 
 /* Zero every field. */

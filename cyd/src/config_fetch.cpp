@@ -5,6 +5,7 @@
 #include "config_fetch.h"
 #include "wifi_config.h"
 #include "bus_binding.h"   /* [CXC-REPOINT] active-tier store URL, not the #define */
+#include "store_paths.h"   /* [SPEC:CXC-STORE] the one place store paths are built */
 
 #include <cstdio>
 #include <cstdlib>
@@ -99,8 +100,12 @@ char* http_fetch(const char* uri, size_t* out_len, size_t max_len) {
         /* [CXC-REPOINT] the bus_storage base is the ACTIVE tier's binding,
          * resolved through bus_binding (per-device > global > compiled floor);
          * BUS_STORAGE_URL is now the rescue floor alone. */
-        snprintf(url, sizeof(url), "%s/api/v1/assets/%s",
-                 bus_binding_active_store(), uri + 13);
+        if (store_asset_url(url, sizeof(url), bus_binding_active_store(),
+                            uri + 13) == 0) {
+            ESP_LOGE(TAG, "asset URL does not fit %u bytes: %s",
+                     (unsigned)sizeof(url), uri);
+            return nullptr;
+        }
         uri = url;
     }
 

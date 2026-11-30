@@ -3,19 +3,19 @@
  * config_source.h.  [SPEC:CXC-REPOINT] [DEC-BUS-BINDING-IS-STATE-NOT-A-COMMAND]
  *
  * config_source selects HOW config is fetched (bus/http/cached); bus_binding
- * selects WHERE FROM — the MQTT broker, bus_storage and document_store URLs,
- * which move together as ONE retained-state fact the device REACTS to
+ * selects WHERE FROM — the MQTT broker and bus_storage URLs, which move
+ * together as ONE retained-state fact the device REACTS to
  * ([CXC-REPOINT-AMEND-CONFIG-BUS]: strategy and address are peers).  Both are
  * NVS-resident, both settable over the CURRENT link, both take effect on the
  * next boot.
  *
  * TWO TIERS, SAME NAMESPACE AS config_source ("composeio").  A PER-DEVICE
  * override (`_device/<id>/bus`) over a fleet-wide GLOBAL default
- * (`_device/broadcast/bus`) over the COMPILED FLOOR (wifi_config.h's three
+ * (`_device/broadcast/bus`) over the COMPILED FLOOR (wifi_config.h's two
  * #defines — the one address that cannot be corrupted by a bus message,
  * [CXC-REPOINT-COMPILED-DEFAULT]).  Precedence: per-device > global > compiled.
  *
- * ⛔ WHAT THIS HEADER'S CALLERS GET, AND WHAT THEY DON'T.  The three
+ * ⛔ WHAT THIS HEADER'S CALLERS GET, AND WHAT THEY DON'T.  The two address
  * accessors below are the ONLY things bus_mqtt / config_fetch / capture_server
  * should read — the compiled #defines are now the rescue floor alone, resolved
  * THROUGH here.  Every DECISION (parse, precedence, value-compare, arm/confirm/
@@ -35,13 +35,18 @@
 #include <cstddef>
 #include <cstdint>
 
-/* ---- The active binding: the three accessors the read sites call ---- */
+/* ---- The active binding: the two address accessors the read sites call ----
+ * [SPEC:CXC-STORE] one face: the store plane serves assets, documents and
+ * captures alike (paths built in store_paths.h).  The binding record still
+ * carries a third, `docs` plane for wire/NVS/fingerprint compatibility
+ * ([CXC-REPOINT-PAYLOAD] accepts docs=), but NOTHING reads it: there is
+ * deliberately no accessor, so a new caller of the retired document store
+ * fails to compile instead of quietly reaching :8421. */
 /* Resolved ONCE, on first call, from NVS (per-device > global) else the
  * compiled floor, honoring a boot-time escape-hatch override.  Each returns a
  * stable pointer valid for the life of the boot. */
 const char* bus_binding_active_mqtt(void);
 const char* bus_binding_active_store(void);
-const char* bus_binding_active_docs(void);
 
 /* Human/telemetry: the active tier's name, the ANNOUNCE source code
  * ([CXC-REPOINT-ANNOUNCE] bits 11..8) and whether the active tier is trialling.

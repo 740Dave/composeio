@@ -249,7 +249,10 @@ static BusBinding compiled_floor(void) {
     snprintf(b.name,  sizeof(b.name),  "compiled");
     snprintf(b.mqtt,  sizeof(b.mqtt),  "%s", MQTT_BROKER_URI);
     snprintf(b.store, sizeof(b.store), "%s", BUS_STORAGE_URL);
-    snprintf(b.docs,  sizeof(b.docs),  "%s", DOCUMENT_STORE_URL);
+    /* [SPEC:CXC-STORE] document_store is retired; the vestigial docs plane
+     * mirrors the store so the floor's fingerprint equals what an overlay that
+     * pointed DOCUMENT_STORE_URL at bus_storage produced.  Nothing reads it. */
+    snprintf(b.docs,  sizeof(b.docs),  "%s", BUS_STORAGE_URL);
     return b;
 }
 
@@ -286,7 +289,6 @@ static void resolve(void) {
 
 const char* bus_binding_active_mqtt(void)  { resolve(); return s_active.mqtt; }
 const char* bus_binding_active_store(void) { resolve(); return s_active.store; }
-const char* bus_binding_active_docs(void)  { resolve(); return s_active.docs; }
 const char* bus_binding_active_name(void)  { resolve(); return s_active.name; }
 uint8_t     bus_binding_active_source(void){ resolve(); return (uint8_t)s_source; }
 bool        bus_binding_active_is_trial(void){ resolve(); return s_is_trial; }
