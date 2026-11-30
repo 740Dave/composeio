@@ -30,15 +30,25 @@ artifact-readiness: code-generation
 ### [CXC-SVG-PARSER] Element → Primitive Mapping
 
 - definition: a platform-independent parser (Python, shared) maps SVG elements to Canvas calls per the [CXC-R-DRAW-SVG] table:
-  - `rect`→`fill_rect`/`fill_round_rect`; `circle`→`fill/stroke_circle`; `ellipse`→`fill_path` (arc-approx); `line`→`draw_line`; `polyline`/`polygon`→`draw/fill_path`; `path`→`draw/fill_path` (M,L,C,Q,A,Z); `text`→`draw_text`+`set_font`; `image`→`draw_image` (href via asset manager); `g`→`save`/`restore` with group transform; `defs`/`use`→parse-time inline expansion; `linearGradient`/`radialGradient`→`set_linear/radial_gradient`; `clipPath`→`clip_rect`/path clip.
+  - `rect`→`fill_rect`/`fill_round_rect`; `circle`→`fill/stroke_circle`; `ellipse`→`fill_path` (arc-approx); `line`→`draw_line`; `polyline`/`polygon`→`draw/fill_path`; `path`→`draw/fill_path` (M,L,C,Q,A,Z); `text`→`draw_text`+`set_font`; `image`→`draw_image` (href via asset manager); `g`→`save`/`restore` with group transform; `defs`/`use`→parse-time inline expansion; `linearGradient`/`radialGradient`→`set_linear/radial_gradient`; `clipPath`→`clip_path` ([CXC-SVG-CLIP-OPACITY]); `pattern`→save + `clip_path` + tiled children + restore ([CXC-SVG-PATTERN]); `opacity` on any element→`save_layer` ([CXC-SVG-CLIP-OPACITY]); `fill-rule`/`clip-rule`→the `rule` argument of `fill_path`/`clip_path` (default `nonzero`).
 - attributes: `fill`, `stroke`, `stroke-width`, `opacity`, `transform` (translate/rotate/scale/matrix) map to style + transform state. (`transform` uses the transform ops added for [SPEC:CXC-BIND].)
 - coverage: the above element + attribute set is the conformance target ([CXC-R-C14]); unsupported features degrade to a warning, not a crash.
+- animation: SMIL `animate` / `animateTransform` (a defined subset) are parsed into a time-evaluable tree, not drawn once ([CXC-SVG-SMIL]).
+- change: "clipPath no longer falls back to its bounding box and a path fill now carries a fill rule: the parser lowers to the three Canvas primitives added to the contract (fill_path rule, clip_path, save_layer)."
+- context_for_change:
+  - prior_state: "The Canvas contract had clip_rect / clip_round_rect only, a rule-less fill_path and per-paint alpha, so an SVG clipPath clipped to its bounding box, an even-odd path filled its counters in, and overlapping children bled through each other while a group faded. The parser emitted only what that contract offered."
+  - reasoning: "Native SMIL animation on the Skia backend (an animated logo on a kiosk launcher tile) must match a browser's output; each of the three gaps is visible in that output. The contract is extended (not forked per backend) and the front-end lowers to it unconditionally ([CXC-R-DRAW-PRIMITIVES-ENVELOPE])."
+  - rejected_alternative: "Keep the bounding-box clip and per-paint alpha and approximate in the parser — rejected: the parser would have to know the backend, the per-backend fork the narrow waist forbids."
+  - invalidating_assumption: "That every backend that must render these SVGs has, or will declare, a degradation for the three primitives. A backend that raises on an unknown primitive would break an SVG that previously rendered."
+  - implication: "On Skia the output improves; on a degrading backend (see [CXC-SVG-TIERS]) it is what it was before, plus a one-time warning."
 - test: a reference SVG exercising every mapped element renders correctly and pixel-identically macOS↔RPi.
 - part-of: [SPEC:CXC-SVG]
 
 ### [CXC-SVG-TIERS] Portability & the CYD Subset
 
 - role: Skia/CanvasKit render the full mapping. The CYD's `ESP32Canvas` implements a primitive *subset* (no fill_arc/paths/transforms yet — M5), so complex SVG (arbitrary paths, gradients, transforms) degrades on the CYD until M5 fills those primitives; simple SVG (rects/circles/lines/text) renders now.
+- new-primitives: the three primitives of [CXC-R-DRAW-PRIMITIVES-ENVELOPE] are IMPLEMENTED on Skia and DECLARED-DEGRADED elsewhere: a path clip becomes the bounding-box clip, group opacity becomes per-paint alpha, and a fill rule is the backend's native one. The front-end emits them unconditionally; it never tests the backend.
+- animation-tiers: SMIL animation runs where the widget can be clock-driven and redrawn per frame ([CXC-SVG-WIDGET-CLOCK]); on a tier without that, the document draws its static (t = 0) frame.
 - test: a simple SVG renders on the CYD; a path-heavy SVG is flagged as degraded, not crashed.
 - part-of: [SPEC:CXC-SVG]
 
@@ -49,11 +59,159 @@ artifact-readiness: code-generation
 ### [CXC-SVG-WIDGET] SvgWidget
 
 - role: an `SvgWidget` renders an SVG referenced as `src: doc://…/x.svg` or `bus://assets/…/x.svg` (asset manager, cached), scaled to its rect (fit modes as Image). A bound `src` swaps the graphic reactively ([SPEC:CXC-BIND]).
+- animation: when the document animates, the widget is clock-driven ([CXC-SVG-WIDGET-CLOCK]); a document with no supported SMIL stays a static widget, never registers with the clock, and costs nothing per frame.
 - part-of: [SPEC:CXC-SVG]
 
 ---
 
-## 4. Diagram Pipeline
+## 4. Clip, Opacity, Paint Servers and Animation
+
+### [CXC-SVG-ANIM-INTENT] Native SVG animation without a browser
+
+- definition: a self-contained SVG whose motion is SMIL renders natively through this front-end on the Skia backend, as a widget, with no browser and no pre-rendered frames. The driving use case is an animated logo on a kiosk launcher tile.
+- principle: every addition below lowers to the Canvas contract or extends it ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]). There is no per-backend fork: formats lower TO the contract and backends are extended to MEET it ([DX-NARROW-WAIST]).
+- scope-in: group opacity and path clip lowering ([CXC-SVG-CLIP-OPACITY]), `<pattern>` ([CXC-SVG-PATTERN]), `radialGradient` `spreadMethod="repeat"` ([CXC-SVG-RADIAL-SPREAD]), the SMIL subset ([CXC-SVG-SMIL]), and the clock-driven widget ([CXC-SVG-WIDGET-CLOCK]).
+- scope-out: stroke-dash animation (the contract has no dash primitive); SMIL beyond the subset ([CXC-SVG-SMIL-UNSUPPORTED]); script-driven animation; CSS animation.
+- next: stroke width and stroke colour animation ([CXC-SVG-STROKE-ANIM]).
+- status: planned
+- part-of: [SPEC:CXC-SVG]
+
+### [CXC-SVG-CLIP-OPACITY] clipPath and group opacity lowering
+
+- clip-path-lowering: a `clipPath` lowers to `clip_path(commands, rule)` ([CXC-R-DRAW-CLIP-PATH]). `commands` is the concatenation of the contours of the clipPath's child shapes, each with its own `transform` baked in; `rule` is the child's `clip-rule` (default `nonzero`). Under `nonzero`, each contour's winding is first normalised to one common direction (by signed area) so that overlapping children UNION rather than cancel; under `evenodd` the contours are used as authored. `clipPathUnits` defaults to `userSpaceOnUse`; `objectBoundingBox` scales the contours to the clipped element's bounding box.
+- clip-order: the element's `transform` applies first, then `clip_path`, then the content, all inside one `save` / `restore`, so the clip is expressed in the element's own user space.
+- opacity-lowering: an element with `opacity` < 1 lowers to `save_layer(opacity)` ... `restore()` ([CXC-R-DRAW-SAVE-LAYER]) around the element and all its children. `opacity` = 1 emits nothing. A front-end MAY use `set_opacity` instead ONLY when the element draws exactly one paint with no overlapping content. `fill-opacity` and `stroke-opacity` stay per-paint alpha.
+- order-when-both: when an element has `opacity` and `clip-path`, the sequence is `save_layer`, transform, `clip_path`, content, `restore`, so the clipped result fades as one unit.
+- boundary: a `clip-path` that references a missing or non-`clipPath` id draws UNCLIPPED and warns once; a `clipPath` with no drawable children yields an empty clip (nothing draws), as the primitive defines. A `clipPath` inside a `clipPath`, and `mask`, are unsupported ([CXC-SVG-SMIL-UNSUPPORTED] policy: warn once, ignore).
+- test: an SVG group of two overlapping opaque shapes at `opacity="0.5"` shows no see-through in the overlap on Skia; an `evenodd` ring renders with an empty centre; a star `clipPath` leaves only star pixels.
+- part-of: [SPEC:CXC-SVG]
+
+### [CXC-SVG-PATTERN] pattern paint servers
+
+- definition: `fill="url(#id)"` where `id` is a `<pattern>` lowers to `save`, `clip_path(shape)`, the pattern tiles, `restore`, where `shape` is the filled element's own geometry as a path under its `fill-rule`. The element's stroke is drawn separately afterwards.
+- attributes-honoured: `x`, `y`, `width`, `height` (the tile); `patternUnits` (default `objectBoundingBox`); `patternContentUnits` (default `userSpaceOnUse`; `objectBoundingBox` scales children by the bounding box size); `patternTransform`.
+- tiling: tile (i, j) has origin (`x` + i * `width`, `y` + j * `height`) in pattern space. The range of i and j is the smallest range whose tiles cover the filled element's bounding box after mapping that box through the inverse of `patternTransform`. Tiles draw row by row (j outer, i inner). Each tile is `save`; the `patternTransform` calls; `translate` to the tile origin; `clip_rect(0, 0, width, height)`; the pattern's children; `restore`.
+- pattern-transform: supported as a list of `translate`, `rotate`, `scale`, lowered to those contract calls. A `matrix` is supported only if it decomposes into translate, rotate and scale with no skew. `skewX`, `skewY` and any other matrix are unsupported: warn once and treat the transform as identity.
+- boundary:
+  - `width` or `height` <= 0 or non-numeric: the fill paints nothing, and warns once.
+  - a `url(#id)` whose id does not exist: the fallback paint after the url, if one is given (`fill="url(#p) red"`), else `none`; warn once.
+  - tile count above 4096 for one fill: the fill paints nothing and warns once (a bound on canvas calls per frame; see [CXC-SVG-PATTERN-SHADER]).
+  - `viewBox` and `preserveAspectRatio` on a `<pattern>`, and `href` inheritance between patterns: unsupported, warn once, ignored.
+  - a `<pattern>` used as a `stroke` paint: unsupported, the stroke paints nothing, warn once.
+- known-risk: adjacent tiles clip at fractional device coordinates and may show hairline seams; the golden of [CXC-SVG-EVIDENCE] records the seam tolerance it accepts.
+- cost: one canvas call group per tile per drawn frame. Redraw-on-change ([CXC-SVG-WIDGET-CLOCK]) covers the common case where the pattern is static and only something else animates.
+- test: a pattern of a circle on a 10 x 10 tile fills a 100 x 100 rect with 100 circles at the expected positions; with `patternTransform="rotate(30)"` the tiling is rotated and still covers the whole rect; a pattern with `width="0"` paints nothing and warns once.
+- part-of: [SPEC:CXC-SVG]
+
+### [CXC-SVG-RADIAL-SPREAD] radialGradient spreadMethod repeat
+
+- definition: a `radialGradient` with `spreadMethod="repeat"` lowers to `set_radial_gradient(cx, cy, R, stops')` where R is the distance from the gradient centre to the farthest corner of the filled element's bounding box, and `stops'` is the original stop list repeated k = ceil(R / r) times (r = the gradient's `r`), the stop offsets of repetition m being (m + offset) / k. Each period restarts at the first stop, so a hard edge appears at every period boundary (the last stop of period m and the first stop of period m + 1 sit at the same offset).
+- default: `spreadMethod` absent or `pad` keeps the existing behaviour. `reflect` is unsupported: warn once, treated as `pad`.
+- boundary: `r` <= 0 paints the colour of the last stop (SVG behaviour). k is capped at 256; above that, warn once and use `pad`. `fx` / `fy` (focal point) are not expressible in the contract and are ignored (this is existing behaviour).
+- test: a radial gradient with `r="10"` and `spreadMethod="repeat"` filling a 100 x 100 rect shows concentric rings repeating every 10 units out to the corner; the same gradient with `pad` shows one gradient and a flat outer colour.
+- part-of: [SPEC:CXC-SVG]
+
+### [CXC-SVG-SMIL] SMIL animation subset
+
+- definition: the front-end supports exactly two SMIL elements: `<animate>` on `opacity` and on `fill` ([CXC-SVG-SMIL-ANIMATE]), and `<animateTransform>` of type `translate` and `scale` ([CXC-SVG-SMIL-TRANSFORM]). An animation element targets its parent element, or the element named by `href` / `xlink:href`.
+- parse-time: the document is parsed ONCE into a tree plus a list of animations, validated at parse (every rejected animation produces one warning and is dropped, [CXC-SVG-SMIL-UNSUPPORTED]); per frame only the evaluation of [CXC-SVG-SMIL-EVAL] and the draw run. The parse result is cached by source and content hash.
+- document-has-animation: a document animates iff at least one animation survives validation. This decides whether the widget is clock-driven ([CXC-SVG-WIDGET-CLOCK]).
+- not-supported-timing: `end`, `min`, `max`, `restart`, `repeatDur`, event-based, syncbase and list-valued `begin` are NOT in the subset ([CXC-SVG-SMIL-UNSUPPORTED]).
+- part-of: [SPEC:CXC-SVG]
+
+### [CXC-SVG-SMIL-ANIMATE] animate on opacity and fill
+
+- targets: `attributeName="opacity"` and `attributeName="fill"` only; any other `attributeName` is unsupported (`stroke-width` and `stroke` are the next requirement, [CXC-SVG-STROKE-ANIM]).
+- opacity: `calcMode="linear"` (also the default). Values are numbers; each is clamped to 0.0 - 1.0. Between two keyed values the result is linearly interpolated.
+- fill: `calcMode="discrete"` is REQUIRED for `fill` (and is its default here). Every value MUST be `url(#id)` naming an existing paint server (a gradient or a pattern) in the document; if any value is not, or any id is missing, the whole animation is dropped at parse with one warning. A colour value is not in the subset. Between swaps the held paint is the one whose key time most recently passed.
+- other-calc-mode: `spline` and `paced` are unsupported: warn once and treat as the target's supported mode above.
+- values: at least two values, `;`-separated. Fewer than two drops the animation.
+- key-times: absent means evenly spaced (linear: i / (n - 1); discrete: i / n for n values). If present: the count MUST equal the value count, the first MUST be 0, the list MUST be non-decreasing within 0 - 1, and for `linear` the last MUST be 1; otherwise the animation is dropped. `keySplines` is ignored.
+- dur: a number of seconds, optionally with a `s` or `ms` unit, > 0. `indefinite`, missing, zero, negative or any other clock syntax drops the animation.
+- begin: one signed offset in the same syntax as `dur`, default 0. A negative offset starts the animation part-way through its cycle. A list, an event, a syncbase value or `indefinite` drops the animation.
+- repeat-count: `indefinite`, or a number > 0; absent means 1. Any other value drops the animation.
+- after-end: when a finite animation ends, the attribute reverts to its static value. `fill="freeze"` on the animation element is unsupported: warn once, treated as `remove`.
+- same-target: when several animations on the same element and attribute are active, the LAST one in document order wins.
+- test: `values="1;0;1" dur="2s"` evaluates to 1.0 at t = 0, 0.0 at t = 1, 0.5 at t = 0.5 and 1.0 at t = 2 (the cycle repeats under `indefinite`); a `fill` animation over `url(#a);url(#b)` with `dur="2s"` holds `#a` for [0, 1) and `#b` for [1, 2); a `fill` animation with `values="red;blue"` is dropped with one warning and the static fill applies.
+- part-of: [CXC-SVG-SMIL]
+
+### [CXC-SVG-SMIL-TRANSFORM] animateTransform translate and scale
+
+- targets: `attributeName="transform"` with `type="translate"` or `type="scale"`. `rotate`, `skewX` and `skewY` are unsupported (dropped with one warning).
+- values: `translate` takes `x` or `x y` (y defaults to 0); `scale` takes `s` or `sx sy` (sy defaults to sx). A value with any other number of components drops the animation.
+- calc-mode: `linear` (the default). `discrete` is also accepted. `spline` and `paced` warn once and are treated as `linear`.
+- timing: `values`, `keyTimes`, `dur`, `begin`, `repeatCount` and after-end behave exactly as for `<animate>` ([CXC-SVG-SMIL-ANIMATE]).
+- additive: `additive="replace"` (the default) replaces the element's own `transform` for as long as the animation is active; `additive="sum"` applies the animation after the element's own transform (the element's matrix then the animation's). `accumulate` is ignored.
+- lowering: the evaluated transform becomes `translate` / `scale` calls inside the element's `save` / `restore`, so the contract needs no matrix primitive.
+- test: `type="translate" values="0 0;10 0" dur="1s"` places the element at x = 5 at t = 0.5; `type="scale" values="1;2"` with `additive="sum"` on an element that has `translate(10, 0)` leaves the translate in force.
+- part-of: [CXC-SVG-SMIL]
+
+### [CXC-SVG-SMIL-EVAL] Evaluation is a pure function of time
+
+- rule: the evaluated value of every animated attribute is a PURE FUNCTION of document time T and the parsed document, and nothing else: no wall-clock read, no accumulated state, no randomness. This is the determinism rule the Lottie widget follows ([CXC-LOT-DETERMINISM]): a frame at a given logical time is reproducible byte for byte on every platform.
+- document-time: T is derived from the engine's logical clock t (seconds). The widget's time origin is stamped on its FIRST tick, never at call time ([CXC-R-ENGINE-ANIM]). While `playing` is true, T advances as T = base_T + speed * (t - base_t). When `playing` or `speed` changes, or `src` changes, the widget rebases (base_t, base_T) against the engine clock so T does not jump; `src` changes reset base_T to 0. While `playing` is false, T holds at its last value.
+- per-animation: with begin b, dur d, repeat count N, let u = T - b. If u < 0, or (N is finite and u >= N * d): the static value applies. Otherwise the cycle phase is p = (u mod d) / d. For `linear`, the value is interpolated between the two keyed values whose key times bracket p. For `discrete`, the value is that of the last key time <= p.
+- stateless: an implementation MUST be able to evaluate any T directly, in any order, with the same result as evaluating every earlier T first.
+- test: evaluating T = 7.3 directly equals evaluating a sequence of ticks ending at 7.3; `render_frame_at(t)` of the same document and t produces the same hash on macOS and Raspberry Pi 5 ([CXC-R-C1]).
+- part-of: [CXC-SVG-SMIL]
+
+### [CXC-SVG-SMIL-UNSUPPORTED] Unsupported SMIL is warned once and ignored
+
+- rule: any SMIL element, attribute value or timing form outside [CXC-SVG-SMIL] produces ONE warning per document and feature (not per frame, not per occurrence) and is ignored: the affected animation is dropped, or the unsupported attribute is ignored, and the element's static attributes apply. It is NEVER an error, never raises, and never blanks the widget.
+- not-in-subset: `<set>`, `<animateMotion>` and `<mpath>`, `<animateColor>`, SMIL on any attribute other than those in [CXC-SVG-SMIL-ANIMATE] and [CXC-SVG-SMIL-TRANSFORM], `end`, `repeatDur`, `min`, `max`, `restart`, `keySplines`, event, syncbase and list-valued `begin`, and script- or CSS-driven animation.
+- test: a document mixing one supported `<animate>` and one `<animateMotion>` animates the first and warns once for the second.
+- part-of: [CXC-SVG-SMIL]
+
+### [CXC-SVG-WIDGET-CLOCK] The svg widget is clock-driven when its document animates
+
+- definition: when the loaded document has at least one surviving animation ([CXC-SVG-SMIL]), the `svg` widget registers with the engine clock (the clocked-widget registry the Lottie widget uses, [CXC-LOT-PLAYBACK]), computes its document time T on each tick ([CXC-SVG-SMIL-EVAL]), and requests a redraw ONLY when the drawn output changes ([CXC-R-DAMAGE-ONCHANGE]).
+- redraw-test: on each tick the widget evaluates every animated attribute at T and compares the resulting set of values with the set last drawn. If they are equal, no redraw is requested; if any differs, one is. Holds between discrete swaps (a `fill` animation between key times) are therefore static, and a document whose animations are all inside a hold draws nothing.
+- registration: a document with no surviving animation stays a static widget: it does not register and costs nothing per frame. A `src` swap re-evaluates this: it registers on a swap to an animated document and unregisters on a swap to a static one or on teardown.
+- bus-state: the bus carries STATE and the widget owns TIME ([DX-STATE-ON-BUS]); frames never travel over the bus. The bound attributes are `src`, `playing`, `speed` and `reduced_motion`, each literal or namespace-bound ([SPEC:CXC-BIND]).
+- attributes:
+  - `src` (string URI, as [CXC-SVG-WIDGET]; default none): which document. Absent or empty draws nothing and does not register. A document that cannot be fetched or parsed draws nothing and warns once.
+  - `playing` (bool, default `true`): `false` freezes T at its current value (the pause mechanism WCAG 2.2.2 requires for auto-starting motion; the widget draws no control of its own).
+  - `speed` (number >= 0, default 1.0): the rate T advances; 0 is the same as paused. A negative or non-numeric update is ignored (the previous value stays) with one warning.
+  - `reduced_motion` (bool, default `false`): when `true`, the widget shows the calm variant document named by `reduced_motion_src` in place of `src`.
+  - `reduced_motion_src` (string URI, default none; literal or bound): the calm variant. If `reduced_motion` is true and this is absent, the widget shows `src` frozen at T = 0 (no motion).
+- switching: a change of `reduced_motion` swaps the document and rebases time exactly as a `src` change does ([CXC-SVG-SMIL-EVAL]).
+- test: an animated `src` with `playing=false` draws the same frame on every tick and requests no redraw; flipping `playing` to true resumes from the frozen T with no jump; a document whose only animation is a `fill` discrete swap requests a redraw only at the two swap ticks per cycle.
+- part-of: [CXC-SVG-WIDGET]
+
+### [CXC-SVG-STROKE-ANIM] Stroke width and stroke colour animation (next requirement)
+
+- status: next
+- definition: SMIL `<animate>` on `stroke-width` and on `stroke`, for an outline dimension. It is NOT built in this revision; the SMIL parse, evaluation and redraw design above does not exclude it: it adds two supported `attributeName` values to [CXC-SVG-SMIL-ANIMATE] and lowers to `set_stroke_width` and `set_stroke_color`, both already in the contract.
+- out-of-scope: stroke-dash animation (`stroke-dasharray`, `stroke-dashoffset`) stays out of scope: the Canvas contract has no dash primitive.
+- until-then: `<animate>` on `stroke-width` or `stroke` is dropped with one warning ([CXC-SVG-SMIL-UNSUPPORTED]).
+- part-of: [SPEC:CXC-SVG]
+
+### [CXC-SVG-PATTERN-SHADER] Pattern-shader primitive (future option, not built)
+
+- status: future-option
+- definition: a Canvas primitive that fills with a repeating pattern in one call (a pattern shader) instead of one canvas call group per tile ([CXC-SVG-PATTERN]).
+- trigger: considered ONLY if the frame-time gate of [CXC-SVG-EVIDENCE] fails on the target kiosk hardware with a many-tile pattern over a large bounding box and redraw-on-change does not recover the budget.
+- not-built: nothing in this revision depends on it, and no backend implements it.
+- part-of: [SPEC:CXC-SVG]
+
+### [CXC-SVG-EVIDENCE] Evidence slots: native SVG animation
+
+- slot-purpose: per [DX-SPEC-CARRIES-ITS-EVIDENCE], every slot is `EMPTY` until a real run fills it; `EMPTY` is the record that it has not run.
+- conformance-goldens-skia: EMPTY (the three goldens of [CXC-R-DRAW-PRIMITIVES-EVIDENCE] for fill rule, path clip and group opacity)
+- chromium-reference-comparison: EMPTY
+- chromium-comparison-shape: the same SMIL SVG is rendered in Chromium and in this front-end at the same list of t values, and the images are compared pixel by pixel. The t values include 0, a mid-cycle value for each animated attribute kind (opacity, fill, translate, scale), the instants just before and just after each discrete swap, and the instants either side of each `begin` offset.
+- chromium-comparison-tolerance: EMPTY (MUST be stated, as a per-pixel delta and a maximum fraction of differing pixels, BEFORE the first comparison is run)
+- chromium-version: EMPTY (the exact Chromium build compared against)
+- chromium-negative-control: a document with a planted divergence (for example one `keyTimes` value shifted) MUST fail the comparison at the affected t values; the slot is not filled until the negative control has been seen to fail.
+- frame-time-pi5: EMPTY
+- frame-time-budget: EMPTY (MUST be stated BEFORE measurement; the starting reference is the kiosk frame-rate target of [CXC-R-C11])
+- frame-time-shape: the animated logo on a kiosk launcher tile on a Raspberry Pi 5, run long enough to include several full animation cycles; the slot records the 95th-percentile and maximum frame time, and a second row records the same for the worst case under the tile cap of [CXC-SVG-PATTERN].
+- degraded-backend-test: EMPTY (the declared degradation tested on one non-Skia backend, [CXC-R-DRAW-PRIMITIVES-EVIDENCE])
+- part-of: [SPEC:CXC-SVG]
+
+---
+
+## 5. Diagram Pipeline
 
 ### [CXC-SVG-DIAGRAM] Mermaid/Graphviz → SVG → Any Surface
 
@@ -64,7 +222,7 @@ artifact-readiness: code-generation
 
 ---
 
-## 5. Compliance
+## 6. Compliance
 
 | ID | Requirement | Testable Criterion |
 |----|-------------|-------------------|
@@ -75,6 +233,13 @@ artifact-readiness: code-generation
 | CXC-SVG-C5 | Mermaid pipeline | Mermaid text → diagram service → SVG in doc_store → widget displays it ([CXC-R-C15]) |
 | CXC-SVG-C6 | Diagram pan/zoom | DiagramView pans/zooms smoothly on touch + desktop ([CXC-R-C16]) |
 | CXC-SVG-C7 | CYD degradation | A simple SVG renders on the CYD; a path-heavy one degrades with a warning, not a crash |
+| CXC-SVG-C8 | Path clip, fill rule, group opacity | An evenodd ring has an empty centre, a star clipPath leaves only star pixels, and overlapping children at `opacity="0.5"` show no see-through, all on Skia ([CXC-SVG-CLIP-OPACITY]) |
+| CXC-SVG-C9 | Pattern paint server | A circle pattern fills a rect with the expected tile count, honours `patternTransform`, and an invalid pattern paints nothing with one warning ([CXC-SVG-PATTERN]) |
+| CXC-SVG-C10 | Radial spread repeat | `spreadMethod="repeat"` shows repeating rings out to the bounding-box corner ([CXC-SVG-RADIAL-SPREAD]) |
+| CXC-SVG-C11 | SMIL subset | The test values of [CXC-SVG-SMIL-ANIMATE] and [CXC-SVG-SMIL-TRANSFORM] hold, and unsupported SMIL warns once and is ignored ([CXC-SVG-SMIL-UNSUPPORTED]) |
+| CXC-SVG-C12 | Determinism | Direct evaluation at T equals sequential evaluation, and the frame hash at fixed t matches macOS and Raspberry Pi 5 ([CXC-SVG-SMIL-EVAL]) |
+| CXC-SVG-C13 | Clock-driven widget | An animated document redraws only when its drawn output changes; `playing=false` freezes it; `reduced_motion` swaps to the calm variant ([CXC-SVG-WIDGET-CLOCK]) |
+| CXC-SVG-C14 | Evidence | The slots of [CXC-SVG-EVIDENCE] are filled with a passing Chromium comparison (with its negative control), a Raspberry Pi 5 frame time within budget, and a tested degradation on a non-Skia backend. Until then they read `EMPTY` and this row is NOT met |
 
 ---
 
@@ -84,9 +249,18 @@ artifact-readiness: code-generation
 [SPEC:CXC-SVG] IMPLEMENTS [CXC-R-DRAW-SVG]
 [CXC-SVG-PARSER] DEPENDS_ON [CXC-R-DRAW-CONTRACT]
 [CXC-SVG-WIDGET] RELATED_TO [SPEC:CXC-BIND]
+[CXC-SVG-PARSER] DEPENDS_ON [CXC-R-DRAW-FILL-RULE]
+[CXC-SVG-CLIP-OPACITY] DEPENDS_ON [CXC-R-DRAW-CLIP-PATH]
+[CXC-SVG-CLIP-OPACITY] DEPENDS_ON [CXC-R-DRAW-SAVE-LAYER]
+[CXC-SVG-PATTERN] DEPENDS_ON [CXC-R-DRAW-CLIP-PATH]
+[CXC-SVG-SMIL-EVAL] DEPENDS_ON [CXC-LOT-DETERMINISM]
+[CXC-SVG-WIDGET-CLOCK] RELATED_TO [CXC-LOT-PLAYBACK]
+[CXC-SVG-WIDGET-CLOCK] DEPENDS_ON [CXC-R-DAMAGE-ONCHANGE]
+[CXC-SVG-STROKE-ANIM] RELATED_TO [CXC-SVG-SMIL-ANIMATE]
+[CXC-SVG-PATTERN-SHADER] RELATED_TO [CXC-SVG-PATTERN]
 
 ---
 
-**Version**: 0.1
+**Version**: 0.2
 **Created**: 2026-07-06
-**Status**: Draft — build spec for SVG rendering + the diagram pipeline
+**Status**: Draft — build spec for SVG rendering, native SMIL animation + the diagram pipeline

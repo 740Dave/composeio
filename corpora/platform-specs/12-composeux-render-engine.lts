@@ -146,7 +146,7 @@ The platform backend implements these drawing functions. All coordinates are in 
 | `stroke_arc(cx, cy, r, start_angle, end_angle)` | Angles in radians | Arc outline |
 | `draw_line(x1, y1, x2, y2)` | Endpoints, current stroke style | Line segment |
 | `draw_path(commands)` | List of moveTo/lineTo/curveTo/close | Arbitrary path |
-| `fill_path(commands)` | Same as draw_path | Filled arbitrary path |
+| `fill_path(commands, rule="nonzero")` | Same as draw_path; `rule` is `nonzero` or `evenodd` (default `nonzero`) | Filled arbitrary path under the given fill rule ([CXC-R-DRAW-FILL-RULE]) |
 
 #### Style State
 
@@ -165,12 +165,14 @@ The platform backend implements these drawing functions. All coordinates are in 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
 | `save()` | — | Push graphics state (style + transform) |
-| `restore()` | — | Pop graphics state |
+| `restore()` | — | Pop graphics state; also closes the innermost open `save_layer` and composites it ([CXC-R-DRAW-SAVE-LAYER]) |
+| `save_layer(alpha)` | 0.0 - 1.0 | Push graphics state and begin a group whose content composites as ONE unit at `alpha` on the matching `restore()` ([CXC-R-DRAW-SAVE-LAYER]) |
 | `translate(dx, dy)` | Offset | Translate origin |
 | `rotate(angle)` | Radians | Rotate around current origin |
 | `scale(sx, sy)` | Scale factors | Scale |
 | `clip_rect(x, y, w, h)` | Clipping rectangle | Restrict drawing to region |
 | `clip_round_rect(x, y, w, h, radius)` | Rounded clipping region | Restrict drawing to rounded region |
+| `clip_path(commands, rule="nonzero")` | Same command list as `fill_path`; `rule` is `nonzero` or `evenodd` | Restrict drawing to the interior of an arbitrary path ([CXC-R-DRAW-CLIP-PATH]) |
 
 #### Text
 
@@ -226,6 +228,69 @@ The platform backend implements these drawing functions. All coordinates are in 
 | `present()` | — | Flush drawing commands to display. Called once per frame. |
 | `get_surface_size()` | — | Returns `{width, height}` in logical pixels |
 
+### [CXC-R-DRAW-FILL-RULE] Fill rule on path fills
+
+- definition: `fill_path(commands, rule)` fills the path interior under `rule`, where `rule` is `nonzero` or `evenodd`. The default is `nonzero`, so every existing call site (which passes no rule) keeps its behaviour.
+- requirement: a backend that implements this primitive MUST fill a path whose sub-paths overlap or nest so that, under `evenodd`, a region enclosed an even number of times is left unfilled (a ring drawn as an outer and an inner contour shows a hole), and under `nonzero` a region is filled whenever the winding number is non-zero.
+- scope: applies to `fill_path` only. `draw_path` (stroke), `fill_rect`, `fill_round_rect`, `fill_circle`, `fill_arc` take no rule. A gradient or pattern fill set before the call is filled under the same rule.
+- boundary: a `rule` value other than `nonzero` or `evenodd` is a caller error; the backend treats it as `nonzero` and warns once per process. An empty command list fills nothing and is not an error.
+- degradation: a backend that does not implement the rule ignores it and fills with its native rule, warning once per process that `rule` was ignored. See [CXC-R-DRAW-PRIMITIVES-ENVELOPE] for the per-backend declaration.
+- test: a ring authored as two concentric closed contours, wound in the SAME direction, rendered with `rule=evenodd` shows an unfilled centre; the same path with `rule=nonzero` (and with no `rule`) shows a filled disc.
+- why-needed: without it an SVG path with `fill-rule="evenodd"` fills its counters in ([CXC-SVG-PARSER]).
+- part-of: [CXC-R-DRAW-CONTRACT]
+
+### [CXC-R-DRAW-CLIP-PATH] Clip to an arbitrary path
+
+- definition: `clip_path(commands, rule)` intersects the current clip region with the interior of the path `commands` under `rule` (`nonzero` or `evenodd`, default `nonzero`). The path is interpreted in the CURRENT transform, exactly as `clip_rect` is. The clip persists until the enclosing `restore()` pops it, and clips only ever narrow (intersect), never widen.
+- requirement: with a backend that implements it, drawing outside the path interior MUST leave no pixels, and the clip edge SHOULD be anti-aliased on backends whose paths are anti-aliased.
+- boundary: an EMPTY command list yields an EMPTY clip (nothing draws until `restore()`); it does not mean "no clip". A degenerate path (zero area) likewise yields an empty clip. An invalid `rule` is handled as in [CXC-R-DRAW-FILL-RULE].
+- degradation: a backend that does not implement it intersects the clip with the axis-aligned bounding box of the path (as transformed by the current transform) via `clip_rect`, and warns once per process. This is the behaviour an SVG `clipPath` had before this primitive existed.
+- test: a star path used as a clip over a filled rectangle leaves only the star's pixels filled; a nested second `clip_path` leaves only the intersection; after `restore()` the full rectangle draws again.
+- part-of: [CXC-R-DRAW-CONTRACT]
+
+### [CXC-R-DRAW-SAVE-LAYER] Group opacity: save_layer / restore
+
+- definition: `save_layer(alpha)` pushes graphics state exactly as `save()` does AND begins a group. Everything drawn until the matching `restore()` is composited into the group as if drawn at full opacity, and the finished group is then composited onto the surface ONCE at `alpha` (0.0 - 1.0). Overlapping children inside the group therefore do not show through each other during a fade.
+- contrast: `set_opacity(a)` and colour alpha apply PER PAINT, so two overlapping children each at 50% show the lower one through the upper. `save_layer` applies the alpha to the flattened group. The two compose multiplicatively: inside the layer, `set_opacity` still scales each paint; `alpha` scales the group once at `restore()`.
+- nesting: layers nest; the alphas of nested layers multiply by compositing. `restore()` pops the innermost open entry, whether it was opened by `save()` or by `save_layer()`.
+- boundary: `alpha` is clamped to 0.0 - 1.0; a non-numeric `alpha` is treated as 1.0 with a one-time warning. `alpha = 1.0` MAY be implemented as a plain `save()` (no offscreen). `alpha = 0.0` MAY skip drawing the group entirely. A `restore()` with no open entry is a no-op with a one-time warning. A layer left open at `present()` is closed by the backend with a one-time warning.
+- clip-and-transform: the layer is bounded by the clip in force at `save_layer`; clips and transforms applied inside it are discarded by its `restore()` like any other state.
+- degradation: a backend that does not implement offscreen layers treats `save_layer(alpha)` as `save()` followed by multiplying `alpha` into the opacity of every subsequent paint inside the group (per-paint alpha), and warns once per process. Overlapping children then bleed during a fade; non-overlapping content is identical.
+- test: two overlapping opaque rectangles of different colours drawn inside `save_layer(0.5)` show the lower rectangle's colour NOT visible through the upper one in the overlap; the same two rectangles drawn with per-paint alpha 0.5 do show it.
+- also-closes: the same group-opacity gap for the Lottie front-end ([CXC-LOT-RENDER]), whose evaluator emits Canvas-contract calls and so inherits per-paint alpha for layer opacity over overlapping shapes until it adopts `save_layer`.
+- part-of: [CXC-R-DRAW-CONTRACT]
+
+### [CXC-R-DRAW-PRIMITIVES-ENVELOPE] Fill rule, path clip and group opacity: contract change and backend envelope
+
+- definition: the Canvas contract gains three primitives: `fill_path(commands, rule)` ([CXC-R-DRAW-FILL-RULE]), `clip_path(commands, rule)` ([CXC-R-DRAW-CLIP-PATH]) and `save_layer(alpha)` ([CXC-R-DRAW-SAVE-LAYER]). Each backend either implements the primitive or DECLARES its shortfall and degrades as stated on that primitive's node ([DX-REALIZATION-DECLARES-ENVELOPE]). Formats lower TO the contract and backends are extended to MEET it; no format front-end forks per backend ([DX-NARROW-WAIST]).
+- skia: the Skia backend (desktop and Raspberry Pi, including its SDL-windowed presenter) IMPLEMENTS all three.
+- other-backends: every other backend (browser Canvas 2D / CanvasKit, Flutter, the ESP32 direct-framebuffer and CYD band-rendered tiers, the DOM backend of [SPEC:CXC-DOM]) DEGRADES as stated on each primitive's node (bounding-box clip, per-paint alpha, native fill rule) UNTIL it declares an implementation and passes the conformance golden of [CXC-R-DRAW-PRIMITIVES-EVIDENCE]. A backend whose native API already supports a primitive (CanvasKit and Flutter expose path clips, layers and fill types) is expected to implement it, but is treated as degraded until the golden passes.
+- cyd-note: the CYD scanline path filler is even-odd only (the M5 record under [CXC-R-DRAW-CONTRACT]). On that tier the fill-rule degradation is therefore the inverse of the nonzero default: a `nonzero` request is filled even-odd. The degradation warning applies when the requested rule differs from the native one.
+- unsupported-is-never-fatal: a missing primitive degrades and warns once; it never raises and never aborts the frame.
+- rejected-alternative: "Teach each front-end (SVG, Lottie) to emulate the primitives itself (flatten even-odd paths into non-overlapping contours, pre-composite groups to an offscreen) — rejected: it forks the front-ends per backend capability and puts compositing in Layer 2 where only one tier can run it ([DX-NARROW-WAIST])."
+- change: "Canvas contract gained fill_path(commands, rule), clip_path(commands, rule) and save_layer(alpha); restore() now also closes a layer. The earlier contract deliberately offered only clip_rect / clip_round_rect, per-paint alpha and a rule-less fill_path, and the SVG front-end's clipPath fell back to its bounding box ([CXC-SVG-PARSER])."
+- context_for_change:
+  - prior_state: "The contract had no fill rule on fill_path, no arbitrary-path clip, and no group-opacity primitive. An SVG with an even-odd path filled its counters in, a clipPath clipped to its bounding box, and overlapping children bled through each other while a group faded."
+  - reasoning: "Native SVG animation on the Skia backend (an animated logo on a kiosk launcher tile) needs all three to match a browser's output, and each lowers cleanly to a Skia API the backend already wraps. Adding them to the contract, with a declared degradation for tiers that cannot honour them, keeps one lowering for every front-end; the alternative is a per-backend fork."
+  - rejected_alternative: "Add the three as Skia-only helpers called by the SVG front-end behind a capability check — rejected: it is the per-backend fork the narrow waist forbids, and a second backend could not be told by the contract that the seam exists."
+  - counter_argument: "Every backend now has three more entry points, and the constrained tiers cannot implement them."
+  - counter_response: "The contract defines the seam, not the capability inventory (the decode_image precedent above): a constrained tier degrades visibly, with a one-time warning, rather than omitting the entry point silently. The degradations are the behaviour those tiers already had."
+  - invalidating_assumption: "That a bounding-box clip, per-paint alpha and a native fill rule are acceptable degradations on the constrained tiers. If a deployed constrained-tier screen needs a true path clip or group fade as load-bearing UI, that tier's implementation moves up the priority list."
+  - implication: "A backend author reading only the contract learns three new seams and their stated degradations. The SVG and Lottie front-ends emit the primitives unconditionally and never test for the backend."
+- see-also: [CXC-SVG-PARSER], [CXC-SVG-PATTERN], [CXC-LOT-RENDER]
+- part-of: [CXC-R-DRAW-CONTRACT]
+
+### [CXC-R-DRAW-PRIMITIVES-EVIDENCE] Evidence slots: fill rule, path clip and group opacity
+
+- slot-purpose: per [DX-SPEC-CARRIES-ITS-EVIDENCE], these slots stay `EMPTY` until a real run fills them. `EMPTY` is the record that this has not yet run.
+- golden-skia-fill-rule: EMPTY
+- golden-skia-clip-path: EMPTY
+- golden-skia-save-layer: EMPTY
+- golden-shape: each golden is a pixel image pinned by hash, rendered by the Skia backend at a fixed size, built from the test cases on the three primitive nodes. Each golden is paired with a NEGATIVE control rendered with the primitive's degradation (nonzero fill, bounding-box clip, per-paint alpha) that must differ from it by more than the comparison tolerance, so the golden can fail.
+- degraded-backend-test: EMPTY
+- degraded-backend-shape: on ONE non-Skia backend the degradation is exercised and matches the stated behaviour: bounding-box clip, per-paint alpha, native fill rule, with the one-time warning observed. Backend and result are recorded here when run.
+- part-of: [CXC-R-DRAW-PRIMITIVES-ENVELOPE]
+
 ### [CXC-R-DRAW-FONT] Font Strategy
 
 ComposeUX ships exactly two font families (decision David 2026-07-06, [CXC-RM-M2] resolved-inputs): **IBM Plex Sans** (UI text; regular/medium/bold) and **IBM Plex Mono** (monospace; regular/bold), licensed SIL OFL 1.1. The TTFs are bus assets (`bus://assets/fonts/IBMPlexSans-*.ttf`, `bus://assets/fonts/IBMPlexMono-*.ttf` + `LICENSE-OFL.txt`) and live in the repo `fonts/` directory for development; backends resolve via `render/fonts.py` (env dir → repo → local cache → bus fetch).
@@ -271,7 +336,11 @@ The engine includes a platform-independent SVG parser that converts SVG elements
 | `<defs>`, `<use>` | Resolved at parse time (inline expansion) |
 | `<linearGradient>` | `set_linear_gradient` |
 | `<radialGradient>` | `set_radial_gradient` |
-| `<clipPath>` | `clip_rect` / `clip_round_rect` or path-based clip |
+| `<clipPath>` | `clip_path` (arbitrary path clip, [CXC-R-DRAW-CLIP-PATH]); a rectangle-only clipPath MAY lower to `clip_rect` / `clip_round_rect` |
+| `<pattern>` | `save` + `clip_path` + tiled child drawing + `restore` ([CXC-SVG-PATTERN]) |
+| `opacity` on a group | `save_layer` ([CXC-R-DRAW-SAVE-LAYER]) |
+| `fill-rule` | `fill_path(commands, rule)` ([CXC-R-DRAW-FILL-RULE]) |
+| SMIL `<animate>`, `<animateTransform>` | Evaluated as a pure function of time, lowered to the calls above per frame ([CXC-SVG-SMIL]) |
 
 SVG attributes `fill`, `stroke`, `stroke-width`, `opacity`, `transform` (translate, rotate, scale, matrix) map directly to style state and transform functions.
 
@@ -1170,6 +1239,8 @@ Each phase is independently useful. Phase 1 replaces CTk widget rendering. Phase
 | CXC-R-C37 | Flutter bitmap atlas text | Flutter CustomPainter renders text from bitmap font atlas, producing pixel-identical glyphs to CYD and Python reference |
 | CXC-R-C38 | Flutter .compose.yaml runtime parsing | Flutter app loads .compose.yaml at runtime, renders widget tree without recompilation — app binary is generic |
 | CXC-R-C39 | Designer-family window resize parity ([CXC-R-WINDOW-RESIZE]) | Each Designer-family standalone viewer scene (console, decisions, doc, dsd) opens resizable with content reflow — headless geometry test asserts zero widget overlap / out-of-bounds clip across ≥3 client sizes — AND persists + restores its `window_key` geometry, OR its scene/spec records a `fixed-size:` reason |
+| CXC-R-C40 | Fill rule, path clip and group opacity on Skia ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]) | The three goldens of [CXC-R-DRAW-PRIMITIVES-EVIDENCE] pass on Skia and each differs from its degraded negative control |
+| CXC-R-C41 | Declared degradation of the three primitives | On one non-Skia backend, a bounding-box clip, per-paint alpha and native fill rule are produced with a one-time warning and no crash |
 
 ---
 
