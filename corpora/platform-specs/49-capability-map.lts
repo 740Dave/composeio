@@ -929,7 +929,7 @@ Plug-ins loaded inside a ComposeServer tenant, with the plug-in contract (publis
 - purpose: Config-over-bus store (per-namespace compiled config plus bus:// assets), with an optional HTTP face on :8420 (REST: config binaries, assets, workloads, namespace registry under /api/v1) and an MCP surface. One block, two run modes: ComposeServer plug-in and standalone HTTP process.
 - publishes: bus_storage/config/fetch/result/*, bus_storage/config/list/result/*, bus_storage/config/store/error (plug-in mode); none on the bus from the standalone server.py
 - subscribes: bus_storage/config/store/request, bus_storage/config/fetch/query, bus_storage/config/list/query (plug-in mode). MCP tools: store_config_for_namespace, get_stored_config_for_namespace, list_all_stored_config_namespaces
-- runs-in: inside ComposeServer (default_loaded = False), or a standalone process (superseded by the plug-in in the skipper deploy)
+- runs-in: inside ComposeServer (default_loaded = False), or a standalone process (superseded by the plug-in in the bus host's deploy)
 - ships-in: composeio 0.1.0 for the plug-in (plugins/bus_storage.py, name bus_storage 1.0.0); the standalone services/bus_storage is not packaged
 - config: plug-in: data_dir, serve_http, http_host, http_port. Standalone env: COMPOSEIO_DATA_DIR, COMPOSEIO_HOST, COMPOSEIO_PORT, COMPOSEIO_GIT_SHA
 - maturity: built-tested
@@ -1113,7 +1113,7 @@ Placement note: its source file lies inside the directory claimed by BLOCK-BUS-S
 - spec: NONE
 - depends-on-blocks: NONE
 - bus-identity: n/a - HTTP only; not a bus peer
-- retire-candidate: the Intelligence fleet now has agent mail and the bus; keep while composeio-coordination-relay.service runs on skipper, but mark legacy; its port default 8422 collides with the template store's (inventory section c)
+- retire-candidate: the Intelligence fleet now has agent mail and the bus; keep while composeio-coordination-relay.service runs on the bus host, but mark legacy; its port default 8422 collides with the template store's (inventory section c)
 - see-also: [BLOCKFIND-SPEC-VS-CODE-VERSIONS-PORTS]
 - part-of: [BLOCK-CATALOG]
 
@@ -1429,11 +1429,11 @@ Libraries and hosts that other blocks plug into.
 - purpose: The micro-kernel above ComposeBus: three-step standup (bare bus, attach declared connectors, load plug-ins), multi-tenant ComposeServer, requires-floor parking, and the announce-bind spine that publishes each plug-in's derived announce and status every 5 s (SERVER_ANNOUNCE_INTERVAL_S).
 - publishes: _server/plugins/<name>/announce, _server/plugins/<name>/status, _server/status (scope LOCAL, json, per tenant)
 - subscribes: NONE (none of its own)
-- runs-in: host process (python -m composeio.composeserver_host <manifest.json>), in Docker on skipper per deploy/composeserver/
+- runs-in: host process (python -m composeio.composeserver_host <manifest.json>), in Docker on the bus host per deploy/composeserver/
 - ships-in: composeio 0.1.0 (composeserver.py, composeserver_host.py, composeserver_loader.py)
 - config: manifest keys tenant, connectors[] (type, broker, port, app_id, scope), plugins[] (plugin = module.path:Class, config); host flags --health-file, --healthcheck; env COMPOSESERVER_HEALTH_FILE
 - maturity: built-tested
-- evidence: python/tests/test_composeserver_bringup_smoke.py 5, test_composeserver_health.py 21, test_composeserver_host_smoke.py 8, test_composeserver_loader.py 24, test_composeserver_loader_bringup_smoke.py 5, test_composeserver_plugin_contract.py 19, test_composeserver_ws_attach.py 4, test_composeserver_default_sheds.py 21 passed. Live 2026-11-30: NOT observed: time/base, buildhost/storage/free_bytes and bus_storage/* were absent from the broker in an 8 s sample, and the only print_services/*/status retained values date from about 2026-09-12 with detail service shutdown; the deployed skipper tenant does not appear to be publishing to skipper.local:1883 now (an observation, not a diagnosis).
+- evidence: python/tests/test_composeserver_bringup_smoke.py 5, test_composeserver_health.py 21, test_composeserver_host_smoke.py 8, test_composeserver_loader.py 24, test_composeserver_loader_bringup_smoke.py 5, test_composeserver_plugin_contract.py 19, test_composeserver_ws_attach.py 4, test_composeserver_default_sheds.py 21 passed. Live 2026-11-30: NOT observed: time/base, buildhost/storage/free_bytes and bus_storage/* were absent from the broker in an 8 s sample, and the only print_services/*/status retained values date from about 2026-09-12 with detail service shutdown; the deployed bus host tenant does not appear to be publishing to the bus host.local:1883 now (an observation, not a diagnosis).
 - source: python/composeio/composeserver.py
 - source: python/composeio/composeserver_host.py
 - source: python/composeio/composeserver_loader.py
@@ -1495,7 +1495,7 @@ Findings only. Nothing in this section is decided; each node records what the co
 - blocks: BLOCK-BUS-TIME, BLOCK-TIME-BASE
 - observed-in-code: BLOCK-BUS-TIME publishes _bus/time (wall-clock whole UNIX seconds, 1 Hz) from every bus; BLOCK-TIME-BASE publishes time/base (raw monotonic) plus time/<body> from one service (services/time_service, standalone or plug-in).
 - spec-says: CXC-TIME-SERVICE (spec 79) makes them different facts by design; the catalog states it because both are called the time plug-in in conversation.
-- evidence: inventory section (b) item 1; the skipper ComposeServer's time/base was not seen on the broker in the 2026-11-30 sample.
+- evidence: inventory section (b) item 1; the bus host's ComposeServer time/base was not seen on the broker in the 2026-11-30 sample.
 - see-also: [BLOCK-BUS-TIME], [BLOCK-TIME-BASE], [SPEC:CXC-TIME-SERVICE]
 - part-of: [BLOCK-CATALOG]
 
@@ -1505,7 +1505,7 @@ Findings only. Nothing in this section is decided; each node records what the co
 - status: open - finding only, not decided
 - blocks: BLOCK-BUS-LIVENESS, BLOCK-NODE-RED-NODES, BLOCK-COMPOSER-MCP, BLOCK-PRINT-SERVICES, BLOCK-APP-FRAMEWORK; external: fleet-telemetry
 - form-1: _bus/heartbeat with the node in the body (node, uptime_s, interval_s; exp 15), every 5 s, from every ComposeIO bus (BLOCK-BUS-LIVENESS). Live 2026-11-30: intelligence-console and compose-launch-bar.
-- form-2: _bus/heartbeat/fleet-<host> with node, uptime_s, interval_s, online and an LWT on the same topic, every 5 s, published by fleet-telemetry in the provisionIO repo (roles/fleet-telemetry/composebus_publisher/client.py, HEARTBEAT_NS = _bus/heartbeat/%s, agent fleet.agent.version 0.3.2), NOT by anything in the composeio repo. Hosts seen: skipper, professor, mim-m2, maker, m2-mini, davids-mac-mini, bz-arr, computeengine. The payload node is the bare host while src is fleet-<host>; the kernel receiver keys on val.node.
+- form-2: _bus/heartbeat/fleet-<host> with node, uptime_s, interval_s, online and an LWT on the same topic, every 5 s, published by fleet-telemetry in the provisionIO repo (roles/fleet-telemetry/composebus_publisher/client.py, HEARTBEAT_NS = _bus/heartbeat/%s, agent fleet.agent.version 0.3.2), NOT by anything in the composeio repo. Eight fleet hosts were seen beating in the 2026-11-30 sample. The payload node is the bare host while src is fleet-<host>; the kernel receiver keys on val.node.
 - form-3: _bus/heartbeat/nodered-<clientId> every 30 s (BLOCK-NODE-RED-NODES).
 - also: composer/intelligence/heartbeat from BLOCK-COMPOSER-MCP, and a separate print-services heartbeat cadence (PRINT_SERVICES_HEARTBEAT).
 - interop: the kernel ingests every _bus/ form the same way (any HEARTBEAT-typed message; MQTT subscribes _bus/#), so they interoperate today.
@@ -1534,7 +1534,7 @@ Findings only. Nothing in this section is decided; each node records what the co
 - version-3: CXC-CS-DEFAULT-PLUGINS (status: proposed) says time is a default plug-in and freshness is pending; the code ships five default plug-ins (time, liveness, discovery, log, state_manager) installed by every bare bus. The composebus/plugins/__init__.py docstring calls them default-loaded ComposeServer plug-ins.
 - version-4: spec 81's header still names document_store as a sink, which spec 92 retired.
 - port-1: deploy/composeserver/README.md (an untracked overlay) says the template store runs on :8423; the code default FINGERPRINT_TEMPLATE_STORE_PORT is 8422, the same as the coordination_relay default RELAY_PORT 8422. Both on code defaults on one host collide.
-- port-2: broker defaults still point at the retired mqtt-broker.local (time_service, storage_monitor, uart_mqtt_bridge, wake_word, fingerprint_service), at localhost:1884 (can bridge, wake_word), or at localhost (service_hub storage URL). The current bus master is skipper.local:1883. Default values only; a deploy may override them. The composer_mcp README documents MQTT on localhost:1883.
+- port-2: broker defaults still point at a retired broker host name (time_service, storage_monitor, uart_mqtt_bridge, wake_word, fingerprint_service), at localhost:1884 (can bridge, wake_word), or at localhost (service_hub storage URL). The current bus master is the dev bus host's broker on port 1883. Default values only; a deploy may override them. The composer_mcp README documents MQTT on localhost:1883.
 - see-also: [BLOCK-BUS-KERNEL], [BLOCK-COMPOSE-PLUGINS], [BLOCK-COMPOSEIO-PLUGIN-HOST], [BLOCK-FINGERPRINT-TEMPLATE-STORE], [BLOCK-COORDINATION-RELAY], [CXC-CBK-PKG-DISTRIBUTION], [CXC-CS-DEFAULT-PLUGINS]
 - part-of: [BLOCK-CATALOG]
 
