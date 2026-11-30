@@ -1,8 +1,8 @@
 ---
 scope: "The platform CAPABILITY MAP: the facet model that lets the platform self-describe what it CAN DO at the spec level, and a seed of that map. A capability node is a HEADLINE (kind: capability) carrying maturity + tier-coverage + a verification handle, linked to the implementing spec(s). An Intelligence QUERIES `lts_find(kind=capability)` to answer 'does the platform do X?' instead of re-deriving it from firmware/source. Home of the [CAP-MAP] traversal root and the seeded [CAP-*] capability set."
 audience: [composeux-architect, David, any booting Intelligence running the Slice-0.5 CAPABILITY-MAP query]
-boundary: "IN: the capability facet MODEL (what makes a node a capability, the maturity/tier-coverage/verified-by facets, the REALIZED_BY / SPEC'D_IN drill-in edges, and the bootstrap query contract), plus a first SEED of ~14 clear capabilities across the existing corpus. OUT: the implementing specs themselves (referenced, never forked — each capability drills into its spec node); the maturity/which-is-a-capability SEMANTIC calls (drafted + flagged here, RATIFIED by the architect); the bootstrap wake ritual ([SPEC:SESSION-BOOTSTRAP-READ], which CONSUMES this map)."
-not-this: "Not an inventory of parts (that is [REGISTRY:PROJECTS]); not a status board; not the code. A capability answers 'CAN the platform do X, how mature, on which surfaces, and where is that proven' — a queryable claim, not an implementation detail. A 'built' claim without a verified-by handle reads as 'spec'd, unverified' ([SBR-TRUST])."
+boundary: "IN: the capability facet MODEL (what makes a node a capability, the maturity/tier-coverage/verified-by facets, the REALIZED_BY / SPEC'D_IN drill-in edges, and the bootstrap query contract), plus a first SEED of ~14 clear capabilities across the existing corpus, plus the BLOCK CATALOG (`kind: block`, one node per reusable part). OUT: the implementing specs themselves (referenced, never forked — each capability drills into its spec node); the maturity/which-is-a-capability SEMANTIC calls (drafted + flagged here, RATIFIED by the architect); the bootstrap wake ritual ([SPEC:SESSION-BOOTSTRAP-READ], which CONSUMES this map)."
+not-this: "Not a registry of projects or apps (none was ever committed); not a status board; not the code. Reusable PARTS are catalogued here as `kind: block` ([CAP-MODEL-BLOCK]), not sent elsewhere. A capability answers 'CAN the platform do X, how mature, on which surfaces, and where is that proven' — a queryable claim, not an implementation detail. A 'built' claim without a verified-by handle reads as 'spec'd, unverified' ([SBR-TRUST])."
 depends-on: [45-session-bootstrap-read.lts]
 domain: plt.cux
 confidentiality: public
@@ -25,6 +25,7 @@ created: 2026-07-28
   - [CAP-MODEL-FACETS]
   - [CAP-MODEL-EDGES]
   - [CAP-MODEL-QUERY]
+  - [CAP-MODEL-BLOCK]
   - [CAP-CONFIG-FETCH-BOOT]
   - [CAP-DEVICE-FUNGIBILITY]
   - [CAP-COMPOSE-YAML-CONTRACT]
@@ -39,6 +40,7 @@ created: 2026-07-28
   - [CAP-INTELLIGENCE-SELF-SENSOR]
   - [CAP-DSD-HUMAN-REVIEW]
   - [CAP-DELIVERABLE-SWEEP]
+  - [BLOCK-CATALOG]
 
 ### [CAP-MODEL-KIND] What makes a node a capability
 
@@ -67,6 +69,24 @@ created: 2026-07-28
 - kind: capability-schema
 - definition: `lts_find(kind=capability)` returns exactly the [CAP-*] headline set (the schema nodes carry `kind: capability-schema`/`capability-root` and are excluded). The booting Intelligence reads the headlines to answer "does the platform do X?"; a `built`/`partial` verdict with tier-coverage answers "on which surface?"; a traverse answers "where is it built and proven?".
 - contract: this map is the SCHEMA + SEED for Slice 0.5. Adding a capability = add a `### [CAP-*]` node with `kind: capability` + the three facets + `part-of: [CAP-MAP]` + the REALIZED_BY/SPEC'D_IN edges, and add it to [CAP-MAP]'s `see-also` roster.
+- part-of: [CAP-MAP]
+
+### [CAP-MODEL-BLOCK] What makes a node a block
+
+- kind: capability-schema
+- definition: a node is tagged `kind: block` when it is a reusable PART of the platform that other apps compose with: a bus plug-in, a kernel module, a ComposeServer plug-in, a standalone bus service, a bridge, or a framework. A block is NOT a headline capability: a capability answers "can the platform do X"; a block answers "what reusable part exists, what does it publish and subscribe, how mature is it, where is it proven". "Plugin" names three different things in this project (a kernel plug-in, a ComposeServer plug-in, a compose-plugins package), so the neutral term is BLOCK.
+- facets: every block carries `kind: block`, `block-kind` (kernel-plugin | kernel-module | platform-module | composeserver-plugin | service | bridge | framework), `purpose`, `publishes`, `subscribes` (exact namespace strings, or NONE), `runs-in`, `ships-in` (package and version, or "not packaged"), `config` (keys by name only), `maturity` (built-tested | built-untested | specd-not-built | legacy), `evidence`, `source` (repo-relative path, one line per path; the completeness test matches on it), `spec` (a spec node id, or NONE: an absent key is indistinguishable from one nobody thought to write), `depends-on-blocks` (ids, or NONE) and `bus-identity` (compliant | non-compliant | n/a, with one line why). A block the inventory marks for retirement also carries `retire-candidate` with the reason.
+- bus-identity-rule: a block that exposes a bus outward carries the bus id in its MQTT client id, MCP name and tool descriptions, or bridge announcement. In-process blocks are n/a.
+- realized-by: a block's REALIZED_BY is its `source` property: a repo path, which is not a corpus node, so it is a property and not an edge. The capabilities a block serves are `see-also` edges from the block to the `[CAP-*]` node; a capability may add `depends-on: [BLOCK-*]` to make the realization traversable from its side.
+- query-contract: `lts_find(where=[{key: kind, equals: block}])` returns the block set; the root is [BLOCK-CATALOG]. Every design session reviews it before building (use, enhance, or build new).
+- change: "Parts are catalogued in this map as `kind: block`, and the frontmatter `not-this` no longer sends parts to a projects registry."
+- context_for_change:
+  prior_state: "The frontmatter `not-this` said this map is not an inventory of parts and pointed at [REGISTRY:PROJECTS]. That registry was never committed, so a reader looking for a part had nowhere to go."
+  reasoning: "ComposeIO's plug-ins and bus services are the building blocks for every app, and no single list existed (decision DEC-HOP-COMPOSEIO-BLOCK-CATALOG-AND-DESIGN-SESSION-REVIEW-2026-11-30). The capability layer already has the query machinery (kind, maturity, evidence, drill-in), so blocks reuse it instead of founding a second registry."
+  rejected_alternative: "Founding the projects registry the old not-this pointed at. Rejected: it was never built, and a separate corpus would split the part from the capability it serves."
+  invalidating_assumption: "That a block and a capability are best queried from one map. If the block set outgrows a section of one spec file, or a projects registry is ratified and committed, the catalog moves there and this note reopens."
+  implication: "Only the `not-this` and `boundary` text of this file changed in the frontmatter; the capability set and its roster are untouched apart from two see-also entries."
+- see-also: [BLOCK-CATALOG]
 - part-of: [CAP-MAP]
 
 ---
@@ -216,9 +236,1325 @@ created: 2026-07-28
 - see-also: [SPEC:CXC-DS]
 - part-of: [CAP-MAP]
 
+## 3. The block catalog [BLOCK-CATALOG]
+
+- kind: block-catalog-root
+- definition: the catalog of reusable ComposeIO building blocks (bus plug-ins, kernel modules, ComposeServer plug-ins, services, bridges, frameworks), measured from the code at main a776fde on 2026-11-30 from the inventory at g13/block-catalog/INVENTORY.md. Every design session reviews this list: use a block, enhance one, or build a new one. Where the code and a spec disagree the node records the CODE's behaviour and the disagreement is in section 4.
+- query-contract: `lts_find(where=[{key: kind, equals: block}])` returns every block; narrow with `block-kind`, `maturity`, `bus-identity` or `retire-candidate`. Each block's `see-also` reaches its spec nodes and the capabilities it serves.
+- population: the completeness test scans python/composebus/composebus/*.py, python/composebus/composebus/plugins/*.py, python/composeio/transport_*.py, composeserver*.py, plugins/*.py, peer/*.py, the named composeio modules (app, bus_client, source_bus, ns_announce, device_announce, resolve, storage, docstore), python/composeio/adaptors/*/, python/composeio/integrations/*.py, python/compose_plugins/compose_plugins/, and every git-tracked directory directly under services/, excluding __init__.py.
+- completeness-rule: every scanned path is the `source` of a block node or lies inside a directory that is; every `source` exists on disk (a NONE source is allowed only on a specd-not-built node); no path is claimed by two block nodes; every block carries block-kind, ships-in, maturity and spec (or spec: NONE).
+- see-also: [CAP-MODEL-BLOCK]
+- part-of: [CAP-MAP]
+
+### 3.1 Kernel plug-ins
+
+Five default plug-ins installed by ComposeIOBus.__init__ through each module's install_default(bus), so they run on every bus instance in any process (not only under ComposeServer). Each also has a ComposePlugin wrapper with default_loaded = True for the ComposeServer standup path. None has config keys.
+
+#### [BLOCK-BUS-LIVENESS] Bus liveness kernel plug-in
+
+- kind: block
+- block-kind: kernel-plugin
+- purpose: Publishes this node's heartbeat and owns the heartbeat receiver behind bus.node_is_alive; leaves the liveness-oracle seat empty so a richer plug-in can take it.
+- publishes: _bus/heartbeat (type HEARTBEAT, scope global, value node/uptime_s/interval_s, cadence = the namespace's declared cadence, BUS_HEARTBEAT_INTERVAL_S = 5.0)
+- subscribes: _bus/heartbeat (declared); in practice the kernel feeds the receiver from ANY inbound HEARTBEAT-typed message whatever its namespace (bus._dispatch_freshness), keyed by val.node over src, excluding its own bus_id
+- runs-in: any bus instance
+- ships-in: composebus 0.1.2 (LivenessPlugin, name liveness, version 1.0.0)
+- config: none (cadence comes from the _bus/heartbeat namespace declaration)
+- maturity: built-tested
+- evidence: python/composebus/tests/test_liveness_d1_d2_bringup.py 2 passed; python/tests/test_composeserver_default_sheds.py 21 passed; python/tests/test_freshness_receiver.py 18 passed. Live 2026-11-30: observed on the broker from intelligence-console and compose-launch-bar.
+- source: python/composebus/composebus/plugins/liveness.py
+- spec: CXC-CS-LIVENESS-FRESHNESS-SPLIT, CXC-CBK-LIVENESS-ORACLE-HOOK, CXC-CS-DEFAULT-PLUGINS (status: proposed, disagrees with the code, see BLOCKFIND-SPEC-VS-CODE-VERSIONS-PORTS)
+- depends-on-blocks: BLOCK-BUS-CLOCK, BLOCK-FRESHNESS-RECEIVER, BLOCK-NAMESPACE, BLOCK-PLUGIN-CONTRACT
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-BUS-CLOCK], [BLOCK-FRESHNESS-RECEIVER], [BLOCK-NAMESPACE], [BLOCK-PLUGIN-CONTRACT]
+- see-also: [CXC-CS-LIVENESS-FRESHNESS-SPLIT], [CXC-CBK-LIVENESS-ORACLE-HOOK], [CXC-CS-DEFAULT-PLUGINS], [BLOCKFIND-HEARTBEAT-FORMS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-BUS-TIME] Bus time kernel plug-in
+
+- kind: block
+- block-kind: kernel-plugin
+- purpose: Publishes _bus/time (whole UNIX seconds, uint32) promptly at start() and then at the namespace's declared cadence (1 Hz).
+- publishes: _bus/time
+- subscribes: NONE
+- runs-in: any bus instance, unless constructed with announce_time=False (bus.py:522)
+- ships-in: composebus 0.1.2 (TimePlugin, name time)
+- config: none (cadence from the namespace declaration; opt-out is the constructor flag announce_time)
+- maturity: built-tested
+- evidence: python/composebus/tests/test_bus_clock.py 17 passed; python/tests/test_composeserver_default_sheds.py 21 passed. Live 2026-11-30: two processes publish it at once (src compose-launch-bar 11 and src intelligence-console 10 in a 10 s sample).
+- source: python/composebus/composebus/plugins/time.py
+- spec: CXC-CS-DEFAULT-PLUGINS (status: proposed); DEC-BUS-TIME-IS-A-REAL-1HZ-SIGNAL; spec/01 .smd for the wire meaning
+- depends-on-blocks: BLOCK-BUS-CLOCK, BLOCK-NAMESPACE, BLOCK-PLUGIN-CONTRACT
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-BUS-CLOCK], [BLOCK-NAMESPACE], [BLOCK-PLUGIN-CONTRACT]
+- see-also: [CXC-CS-DEFAULT-PLUGINS], [BLOCKFIND-TIME-PLUGIN-VS-TIME-SERVICE], [BLOCKFIND-BUS-TIME-MULTIPLE-PUBLISHERS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-BUS-DISCOVERY] Bus discovery kernel plug-in
+
+- kind: block
+- block-kind: kernel-plugin
+- purpose: On every module registration, emits a DISCOVERY envelope carrying module.discovery_info().
+- publishes: _bus/discovery (scope local)
+- subscribes: NONE (uses the module-registration hook)
+- runs-in: any bus instance
+- ships-in: composebus 0.1.2 (DiscoveryPlugin)
+- config: none
+- maturity: built-tested
+- evidence: Covered by python/composebus/tests/test_bus.py (25 passed) and python/tests/test_composeserver_bringup_smoke.py (5 passed); no dedicated test file.
+- source: python/composebus/composebus/plugins/discovery.py
+- spec: NONE
+- depends-on-blocks: BLOCK-MODULE, BLOCK-PLUGIN-CONTRACT
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-MODULE], [BLOCK-PLUGIN-CONTRACT]
+- see-also: [BLOCKFIND-OTHER-OVERLAPS]
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: only as extraction 4 of DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23; no node of its own. Consumer-side spec: SPEC:CXC-FLOW (Composer bus discovery), not present in this corpus.
+
+#### [BLOCK-BUS-LOG] Bus log kernel plug-in
+
+- kind: block
+- block-kind: kernel-plugin
+- purpose: The bus.publish_log(...) path: writes a LOG_ENTRY to a log-mode namespace, enforces the publish whitelist, falls back to a state publish for a non-log namespace.
+- publishes: dynamic (any log-mode namespace a caller names); class attribute publishes = []
+- subscribes: NONE
+- runs-in: any bus instance
+- ships-in: composebus 0.1.2 (LogPlugin)
+- config: none
+- maturity: built-tested
+- evidence: python/tests/test_composeserver_default_sheds.py 21 passed; python/tests/test_phase0b_bringup_smoke.py 7 passed; no dedicated test file.
+- source: python/composebus/composebus/plugins/log.py
+- spec: NONE
+- depends-on-blocks: BLOCK-NAMESPACE, BLOCK-PLUGIN-CONTRACT
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-NAMESPACE], [BLOCK-PLUGIN-CONTRACT]
+- see-also: [CXC-CS-EXTRACTION-INVENTORY]
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: only as extraction 5 inside CXC-CS-EXTRACTION-INVENTORY; no dedicated node.
+
+#### [BLOCK-STATE-MANAGER] Reactive bindings engine kernel plug-in
+
+- kind: block
+- block-kind: kernel-plugin
+- purpose: The reactive bindings engine (add_binding, add_compound_binding, add_event_binding): on a source change runs the transform chain or condition table and publishes the derived target value. Moved verbatim out of bus.py.
+- publishes: dynamic (current_publishes() = every binding target/output)
+- subscribes: dynamic (current_subscribes()); binds through the kernel's post-publish hook plus subscribe_events
+- runs-in: any bus instance
+- ships-in: composebus 0.1.2 (StateManagerPlugin)
+- config: none on the plug-in; bindings come from app YAML (bindings:) through the app framework
+- maturity: built-tested
+- evidence: python/composebus/tests/test_compound_bindings.py 13 passed; python/composebus/tests/test_bus.py 25 passed; tests/test_compound_bindings.py 13 passed.
+- source: python/composebus/composebus/plugins/state_manager.py
+- spec: CXC-BIND, CXC-CBK-EMBEDDED-STATE-MANAGER; DX-CONNECTOR-FORWARDS-NEVER-TRANSFORMS (design-excellence corpus)
+- depends-on-blocks: BLOCK-TRANSFORMS, BLOCK-SELECTOR, BLOCK-PLUGIN-CONTRACT
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-TRANSFORMS], [BLOCK-SELECTOR], [BLOCK-PLUGIN-CONTRACT]
+- see-also: [SPEC:CXC-BIND], [CXC-CBK-EMBEDDED-STATE-MANAGER], [CAP-DECLARATIVE-BINDINGS]
+- part-of: [BLOCK-CATALOG]
+
+### 3.2 Kernel modules
+
+Machinery the plug-ins and apps use. These python/composebus/composebus modules ship in composebus 0.1.2 and are re-exported as the identical module object under composeio.<name> (CXC-CBK-PKG-COMPAT-IDENTITY).
+
+#### [BLOCK-BUS-KERNEL] The reference bus kernel
+
+- kind: block
+- block-kind: kernel-module
+- purpose: ComposeIOBus: namespace registry, scope auto-resolution, pattern subscribe, multi-attach connectors, hook seams (start/stop, post-publish, module-registration, liveness oracle), send_message.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: python/composebus/tests/test_bus.py 25, python/composebus/tests/test_bus_concurrent_publish.py 4, python/composebus/tests/test_bus_scope_auto_resolve_union.py 9, python/composebus/tests/test_closure.py 1 passed.
+- source: python/composebus/composebus/bus.py
+- spec: CXC-COMPOSEBUS-KERNEL, CXC-CBK-KERNEL-PRIMITIVES; spec/01 CIO-BUS-PROTOCOL (.smd)
+- depends-on-blocks: BLOCK-NAMESPACE, BLOCK-TRANSPORT-WAIST, BLOCK-MODULE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-NAMESPACE], [BLOCK-TRANSPORT-WAIST], [BLOCK-MODULE]
+- see-also: [SPEC:CXC-COMPOSEBUS-KERNEL], [CXC-CBK-KERNEL-PRIMITIVES], [CAP-BUS-NAMESPACE-SCOPE]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-BUS-CLOCK] Per-process bus clock
+
+- kind: block
+- block-kind: kernel-module
+- purpose: BusClock and shared_clock: one periodic driver per process; cadences come from namespace declarations.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: python/composebus/tests/test_bus_clock.py 17 passed (both copies).
+- source: python/composebus/composebus/bus_clock.py
+- spec: CXC-FRESHNESS; DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [SPEC:CXC-FRESHNESS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-BUS-ENVELOPE] Wire envelope framing
+
+- kind: block
+- block-kind: kernel-module
+- purpose: The one function set that frames a STATE wire envelope (ns, type, src, ts, scope, seq, val) and its topic.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: Indirect: python/composebus/tests/test_contents.py 2 passed; python/tests/test_message_type_guard.py 11 passed.
+- source: python/composebus/composebus/bus_envelope.py
+- spec: CXC-CBK-PKG-CONTENTS, CXC-SOURCES-ON-BUS
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [CXC-CBK-PKG-CONTENTS], [SPEC:CXC-SOURCES-ON-BUS], [BLOCKFIND-OTHER-OVERLAPS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-FRESHNESS-RECEIVER] Receiver-side freshness
+
+- kind: block
+- block-kind: kernel-module
+- purpose: HeartbeatReceiver, Verdict, FreshnessClass, unknown: receiver-side age, timeout = 3x declared interval, lazy expiry into unknown.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: python/tests/test_freshness_receiver.py 18 passed; python/tests/test_namespace_freshness.py 13 passed.
+- source: python/composebus/composebus/freshness.py
+- spec: CXC-FRESHNESS
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [SPEC:CXC-FRESHNESS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-MODULE] Bus participant base class
+
+- kind: block
+- block-kind: kernel-module
+- purpose: Module: base class for a bus participant with id, role and namespaces.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: Indirect via python/composebus/tests/test_bus.py 25 passed; no dedicated test file.
+- source: python/composebus/composebus/module.py
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: spec/03 .smd (module roles) only; no .lts node.
+
+#### [BLOCK-NAMESPACE] Namespace identity
+
+- kind: block
+- block-kind: kernel-module
+- purpose: Namespace, Scope, Authority, Cadence: the identity of a function on the bus (state engine, value, scope, subscribers, declared cadence, publish whitelist).
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: Indirect via python/composebus/tests/test_bus.py 25 and python/tests/test_namespace_freshness.py 13 passed.
+- source: python/composebus/composebus/namespace.py
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [CAP-BUS-NAMESPACE-SCOPE], [CAP-BUS-NAMESPACE-SCOPE]
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: spec/01 and spec/02 .smd only; the capability CAP-BUS-NAMESPACE-SCOPE describes the model.
+
+#### [BLOCK-PLUGIN-CONTRACT] Runtime plug-in contract
+
+- kind: block
+- block-kind: kernel-module
+- purpose: The frozen runtime plug-in contract (ComposePlugin, PluginAnnounce, McpToolDecl, NamespaceMapping, Isolation, RequiresFloor): one pydantic Config plus publishes/subscribes gives the derived form, announce, registry entry and MCP tools.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: python/tests/test_composeserver_plugin_contract.py 19 passed.
+- source: python/composebus/composebus/plugin.py
+- spec: CXC-COMPOSESERVER, CXC-CS-PLUGIN-CONTRACT
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [SPEC:CXC-COMPOSESERVER], [CXC-CS-PLUGIN-CONTRACT]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-SELECTOR] Dynamic namespace selector
+
+- kind: block
+- block-kind: kernel-module
+- purpose: Dollar-brace selector dynamic namespace resolution.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: python/composebus/tests/test_selector.py 9 passed (both copies).
+- source: python/composebus/composebus/selector.py
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: DP-CIO-21 in spec/00 .smd only; no .lts node.
+
+#### [BLOCK-STATE-ENGINES] Value-domain state engines
+
+- kind: block
+- block-kind: kernel-module
+- purpose: Value domains: binary, tri_level, stop_light, continuous, continuous_0_255, continuous_percent, enum, json.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: python/composebus/tests/test_state_engines.py 19 passed (both copies); python/tests/test_continuous_percent_engine.py 5 passed.
+- source: python/composebus/composebus/state_engine.py
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [CAP-DECLARATIVE-BINDINGS]
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: DP-CIO-4 (.smd); CXC-THROTTLE-PERCENT-BANDS is cited for percent; no general .lts node.
+
+#### [BLOCK-TRANSFORMS] Declarative transforms
+
+- kind: block
+- block-kind: kernel-module
+- purpose: Declarative deadzone, threshold, scale, rate_limit, debounce, map, and chained transforms.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: python/composebus/tests/test_transforms.py 15 passed (both copies).
+- source: python/composebus/composebus/transforms.py
+- spec: DP-CIO-22 (spec/00 .smd); CXC-BIND
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [SPEC:CXC-BIND], [CAP-DECLARATIVE-BINDINGS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-WAIST] Transport abstraction and message type
+
+- kind: block
+- block-kind: kernel-module
+- purpose: Transport, BusMessage, MessageType, wire codes and priorities: the transport abstraction every transport implements.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: python/tests/test_message_type_guard.py 11, python/tests/test_wire_codes_firmware_parity.py 3, python/tests/render/test_transport_substitution.py 13, python/tests/render/test_substrate_choice_at_the_waist.py 29 passed; and every transport test.
+- source: python/composebus/composebus/transport.py
+- spec: DP-CIO-6 (.smd); CXC-COMPOSEBUS-KERNEL
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [SPEC:CXC-COMPOSEBUS-KERNEL]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-CONTRACT] Transport contract knobs
+
+- kind: block
+- block-kind: kernel-module
+- purpose: Three declared knobs (QoS, directionality, far-side type) placing any emitter on the thin-to-fat spectrum.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: tests/peer/test_transport_contract.py 11 passed.
+- source: python/composebus/composebus/transport_contract.py
+- spec: BPR-TRANSPORT-CONTRACT in docs/composeplatform/bus-peer-relay.lts (outside every registered corpus root, so lts_node cannot find it)
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-LOCAL] In-process transport
+
+- kind: block
+- block-kind: kernel-module
+- purpose: In-process zero-serialisation transport.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library, any process that imports it
+- ships-in: composebus 0.1.2
+- config: none
+- maturity: built-tested
+- evidence: Fixture of every kernel test; no dedicated file.
+- source: python/composebus/composebus/transport_local.py
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: DP-CIO-5 (.smd) only; no node.
+
+### 3.3 Platform modules
+
+Reusable library modules in the composeio package (composeio 0.1.0): the transports and connectors a scene selects with type:, the shared client, the announce roots and the bus:// resolver.
+
+#### [BLOCK-TRANSPORT-REGISTRY] Transport registry
+
+- kind: block
+- block-kind: platform-module
+- purpose: Maps a scene's type: to a Transport factory (mqtt, can, uart, synthetic, replay, ws, mcp).
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: type, broker, port, username, password, client_id, channel, bitrate, baudrate, backend, file, gen, capture, config
+- maturity: built-tested
+- evidence: python/tests/test_transport_registry_constructs.py 14 passed, 1 skipped.
+- source: python/composeio/transport_registry.py
+- spec: CXC-SOURCES-ON-BUS, CXC-SOB-THESIS
+- depends-on-blocks: BLOCK-TRANSPORT-WAIST
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-TRANSPORT-WAIST]
+- see-also: [SPEC:CXC-SOURCES-ON-BUS], [CXC-SOB-THESIS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-MQTT] MQTT transport
+
+- kind: block
+- block-kind: platform-module
+- purpose: ComposeBus over MQTT, topic composeio/<scope>/<namespace>, retained state, reconnect, pending hold, retained reassert.
+- publishes: everything the bus carries, on topic composeio/<scope>/<namespace>
+- subscribes: _bus/# plus the bus's subscriptions
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: connector keys of BLOCK-TRANSPORT-REGISTRY; env COMPOSEUX_MQTT_BROKER read by callers
+- maturity: built-tested
+- evidence: python/tests/test_transport_mqtt_pending.py 18, python/tests/test_transport_mqtt_reconnect.py 17, python/tests/test_transport_mqtt_retain.py 25, python/tests/test_transport_mqtt_retained_replay.py 24, python/tests/test_paho2_and_bus_client_backoff.py 45, python/tests/test_paho_network_loop_survives.py 31, python/tests/test_mqtt5_negotiation.py 14, python/tests/render/test_no_raw_paho_outside_transport.py 28 passed.
+- source: python/composeio/transport_mqtt.py
+- spec: spec/01 .smd; CXC-SOURCES-ON-BUS and its CXC-SOB-* nodes
+- depends-on-blocks: BLOCK-TRANSPORT-WAIST, BLOCK-BUS-CLIENT
+- bus-identity: n/a - library; the MQTT client id is a constructor argument (default "composeio", which carries no bus id), so compliance is the host's to supply
+- depends-on: [BLOCK-TRANSPORT-WAIST], [BLOCK-BUS-CLIENT]
+- see-also: [SPEC:CXC-SOURCES-ON-BUS], [CAP-BUS-PATTERN-SUB]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-CAN] CAN transport
+
+- kind: block
+- block-kind: platform-module
+- purpose: ComposeBus over CAN (MAPPED_DEVICE_BUS), 29-bit ids, mapped and degraded retained state, LWT.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: channel, bitrate, backend
+- maturity: built-tested
+- evidence: python/tests/test_can_wire_format_v2.py 82 passed; tests/peer/test_can_* (see BLOCK-CAN-MQTT-BRIDGE for counts).
+- source: python/composeio/transport_can.py
+- spec: CXC-CAN, CXC-SUBFILTER
+- depends-on-blocks: BLOCK-TRANSPORT-WAIST
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-TRANSPORT-WAIST]
+- see-also: [SPEC:CXC-CAN], [SPEC:CXC-SUBFILTER], [CAP-BUS-PATTERN-SUB]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-UART] UART transport
+
+- kind: block
+- block-kind: platform-module
+- purpose: Binary framed protocol for edge MCUs (sync 0xC1, CRC-16 namespace hash, CRC8).
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: port, baudrate
+- maturity: built-tested
+- evidence: tests/test_transport_uart.py 19 passed.
+- source: python/composeio/transport_uart.py
+- spec: CXC-UART-BASELINE, CXC-CONFIG-BUS; BP-TRANSPORT-UART (spec/01 .smd)
+- depends-on-blocks: BLOCK-TRANSPORT-WAIST
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-TRANSPORT-WAIST]
+- see-also: [SPEC:CXC-UART-BASELINE], [SPEC:CXC-CONFIG-BUS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-WS] WebSocket connector
+
+- kind: block
+- block-kind: platform-module
+- purpose: WSConnector, LISTEN role: a browser tab becomes a live bus peer, per tenant.
+- publishes: NONE (per-peer retained replay)
+- subscribes: per-peer subscriptions
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: port, tenant registry
+- maturity: built-tested
+- evidence: python/tests/test_transport_ws.py 25, python/tests/test_transport_ws_live.py 6, python/tests/test_composeserver_ws_attach.py 4 passed.
+- source: python/composeio/transport_ws.py
+- spec: CXC-WS
+- depends-on-blocks: BLOCK-TRANSPORT-WAIST
+- bus-identity: n/a (NOT ASSESSED: exposes a bus outward to browsers; the inventory does not record whether a bus id is carried in the peer identity)
+- depends-on: [BLOCK-TRANSPORT-WAIST]
+- see-also: [SPEC:CXC-WS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-MCP] MCP umbrella connector
+
+- kind: block
+- block-kind: platform-module
+- purpose: MCPConnector: the agent-facing MCP umbrella; aggregates every loaded plug-in's declared tools; control tools _server.list_tenants and _server.select_tenant.
+- publishes: NONE (tool calls publish or query per plug-in)
+- subscribes: _server/plugins/<name>/status
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: extra mcp, starlette, uvicorn required
+- maturity: built-tested
+- evidence: python/tests/test_transport_mcp.py 39, python/tests/test_transport_mcp_live.py 10 passed.
+- source: python/composeio/transport_mcp.py
+- spec: CXC-MCP
+- depends-on-blocks: BLOCK-TRANSPORT-WAIST, BLOCK-COMPOSESERVER
+- bus-identity: n/a (NOT ASSESSED: exposes MCP tools outward; the inventory does not record whether the MCP name and tool descriptions carry the bus id)
+- depends-on: [BLOCK-TRANSPORT-WAIST], [BLOCK-COMPOSESERVER]
+- see-also: [SPEC:CXC-MCP], [BLOCKFIND-OTHER-OVERLAPS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-REPLAY] Bus-trace replay transport
+
+- kind: block
+- block-kind: platform-module
+- purpose: Plays a .bustrace NDJSON file as live traffic.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: file
+- maturity: built-untested
+- evidence: Constructed only, in python/tests/test_transport_registry_constructs.py (14 passed, 1 skipped); no replay behaviour test.
+- source: python/composeio/transport_replay.py
+- spec: spec/01-amendment-capture-replay CR-REPLAY (.smd only)
+- depends-on-blocks: BLOCK-TRANSPORT-WAIST
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-TRANSPORT-WAIST]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-SYNTHETIC] Synthetic traffic transport
+
+- kind: block
+- block-kind: platform-module
+- purpose: Generates traffic live from a .gen.yaml.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: gen
+- maturity: built-tested
+- evidence: Thinly tested: constructs in python/tests/test_transport_registry_constructs.py; python/tests/render/test_foreign_channel_seam.py.
+- source: python/composeio/transport_synthetic.py
+- spec: spec/01-amendment-capture-replay CR-SYNTHETIC-LIVE (.smd only)
+- depends-on-blocks: BLOCK-TRANSPORT-WAIST
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-TRANSPORT-WAIST]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-TRANSPORT-HTTP-RELAY] HTTP relay egress transport
+
+- kind: block
+- block-kind: platform-module
+- purpose: Forwards bus messages as HTTP POST, fire-and-forget, with filter and batching.
+- publishes: egress only
+- subscribes: NONE
+- runs-in: in-process library; only caller is composeio/app.py
+- ships-in: composeio 0.1.0
+- config: constructor arguments only
+- maturity: built-tested
+- evidence: Contract-tested only: tests/peer/test_transport_contract.py 11 passed. Only caller is composeio/app.py.
+- source: python/composeio/transport_http_relay.py
+- spec: spec/01-amendment-bus-extensions BP-EXT-HTTP-RELAY (.smd only)
+- depends-on-blocks: BLOCK-TRANSPORT-WAIST
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- retire-candidate: not in the transport registry, one caller (app.py), contract-tested only; either register it as a type: or retire it (inventory section c)
+- depends-on: [BLOCK-TRANSPORT-WAIST]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-BUS-CLIENT] Shared MQTT client per broker
+
+- kind: block
+- block-kind: platform-module
+- purpose: ONE shared paho connection per broker per process, with a topic router.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: broker host and port from the caller
+- maturity: built-tested
+- evidence: python/tests/test_paho2_and_bus_client_backoff.py 45; python/tests/render/test_bus_client_router.py 22 passed.
+- source: python/composeio/bus_client.py
+- spec: CXC-SOURCES-ON-BUS, CXC-SOB-NETWORK-LOOP-SURVIVES
+- depends-on-blocks: BLOCK-TRANSPORT-MQTT
+- bus-identity: n/a - library; the client id is passed in by the caller
+- depends-on: [BLOCK-TRANSPORT-MQTT]
+- see-also: [SPEC:CXC-SOURCES-ON-BUS], [CXC-SOB-NETWORK-LOOP-SURVIVES]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-SOURCE-BUS] Console data-source seam to ComposeBus
+
+- kind: block
+- block-kind: platform-module
+- purpose: The one seam a console data source uses to reach ComposeBus: declare, retained reassert.
+- publishes: per source
+- subscribes: NONE
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: none
+- maturity: built-tested
+- evidence: python/tests/render/test_source_bus_seam.py 21 passed.
+- source: python/composeio/source_bus.py
+- spec: CXC-SOURCES-ON-BUS
+- depends-on-blocks: BLOCK-BUS-KERNEL, BLOCK-TRANSPORT-REGISTRY
+- bus-identity: n/a - library; the bus_id is the source's label supplied by the caller (CXC-SOURCES-ON-BUS)
+- depends-on: [BLOCK-BUS-KERNEL], [BLOCK-TRANSPORT-REGISTRY]
+- see-also: [SPEC:CXC-SOURCES-ON-BUS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-NS-ANNOUNCE] Namespace announce root
+
+- kind: block
+- block-kind: platform-module
+- purpose: The well-known root so a CAN-originated name can be learned.
+- publishes: _device/announce (answers); poll on _device/broadcast/announce
+- subscribes: _device/announce
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: none
+- maturity: built-tested
+- evidence: tests/peer/test_can_announce_root.py 29 passed.
+- source: python/composeio/ns_announce.py
+- spec: CXC-CAN, CXC-CAN-BRIDGE-MIGRATE, CXC-CONFIG-BUS
+- depends-on-blocks: BLOCK-TRANSPORT-CAN
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-TRANSPORT-CAN]
+- see-also: [SPEC:CXC-CAN], [CXC-CAN-BRIDGE-MIGRATE], [SPEC:CXC-CONFIG-BUS], [BLOCK-DEVICE-ANNOUNCE], [BLOCKFIND-OTHER-OVERLAPS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-DEVICE-ANNOUNCE] Device self-announcement oracle
+
+- kind: block
+- block-kind: platform-module
+- purpose: Oracle for device self-announcement; polls _device/broadcast/announce.
+- publishes: _device/broadcast/announce (poll)
+- subscribes: _device/announce
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: none
+- maturity: built-tested
+- evidence: python/tests/test_device_announce.py 33 passed.
+- source: python/composeio/device_announce.py
+- spec: SPEC:CXC-BOARD-HW workstream 0.2, CXC-REPOINT-AMEND-ANNOUNCE
+- depends-on-blocks: BLOCK-NS-ANNOUNCE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- depends-on: [BLOCK-NS-ANNOUNCE]
+- see-also: [SPEC:CXC-BOARD-HW], [CXC-REPOINT-AMEND-ANNOUNCE]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-RESOLVER] bus:// resolver client
+
+- kind: block
+- block-kind: platform-module
+- purpose: Client side of bus:// (and legacy doc://) resolution, with storage.py.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: env COMPOSEIO_STORAGE_URL, COMPOSEIO_DOCSTORE_URL
+- maturity: built-tested
+- evidence: No dedicated test named in the inventory; used by BLOCK-CONFIG-HEAD (tests/test_config_ack.py 43, test_config_ack_timeout.py 39 passed).
+- source: python/composeio/resolve.py
+- source: python/composeio/storage.py
+- spec: CXC-STORE
+- depends-on-blocks: BLOCK-BUS-STORAGE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- retire-candidate: the doc:// half of resolve.py: document_store retired by spec 92 (DEC-STORAGE-CONSOLIDATE-ONE-FACE); keep only while a reader of old doc:// references exists
+- depends-on: [BLOCK-BUS-STORAGE]
+- see-also: [SPEC:CXC-STORE]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-DOCSTORE-CLIENT] Retired doc:// document-store client
+
+- kind: block
+- block-kind: platform-module
+- purpose: The retired doc:// client (document_store).
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library inside any ComposeIO process; selected by a scene's type: key
+- ships-in: composeio 0.1.0
+- config: none
+- maturity: legacy
+- evidence: No test named in the inventory.
+- source: python/composeio/docstore.py
+- spec: CXC-DOCSTORE (spec 82); retired by CXC-STORE (spec 92)
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- retire-candidate: document_store retired by spec 92 (DEC-STORAGE-CONSOLIDATE-ONE-FACE); keep only while a reader of old doc:// references exists
+- see-also: [SPEC:CXC-DOCSTORE], [SPEC:CXC-STORE]
+- part-of: [BLOCK-CATALOG]
+
+Placement note: the inventory names docstore.py only in the retire list and in the completeness population (section d), not as a block; it is catalogued so the source path is covered.
+
+### 3.4 ComposeServer plug-ins
+
+Plug-ins loaded inside a ComposeServer tenant, with the plug-in contract (publishes/subscribes declared, announce derived).
+
+#### [BLOCK-BUS-STORAGE] Bus storage config store
+
+- kind: block
+- block-kind: composeserver-plugin
+- purpose: Config-over-bus store (per-namespace compiled config plus bus:// assets), with an optional HTTP face on :8420 (REST: config binaries, assets, workloads, namespace registry under /api/v1) and an MCP surface. One block, two run modes: ComposeServer plug-in and standalone HTTP process.
+- publishes: bus_storage/config/fetch/result/*, bus_storage/config/list/result/*, bus_storage/config/store/error (plug-in mode); none on the bus from the standalone server.py
+- subscribes: bus_storage/config/store/request, bus_storage/config/fetch/query, bus_storage/config/list/query (plug-in mode). MCP tools: store_config_for_namespace, get_stored_config_for_namespace, list_all_stored_config_namespaces
+- runs-in: inside ComposeServer (default_loaded = False), or a standalone process (superseded by the plug-in in the skipper deploy)
+- ships-in: composeio 0.1.0 for the plug-in (plugins/bus_storage.py, name bus_storage 1.0.0); the standalone services/bus_storage is not packaged
+- config: plug-in: data_dir, serve_http, http_host, http_port. Standalone env: COMPOSEIO_DATA_DIR, COMPOSEIO_HOST, COMPOSEIO_PORT, COMPOSEIO_GIT_SHA
+- maturity: built-tested
+- evidence: python/tests/test_plugin_bus_storage.py 9 passed. Standalone (repo-root tests/): tests/test_bus_storage.py 16, tests/test_bus_storage_blob_denylist.py 1, tests/test_bus_storage_containment.py 50, tests/test_bus_storage_device_baseline.py 9, tests/test_storage_consolidation.py 4, tests/test_storage_consolidation_bringup.py 4 passed.
+- source: python/composeio/plugins/bus_storage.py
+- source: services/bus_storage
+- spec: CXC-STORE, CXC-BUSSTORE (status NOT YET RECONCILED), CXC-BUSSTORE-CONTAINMENT, CXC-BUS-QUERY
+- depends-on-blocks: BLOCK-COMPOSESERVER
+- bus-identity: n/a - plug-in mode inherits the tenant's bus_id (composeserver.py: bus_id=tenant_id); the standalone HTTP face is not a bus peer
+- depends-on: [BLOCK-COMPOSESERVER]
+- see-also: [SPEC:CXC-STORE], [SPEC:CXC-BUSSTORE], [CXC-BUSSTORE-CONTAINMENT], [SPEC:CXC-BUS-QUERY], [BLOCK-ASSET-CHANGE-NOTIFY], [CAP-CONFIG-FETCH-BOOT], [CAP-DEVICE-FUNGIBILITY]
+- part-of: [BLOCK-CATALOG]
+
+The plug-in wraps services/bus_storage/server.py (it reuses that store's logic). The BUS_STORAGE singleton rule (one logical instance per bus) is stated in CXC-BOARD-HW.
+
+#### [BLOCK-FINGERPRINT-MANAGER] Fingerprint manager orchestration peer
+
+- kind: block
+- block-kind: composeserver-plugin
+- purpose: R503 enroll, cast, match and roster-push orchestration peer; follows named devices; writes templates to the template store. The engine it wraps is services/fingerprint_service (topics defined once in topics.py), also runnable standalone as __main__.
+- publishes: fingerprint_manager/enrollment_status/result, fingerprint_manager/recent_fingerprint_ready/result; per followed device <dev>/template_set, <dev>/cmd/enroll, <dev>/cmd/enroll/cancel
+- subscribes: fingerprint_manager/enrollment_status/query, fingerprint_manager/recent_fingerprint_ready/query; per followed device <dev>/announce, <dev>/fingerprint_ready, <dev>/fingerprint_push_needed, <dev>/fingerprint_inoperable, <dev>/template_set_loaded, <dev>/template_set_failed, <dev>/result/enroll/complete, <dev>/auth_event
+- runs-in: inside ComposeServer; needs services/ on the import path (lazy _LazyTopics)
+- ships-in: composeio 0.1.0 for the wrapper; the engine services/fingerprint_service is not packaged
+- config: devices, source, template_store_url, recent_ready_capacity; env COMPOSEIO_TEMPLATE_STORE_URL (per deploy README); engine env COMPOSEBUS_MQTT, COMPOSEIO_BUS_BROKER_URL, COMPOSEUX_MQTT_BROKER, data-dir env
+- maturity: built-tested
+- evidence: services/fingerprint_service/tests/test_plugin.py 23 passed, test_integration.py 15 passed, test_template_reference.py 2 passed.
+- source: python/composeio/plugins/fingerprint_manager.py
+- source: services/fingerprint_service
+- spec: CXC-FPSVC (r503 corpus C74), CXC-FPBUS (r503 corpus C73), DEC-FINGERPRINT-MANAGER-RENAME-2026-08-26
+- depends-on-blocks: BLOCK-COMPOSESERVER, BLOCK-FINGERPRINT-TEMPLATE-STORE
+- bus-identity: n/a - plug-in mode inherits the tenant's bus_id; the standalone engine's client ids were not assessed (local_live_demo.py hard-codes a demo bus_id)
+- depends-on: [BLOCK-COMPOSESERVER], [BLOCK-FINGERPRINT-TEMPLATE-STORE]
+- see-also: [BLOCK-FINGERPRINT-TEMPLATE-STORE]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-FINGERPRINT-TEMPLATE-STORE] Fingerprint template blob store
+
+- kind: block
+- block-kind: composeserver-plugin
+- purpose: Dedicated biometric template blob store: opaque ids, own port and own data dir, HTTP plus bus query plus MCP. One block, two run modes: ComposeServer plug-in and the standalone HTTP blob server the plug-in reuses.
+- publishes: fingerprint_template_store/templates/list/result, fingerprint_template_store/templates/get/result, fingerprint_template_store/templates/delete/result (plug-in mode); none on the bus from the standalone server
+- subscribes: fingerprint_template_store/templates/list/query, fingerprint_template_store/templates/get/query, fingerprint_template_store/templates/delete/query. MCP tools: list_enrolled_fingerprint_template_ids, get_fingerprint_template_by_id, delete_fingerprint_template_by_id
+- runs-in: inside ComposeServer, or standalone (deploy README: was a manual python3 server.py, now the plug-in)
+- ships-in: composeio 0.1.0 for the plug-in; the standalone services/fingerprint_template_store is not packaged
+- config: plug-in: data_dir, http_host, http_port, http_enabled. Standalone env: FINGERPRINT_TEMPLATE_STORE_DATA_DIR, FINGERPRINT_TEMPLATE_STORE_HOST, FINGERPRINT_TEMPLATE_STORE_PORT
+- maturity: built-tested
+- evidence: python/tests/test_plugin_fingerprint_template_store.py 11 passed. The standalone server is tested only through the plug-in.
+- source: python/composeio/plugins/fingerprint_template_store.py
+- source: services/fingerprint_template_store
+- spec: NONE
+- depends-on-blocks: BLOCK-COMPOSESERVER
+- bus-identity: n/a - plug-in mode inherits the tenant's bus_id; the standalone server is HTTP only
+- depends-on: [BLOCK-COMPOSESERVER]
+- see-also: [BLOCKFIND-SPEC-VS-CODE-VERSIONS-PORTS]
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: CXC-FPSVC (r503 corpus C74) covers it narratively; no node of its own in platform-specs. Port: deploy README says :8423, code default is 8422 (see BLOCKFIND-SPEC-VS-CODE-VERSIONS-PORTS).
+
+#### [BLOCK-BUS-SCRIBE] Bus scribe default plug-in (not built)
+
+- kind: block
+- block-kind: composeserver-plugin
+- purpose: Per DEC-BUS-SCRIBE-IS-DEFAULT-COMPOSESERVER-PLUGIN-2026-08-25 a default per-tenant ComposeServer plug-in publishing at least _scribe/storage/pressure. Spec'd, not built.
+- publishes: _scribe/storage/pressure (at least; per the decision, not code)
+- subscribes: NONE
+- runs-in: inside ComposeServer (planned)
+- ships-in: not packaged (no source in the repo)
+- config: NONE
+- maturity: specd-not-built
+- evidence: None. rg -i bus_scribe|bus-scribe|busscribe over the repo finds only specs 81, 91, 94 and one comment in services/storage_monitor/config.py. Spec 81 is status: draft, artifact-readiness: design-review, every evidence slot EMPTY, and says bus_scribe has no source in-repo.
+- source: NONE
+- spec: CXC-BUS-SCRIBE (spec 81)
+- depends-on-blocks: NONE
+- bus-identity: n/a - not built
+- see-also: [SPEC:CXC-BUS-SCRIBE]
+- part-of: [BLOCK-CATALOG]
+
+source is NONE because no path exists; the completeness test must skip a NONE source on a specd-not-built node. Spec 81's header still names document_store as a sink, which spec 92 retired.
+
+### 3.5 Standalone services
+
+Processes under services/, none packaged. Where a service also has a ComposePlugin wrapper, it is ONE block with two run modes (inventory overlap b4), not two blocks.
+
+#### [BLOCK-TIME-BASE] Platform base clock service
+
+- kind: block
+- block-kind: service
+- purpose: Platform base clock: time/base (raw monotonic) plus time bodies. One block, two run modes: standalone process (__main__) and ComposePlugin wrapper (TimeBasePublisherPlugin, name time_base_publisher 1.0.0 in services/time_service/plugin.py).
+- publishes: time/base; dynamic time/<body>
+- subscribes: NONE
+- runs-in: standalone (__main__) or ComposeServer plug-in
+- ships-in: not packaged
+- config: plug-in: tick_hz, base_mode, bodies, source. Env: COMPOSEUX_MQTT_BROKER, COMPOSEIO_MQTT_BROKER, COMPOSEIO_MQTT_PORT, COMPOSEIO_TRANSPORT
+- maturity: built-tested
+- evidence: services/time_service/tests/test_time_service.py 13 passed; services/time_service/tests/test_time_service_plugin.py 11 passed (plug-in face).
+- source: services/time_service
+- spec: CXC-TIME-SERVICE
+- depends-on-blocks: BLOCK-COMPOSESERVER
+- bus-identity: non-compliant - standalone mode hard-codes SOURCE = "time_service" (services/time_service/config.py:40) as both client_id and bus_id (__main__.py:60, :100); no bus id is carried
+- depends-on: [BLOCK-COMPOSESERVER]
+- see-also: [SPEC:CXC-TIME-SERVICE], [BLOCKFIND-TIME-PLUGIN-VS-TIME-SERVICE]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-STORAGE-MONITOR] Storage free-bytes sensor service
+
+- kind: block
+- block-kind: service
+- purpose: Dumb disk-space sensor publishing one retained fact. One block, two run modes: standalone and ComposePlugin wrapper (services/storage_monitor/plugin.py, name storage_monitor 1.0.0).
+- publishes: <host>/storage/free_bytes; plug-in default buildhost/storage/free_bytes (host from COMPOSEIO_VAR_STORAGE_HOST)
+- subscribes: NONE
+- runs-in: standalone or ComposeServer plug-in
+- ships-in: not packaged
+- config: plug-in: path, interval_s. Env: COMPOSEIO_VAR_STORAGE_HOST, COMPOSEUX_MQTT_BROKER, COMPOSEIO_MQTT_BROKER, COMPOSEIO_MQTT_PORT, COMPOSEIO_TRANSPORT, COMPOSEIO_STORAGE_MONITOR_PATH, COMPOSEIO_STORAGE_MONITOR_INTERVAL
+- maturity: built-tested
+- evidence: services/storage_monitor/tests/test_storage_monitor.py 10 passed; services/storage_monitor/tests/test_storage_monitor_plugin.py 7 passed (plug-in face).
+- source: services/storage_monitor
+- spec: NONE
+- depends-on-blocks: BLOCK-COMPOSESERVER
+- bus-identity: non-compliant - standalone mode hard-codes SOURCE = "storage_monitor" (services/storage_monitor/config.py:46) as client_id and bus_id (__main__.py:56, :90); no bus id is carried
+- depends-on: [BLOCK-COMPOSESERVER]
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: none; only a mention in spec 94.
+
+#### [BLOCK-PRINT-SERVICES] Print services surface
+
+- kind: block
+- block-kind: service
+- purpose: One semantic print surface: HP via IPP Everywhere, Elegoo status via SDCP; HTTP face on :8425. One block, two run modes: standalone and ComposePlugin wrapper (services/print_services/plugin.py, name print_services 0.1.0).
+- publishes: print_services/registry; dynamic print_services/registry/<id>, print_services/<id>/status, print_services/<id>/result
+- subscribes: print_services/submit, print_services/jobs/query; dynamic print_services/<id>/submit
+- runs-in: standalone or ComposeServer plug-in
+- ships-in: not packaged
+- config: plug-in: hp_ipp_ip, elegoo_sdcp_ip, page_cap_per_period, heartbeat_seconds, enable_hp_ipp_backend, enable_elegoo_sdcp_backend. Env: COMPOSEIO_MQTT_URL, PRINT_SERVICES_HEARTBEAT, PRINT_SERVICES_DAILY_CAP, PRINT_SERVICES_HP_IP, PRINT_SERVICES_ELEGOO_IP, PRINT_SERVICES_HTTP_TIMEOUT, PRINT_SERVICES_HOST, PRINT_SERVICES_PORT, COMPOSEIO_GIT_SHA
+- maturity: built-tested
+- evidence: tests/test_print_services_bus_over_mqtt.py 11 passed; python/tests/test_print_services_plugin.py 9 passed (plug-in face).
+- source: services/print_services
+- spec: CXC-PRINT-SERVICES
+- depends-on-blocks: BLOCK-COMPOSESERVER
+- bus-identity: non-compliant - standalone mode builds client_id as print_services@<hostname> (services/print_services/server.py:83), a host, not a bus id
+- depends-on: [BLOCK-COMPOSESERVER]
+- see-also: [SPEC:CXC-PRINT-SERVICES]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-ASSET-CHANGE-NOTIFY] Asset change notifier
+
+- kind: block
+- block-kind: service
+- purpose: On any asset content change, broadcasts old_hash to new_hash with no name.
+- publishes: bus_storage/asset/changed (overridable)
+- subscribes: NONE
+- runs-in: inside the bus_storage process
+- ships-in: not packaged
+- config: env BUS_STORAGE_CHANGE_NAMESPACE, COMPOSEUX_MQTT_BROKER, COMPOSEUX_MQTT_PORT
+- maturity: built-tested
+- evidence: tests/test_bus_storage_change_notify.py 7 passed, 1 skipped.
+- source: services/bus_storage/change_notify.py
+- spec: CXC-ASSET-CHANGE-NOTIFY
+- depends-on-blocks: BLOCK-BUS-STORAGE
+- bus-identity: n/a (NOT ASSESSED: publishes from inside the bus_storage process; the inventory does not record its MQTT client id)
+- depends-on: [BLOCK-BUS-STORAGE]
+- see-also: [SPEC:CXC-ASSET-CHANGE-NOTIFY], [BLOCK-BUS-STORAGE]
+- part-of: [BLOCK-CATALOG]
+
+Placement note: its source file lies inside the directory claimed by BLOCK-BUS-STORAGE (services/bus_storage). The two source values are different strings, so a no-double-claim test on equal paths passes; a containment-aware test would need a ruling.
+
+#### [BLOCK-COORDINATION-RELAY] Coordination relay message board
+
+- kind: block
+- block-kind: service
+- purpose: HTTP JSON message board between Intelligence instances (/messages, /channels).
+- publishes: NONE (HTTP only)
+- subscribes: NONE
+- runs-in: standalone (deploy README: composeio-coordination-relay.service on :8422)
+- ships-in: not packaged
+- config: env RELAY_SEED_CHANNELS, RELAY_HOST, RELAY_PORT
+- maturity: built-tested
+- evidence: Thinly tested: tests/test_coordination_relay_seed_channels.py 3 passed.
+- source: services/coordination_relay
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: n/a - HTTP only; not a bus peer
+- retire-candidate: the Intelligence fleet now has agent mail and the bus; keep while composeio-coordination-relay.service runs on skipper, but mark legacy; its port default 8422 collides with the template store's (inventory section c)
+- see-also: [BLOCKFIND-SPEC-VS-CODE-VERSIONS-PORTS]
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: none; mentioned only in the foundation corpus and spec 94.
+
+#### [BLOCK-SERVICE-HUB] Service hub workload supervisor
+
+- kind: block
+- block-kind: service
+- purpose: Workload plus ComposeApp supervisor (venv workloads, Docker apps) on :8890.
+- publishes: source service_hub; workloads declare their own
+- subscribes: NONE
+- runs-in: standalone
+- ships-in: not packaged
+- config: env COMPOSEIO_HUB_DIR, COMPOSEIO_STORAGE_URL, COMPOSEIO_HUB_HOST, COMPOSEIO_HUB_PORT
+- maturity: built-untested
+- evidence: No tests exist for service_hub.
+- source: services/service_hub
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: n/a (NOT ASSESSED: the inventory records no client id)
+- retire-candidate: no tests, spec only in .smd, and ComposeServer's tenant model plus Docker now supervise the same workloads; likely retire (inventory section c)
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: spec/13 service-hub-v2 (.smd only).
+
+#### [BLOCK-WAKE-WORD] Wake-word listener
+
+- kind: block
+- block-kind: service
+- purpose: OpenWakeWord listener; publishes an event on detection.
+- publishes: xo_wake (event)
+- subscribes: NONE
+- runs-in: standalone or hub workload
+- ships-in: not packaged
+- config: env COMPOSEIO_WAKE_MODEL, MQTT_BROKER, MQTT_PORT (default 1884)
+- maturity: built-untested
+- evidence: No tests exist for wake_word.
+- source: services/wake_word
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: non-compliant - hard-codes MQTT client_id="wake-word" and bus_id="wake-word" (services/wake_word/detector.py:183-184)
+- retire-candidate: no tests, no spec, defaults to broker port 1884; retire, or move it to a project folder, it is an app not a platform block (inventory section c)
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-COMPOSER-MCP] Composer MCP server
+
+- kind: block
+- block-kind: service
+- purpose: The SSE MCP server bridging tool calls to the Composer app on one named bus (default port 8430). Renamed from intelligence_mcp by PR #41. Still the only MCP path for the composer/* driving vocabulary.
+- publishes: composer/intelligence/heartbeat, composer/intelligence/intent, composer/intelligence/joined, composer/intelligence/left, composer/intelligence/cancel, composer/intelligence/error, composer/intelligence/layout_snapshot, composer/intelligence/request_layout, composer/intelligence/request_state, composer/intelligence/state_snapshot, composer/intelligence/suggestion, composer/intelligence/validate, composer/intelligence/validation_result, composer/binding/created, composer/binding/modified
+- subscribes: same composer/intelligence/* and composer/binding/* set (publishes/subscribes both, per the inventory; the composer/* namespaces are unchanged by the rename, test_composer_namespaces_are_unchanged); _bus/ prefix reads
+- runs-in: standalone (Docker)
+- ships-in: not packaged
+- config: --host, --port, --mqtt-broker, --bus-id (env BUS_ID, MQTT_BROKER, MCP_PORT; default bus id composeio-dev)
+- maturity: built-tested
+- evidence: services/composer_mcp/tests/test_composer_mcp.py 13 passed at main a776fde (run 2026-11-30, with and without the repo's compose_plugins seated first); including test_two_instances_on_two_buses_never_share_a_client_id.
+- source: services/composer_mcp
+- source: services/composer_mcp/composer_mcp
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: compliant - the MQTT client id is composer-mcp-<bus_id>-<host>-<pid> (server.py make_client_id, :87-96), and the bus id is named in the server instructions and in every tool description (server.py :99-103; tools.py bus_scope_note :38). Evidence: services/composer_mcp/tests/test_composer_mcp.py::test_two_instances_on_two_buses_never_share_a_client_id
+- retire-candidate: the ComposeServer MCP umbrella (spec 90) now exposes plug-in tools, but the Skia Composer still speaks the same composer/* namespaces through this server. DO NOT retire yet: re-cut it as a ComposeServer plug-in that declares the composer/* tools, then retire the standalone server (inventory section c)
+- see-also: [BLOCK-TRANSPORT-MCP], [BLOCKFIND-OTHER-OVERLAPS], [CAP-INTELLIGENCE-BUS-PEER]
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: spec/09 (.smd only). Renamed from services/intelligence_mcp (inventory row BLOCK-INTELLIGENCE-MCP) at main a776fde; the inventory's non-compliance finding (hard-coded client id composeio-intelligence-mcp) is fixed by that rename. Placement note: its package directory services/composer_mcp/composer_mcp is listed as a second source of this same block.
+
+#### [BLOCK-NODE-RED-NODES] Node-RED ComposeIO palette
+
+- kind: block
+- block-kind: service
+- purpose: Node-RED palette: config, in, out and state-engine nodes (@composeio/node-red-contrib-composeio 1.0.0).
+- publishes: _bus/heartbeat/nodered-<clientId> every 30 s
+- subscribes: composeio/+/_bus/heartbeat
+- runs-in: inside Node-RED
+- ships-in: @composeio/node-red-contrib-composeio 1.0.0 (npm package version as stated in the inventory; not a Python distribution)
+- config: node config fields (broker etc.); clientId
+- maturity: built-untested
+- evidence: JS tests exist (services/node-red-composeio/test/*_spec.js) but were NOT RUN: mocha and node_modules are absent on this Mac.
+- source: services/node-red-composeio
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: n/a - clientId is configurable per node (default nodered-<random>, composeio-config.js:14), so a bus id can be carried; the default carries none
+- see-also: [BLOCKFIND-HEARTBEAT-FORMS]
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: spec/10 (.smd only).
+
+#### [BLOCK-CONFIG-HEAD] Config-over-bus head component
+
+- kind: block
+- block-kind: service
+- purpose: The HEAD side of config-over-bus: dereferences a leaf's scene from bus_storage and streams it as CONFIG_PUSH header plus sequenced data frames, checks the 7-byte binary ACK. Lives inside services/uart_mqtt_bridge/config_server.py.
+- publishes: _device/<device_id>/config (CONFIG_PUSH out), _device/<device_id>/status
+- subscribes: _device/<device_id>/config (CONFIG_REQUEST in, ACK in)
+- runs-in: inside the UART bridge process
+- ships-in: not packaged
+- config: the bridge's --config-device, --bus-storage, --config-pace-ms, --config-poll-sec
+- maturity: built-tested
+- evidence: python/tests/test_config_ack.py 43, test_config_ack_timeout.py 39 passed.
+- source: services/uart_mqtt_bridge/config_server.py
+- spec: CXC-CONFIG-BUS, CXC-REPOINT
+- depends-on-blocks: BLOCK-RESOLVER, BLOCK-BUS-STORAGE
+- bus-identity: n/a - runs inside the UART bridge process; identity is the bridge's (see BLOCK-UART-MQTT-BRIDGE)
+- depends-on: [BLOCK-RESOLVER], [BLOCK-BUS-STORAGE]
+- see-also: [SPEC:CXC-CONFIG-BUS], [SPEC:CXC-REPOINT], [BLOCK-UART-MQTT-BRIDGE], [CAP-CONFIG-FETCH-BOOT]
+- part-of: [BLOCK-CATALOG]
+
+Placement note: kind is service (a component) though it sits in the bridge family; its source file lies inside the directory claimed by BLOCK-UART-MQTT-BRIDGE (different strings, so an equal-path double-claim test passes).
+
+### 3.6 Bridges
+
+Blocks that carry the bus across a medium or into another system.
+
+#### [BLOCK-CAN-MQTT-BRIDGE] CAN to MQTT bridge service
+
+- kind: block
+- block-kind: bridge
+- purpose: Bidirectional CAN <-> MQTT over stdlib SocketCAN (no python-can): namespace hash plus type plus value framing, allow and deny lists, registry learning, announce poll.
+- publishes: composeio/global/<ns> on MQTT for every CAN-originated namespace; its own status _bridge/<MQTT_CLIENT_ID>/forwarding, _bridge/<MQTT_CLIENT_ID>/drops, _bridge/<MQTT_CLIENT_ID>/denylist; CAN-side announce poll on _device/broadcast/announce
+- subscribes: composeio/# (MQTT, qos 1); learns _device/announce
+- runs-in: standalone process on a Linux host with a CAN HAT (deploy/can_mqtt_bridge/composeio-can-bridge.service, untracked overlay)
+- ships-in: not packaged (imports composeio 0.1.0: transport_can, transport_uart, peer.socketcan, ns_announce, config)
+- config: CAN_INTERFACE, CAN_BITRATE, MQTT_BROKER, MQTT_PORT (default 1884), MQTT_PREFIX, MQTT_CLIENT_ID, CAN_BRIDGE_STATUS_S, CAN_BRIDGE_DENYLIST, CAN_BRIDGE_ALLOWLIST, CAN_BRIDGE_NODE_ID, CAN_BRIDGE_ANNOUNCE_POLL, CAN_BRIDGE_REGISTER
+- maturity: built-tested
+- evidence: tests/peer/test_can_bridge_guards.py 18, tests/peer/test_can_bridge_migrate.py 5, tests/peer/test_can_bridge_registry.py 19, tests/peer/test_can_announce_root.py 29, tests/peer/test_can_socketcan.py 9, tests/peer/test_can_decoder.py 14 passed.
+- source: services/can_mqtt_bridge
+- spec: CXC-CAN, CXC-CAN-BRIDGE-MIGRATE, CXC-SUBFILTER
+- depends-on-blocks: BLOCK-TRANSPORT-CAN, BLOCK-NS-ANNOUNCE, BLOCK-SOCKETCAN-READER
+- bus-identity: n/a - client id is configurable (env MQTT_CLIENT_ID, default "composeio-can-bridge", must be distinct per deployment) and is carried in the _bridge/<id>/* announcement namespace; the default carries no bus id
+- depends-on: [BLOCK-TRANSPORT-CAN], [BLOCK-NS-ANNOUNCE], [BLOCK-SOCKETCAN-READER]
+- see-also: [SPEC:CXC-CAN], [CXC-CAN-BRIDGE-MIGRATE], [SPEC:CXC-SUBFILTER], [BLOCK-PEER-CANBRIDGE], [BLOCKFIND-OTHER-OVERLAPS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-UART-MQTT-BRIDGE] UART to MQTT bridge service
+
+- kind: block
+- block-kind: bridge
+- purpose: Puts a UART-slaved board on the real bus: framed UART one side, MQTT the other, echo-loop guard; optional config head (BLOCK-CONFIG-HEAD).
+- publishes: the board's namespaces onto MQTT; _device/<device_id>/status
+- subscribes: each --ns namespace on MQTT
+- runs-in: standalone process on the host the board is wired to
+- ships-in: not packaged (imports composeio transport_uart, transport_mqtt, config_chunk)
+- config: --port, --baud, --broker (env COMPOSEIO_MQTT_BROKER), --mqtt-port, --ns, --app-id, --config-device, --bus-storage (env COMPOSEIO_STORAGE_URL), --config-pace-ms, --config-poll-sec, --verbose
+- maturity: built-tested
+- evidence: python/tests/test_config_ack.py 43 passed and test_config_ack_timeout.py 39 passed (these exercise the config head; the bridge loop itself has no dedicated test named).
+- source: services/uart_mqtt_bridge
+- spec: CXC-UART-BASELINE; BP-TRANSPORT-UART and BP-UART-FRAME (spec/01 .smd)
+- depends-on-blocks: BLOCK-TRANSPORT-UART, BLOCK-TRANSPORT-MQTT, BLOCK-CONFIG-HEAD
+- bus-identity: n/a - MQTT client id is the --app-id argument (bridge.py:126), supplied by the deployment; no default bus id
+- depends-on: [BLOCK-TRANSPORT-UART], [BLOCK-TRANSPORT-MQTT], [BLOCK-CONFIG-HEAD]
+- see-also: [SPEC:CXC-UART-BASELINE]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-PEER-RELAY] Peer relay primitive
+
+- kind: block
+- block-kind: bridge
+- purpose: Pull-initiated, multiplexed, segment-crossing bus peer: PeerHub (master side, listens), PeerLink (edge side, dials out), one session for state, write, mirror, fetch and critical-ack, link-down buffer, provenance stamping.
+- publishes: _bus/fault (critical-ack degrade); relays _bus/time; mirrors the subscribed set
+- subscribes: NONE
+- runs-in: as the _global Transport leg of a bus in any process
+- ships-in: composeio 0.1.0 (composeio/peer/)
+- config: constructor arguments only
+- maturity: built-tested
+- evidence: tests/peer/ test_backpressure.py 1, test_channel_pull.py 3, test_critical_ack.py 4, test_linkdown.py 1, test_mirror.py 2, test_negatives.py 2, test_provenance.py 2, test_transport_contract.py 11 passed. No production caller found outside the package and its tests.
+- source: python/composeio/peer/hub.py
+- source: python/composeio/peer/link.py
+- source: python/composeio/peer/frame.py
+- source: python/composeio/peer/buffer.py
+- source: python/composeio/peer/mirror.py
+- source: python/composeio/peer/critical.py
+- source: python/composeio/peer/provenance.py
+- spec: SPEC:CIO-BUS-PEER in docs/composeplatform/bus-peer-relay.lts (NOT in a registered corpus root, so not queryable by lts_find)
+- depends-on-blocks: BLOCK-TRANSPORT-CONTRACT, BLOCK-TRANSPORT-WAIST, BLOCK-TRANSPORT-REPLAY
+- bus-identity: n/a (NOT ASSESSED: constructor-argument library; the inventory does not record a peer identity)
+- depends-on: [BLOCK-TRANSPORT-CONTRACT], [BLOCK-TRANSPORT-WAIST], [BLOCK-TRANSPORT-REPLAY]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-PEER-CANBRIDGE] Peer-shaped CAN bridge transport
+
+- kind: block
+- block-kind: bridge
+- purpose: The MQTT <-> CAN bridge edge as a peer: plugs in as the _global Transport; canmap.py maps namespaces to 29-bit ids and lowers a prefix subscription to one acceptance filter plus mask; frag.py does ISO-TP fragmentation; mockcan.py is the in-memory test CAN bus.
+- publishes: _bus/fault; relays _bus/time
+- subscribes: NONE
+- runs-in: in-process Transport
+- ships-in: composeio 0.1.0 (peer/canbridge.py, canmap.py, frag.py, mockcan.py)
+- config: none stated
+- maturity: built-tested
+- evidence: tests/peer/ test_canbridge.py 8, test_canmap.py 6, test_frag.py 6 passed. No production caller; the deployed CAN bridge is the separate service.
+- source: python/composeio/peer/canbridge.py
+- source: python/composeio/peer/canmap.py
+- source: python/composeio/peer/frag.py
+- source: python/composeio/peer/mockcan.py
+- spec: SPEC:CIO-BUS-PEER Slice B (docs/, unregistered); CXC-PATSUB
+- depends-on-blocks: BLOCK-PEER-RELAY
+- bus-identity: n/a - in-process Transport
+- retire-candidate: no production caller; the deployed bridge is the service. Decide which CAN bridge is canonical; recommendation in the inventory: keep the service and fold canmap's prefix-to-mask lowering into it if wanted (inventory section c)
+- depends-on: [BLOCK-PEER-RELAY]
+- see-also: [SPEC:CXC-PATSUB], [BLOCK-CAN-MQTT-BRIDGE], [BLOCKFIND-OTHER-OVERLAPS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-SOCKETCAN-READER] SocketCAN reader
+
+- kind: block
+- block-kind: bridge
+- purpose: peer/socketcan.py: stdlib SocketCAN reader replacing python-can; MockCanReader for tests. Used by the CAN bridge service.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library
+- ships-in: composeio 0.1.0
+- config: none
+- maturity: built-tested
+- evidence: tests/peer/test_can_socketcan.py 9 passed.
+- source: python/composeio/peer/socketcan.py
+- spec: CXC-CAN-SOCKETCAN (inside spec 52)
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [SPEC:CXC-CAN]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-CAN-DECODER] Foreign-vehicle CAN decoder
+
+- kind: block
+- block-kind: bridge
+- purpose: peer/candecode.py: foreign-vehicle CAN decoder from a declarative DBC-subset map. Used by the CAN bridge service.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library
+- ships-in: composeio 0.1.0
+- config: a declarative DBC-subset map
+- maturity: built-tested
+- evidence: tests/peer/test_can_decoder.py 14 passed.
+- source: python/composeio/peer/candecode.py
+- spec: CXC-CAN-DECODER (inside spec 52)
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [SPEC:CXC-CAN]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-HA-ACTION-BRIDGE] Home Assistant REST actuation
+
+- kind: block
+- block-kind: bridge
+- purpose: Minimal Home Assistant REST actuation (/api/services/..., /api/states/...). Not a bus bridge: a library call.
+- publishes: NONE
+- subscribes: NONE
+- runs-in: in-process library call
+- ships-in: composeio 0.1.0
+- config: none stated
+- maturity: built-untested
+- evidence: Untested by name; no test file found.
+- source: python/composeio/integrations/homeassistant.py
+- spec: NONE
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [SPEC:CXC-HA-BRIDGE]
+- part-of: [BLOCK-CATALOG]
+
+Spec coverage: CXC-HA-BRIDGE (spec 33) covers the BUS bridge, which this is not. Placement note: block-kind bridge is a judgement (a library, not a bus bridge).
+
+#### [BLOCK-WLED-ADAPTOR] WLED output adaptor
+
+- kind: block
+- block-kind: bridge
+- purpose: Driven output adaptor: subscribes semantic namespaces and drives WLED over HTTP /json/state or WLED MQTT.
+- publishes: NONE
+- subscribes: semantic namespaces (as configured by the adaptor's scene)
+- runs-in: in-process adaptor
+- ships-in: composeio 0.1.0
+- config: none stated
+- maturity: built-untested
+- evidence: Self-test python -m composeio.adaptors.wled --selftest (not a pytest file; NOT RUN by the inventory).
+- source: python/composeio/adaptors/wled
+- spec: CXC-HAL, CXC-HAL-ACTUATE
+- depends-on-blocks: NONE
+- bus-identity: n/a - in-process; exposes no bus outward (its identity is the host bus's bus_id)
+- see-also: [SPEC:CXC-HAL], [CXC-HAL-ACTUATE], [CAP-PERIPHERAL-HAL]
+- part-of: [BLOCK-CATALOG]
+
+Placement note: block-kind bridge is a judgement (an output adaptor to an external system).
+
+### 3.7 Frameworks and hosts
+
+Libraries and hosts that other blocks plug into.
+
+#### [BLOCK-APP-FRAMEWORK] ComposeApp application framework
+
+- kind: block
+- block-kind: framework
+- purpose: ComposeApp: dual bus (internal plus external, bridged), _app/mode, _app/* export guard, _bus/discovery.
+- publishes: _bus/discovery; the kernel's _bus/heartbeat (node in the body)
+- subscribes: NONE
+- runs-in: inside any ComposeIO app process
+- ships-in: composeio 0.1.0 (composeio/app.py)
+- config: app YAML (bindings:)
+- maturity: built-tested
+- evidence: Indirect via many render tests; no dedicated test file found by name.
+- source: python/composeio/app.py
+- spec: SPEC:CIO-APP (spec/08 .smd only). DISAGREES with the code: APP-S3 says an app publishes _bus/heartbeat/<app_id>; the code publishes the kernel's _bus/heartbeat with the node in the body (code wins)
+- depends-on-blocks: BLOCK-BUS-KERNEL, BLOCK-TRANSPORT-HTTP-RELAY
+- bus-identity: n/a (NOT ASSESSED: the app's external bus_id comes from the app; the inventory does not record a default)
+- depends-on: [BLOCK-BUS-KERNEL], [BLOCK-TRANSPORT-HTTP-RELAY]
+- see-also: [BLOCKFIND-HEARTBEAT-FORMS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-COMPOSESERVER] ComposeServer micro-kernel host
+
+- kind: block
+- block-kind: framework
+- purpose: The micro-kernel above ComposeBus: three-step standup (bare bus, attach declared connectors, load plug-ins), multi-tenant ComposeServer, requires-floor parking, and the announce-bind spine that publishes each plug-in's derived announce and status every 5 s (SERVER_ANNOUNCE_INTERVAL_S).
+- publishes: _server/plugins/<name>/announce, _server/plugins/<name>/status, _server/status (scope LOCAL, json, per tenant)
+- subscribes: NONE (none of its own)
+- runs-in: host process (python -m composeio.composeserver_host <manifest.json>), in Docker on skipper per deploy/composeserver/
+- ships-in: composeio 0.1.0 (composeserver.py, composeserver_host.py, composeserver_loader.py)
+- config: manifest keys tenant, connectors[] (type, broker, port, app_id, scope), plugins[] (plugin = module.path:Class, config); host flags --health-file, --healthcheck; env COMPOSESERVER_HEALTH_FILE
+- maturity: built-tested
+- evidence: python/tests/test_composeserver_bringup_smoke.py 5, test_composeserver_health.py 21, test_composeserver_host_smoke.py 8, test_composeserver_loader.py 24, test_composeserver_loader_bringup_smoke.py 5, test_composeserver_plugin_contract.py 19, test_composeserver_ws_attach.py 4, test_composeserver_default_sheds.py 21 passed. Live 2026-11-30: NOT observed: time/base, buildhost/storage/free_bytes and bus_storage/* were absent from the broker in an 8 s sample, and the only print_services/*/status retained values date from about 2026-09-12 with detail service shutdown; the deployed skipper tenant does not appear to be publishing to skipper.local:1883 now (an observation, not a diagnosis).
+- source: python/composeio/composeserver.py
+- source: python/composeio/composeserver_host.py
+- source: python/composeio/composeserver_loader.py
+- spec: CXC-COMPOSESERVER, CXC-CS-LOADER, CXC-CBK-STANDUP
+- depends-on-blocks: BLOCK-BUS-KERNEL, BLOCK-PLUGIN-CONTRACT, BLOCK-TRANSPORT-REGISTRY, BLOCK-BUS-CLOCK
+- bus-identity: n/a (NOT ASSESSED: each tenant bus is built with bus_id=tenant_id (composeserver.py:350); whether the connector MQTT client id and the MCP umbrella carry it is not recorded)
+- depends-on: [BLOCK-BUS-KERNEL], [BLOCK-PLUGIN-CONTRACT], [BLOCK-TRANSPORT-REGISTRY], [BLOCK-BUS-CLOCK]
+- see-also: [SPEC:CXC-COMPOSESERVER], [SPEC:CXC-CS-LOADER], [CXC-CBK-STANDUP]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-COMPOSEIO-PLUGIN-HOST] ComposeIO host binding for compose-plugins
+
+- kind: block
+- block-kind: framework
+- purpose: Wires compose-plugins (install, consent, lifecycle, runner) into ComposeServer as host composeio, contract 0.1+, loopback-token auth, conformance target.
+- publishes: _server/plugins/<domain>/status
+- subscribes: NONE
+- runs-in: inside ComposeServer
+- ships-in: composeio 0.1.0 (composeserver_plugins.py); needs extra plugins = compose-plugins==0.5.1
+- config: none stated (host section)
+- maturity: built-tested
+- evidence: python/tests/test_composeserver_plugins.py: 36 passed with the repo's compose_plugins seated first; 5 failed, 31 passed with only <repo>/python on PYTHONPATH on this Mac (a stale compose-plugins 0.1.0 install wins: asserts contract 0.5, gets 0.1; unknown hello-world fixture hello-world-eula). Environmental, not a code defect. ENV CAVEAT (measured, python 3.13.2): with only <repo>/python on PYTHONPATH this Mac imports a STALE installed compose-plugins 0.1.0 and the result is worse; with <repo>/python/compose_plugins seated first the result is the one stated.
+- source: python/composeio/composeserver_plugins.py
+- spec: CXC-PLUGIN-CONTRACT (spec 95), CXC-PC-COMPOSEIO-HOST-IDENTITY
+- depends-on-blocks: BLOCK-COMPOSESERVER, BLOCK-COMPOSE-PLUGINS
+- bus-identity: n/a - inherits the tenant's bus_id
+- depends-on: [BLOCK-COMPOSESERVER], [BLOCK-COMPOSE-PLUGINS]
+- see-also: [SPEC:CXC-PLUGIN-CONTRACT], [CXC-PC-COMPOSEIO-HOST-IDENTITY], [BLOCKFIND-SPEC-VS-CODE-VERSIONS-PORTS]
+- part-of: [BLOCK-CATALOG]
+
+#### [BLOCK-COMPOSE-PLUGINS] Shared plug-in contract library
+
+- kind: block
+- block-kind: framework
+- purpose: The shared plug-in contract library, contract 0.5: manifest validator plus JSON schemas per contract (0.1 to 0.5); reading manifest.json from a directory or wheel without executing code; the version rule; consent content, widening rule and consent-record store; the Host protocol; PluginManager lifecycle (install, configure, enable, disable, upgrade, uninstall); config validation before instantiation; compose-plugin build derive and drift check; in-process or subprocess runner over an inherited AF_UNIX socketpair; one-shot probe child; JSON stores and the installs.jsonl event log; a conformance script with negative controls; a server-rendered WSGI Plugin Manager.
+- publishes: NONE (the subprocess child builds a private in-process ComposeBus and bridges the plug-in's declared surface to the host bus)
+- subscribes: NONE
+- runs-in: host library (ComposeIO via BLOCK-COMPOSEIO-PLUGIN-HOST; Gnomon is the other named host)
+- ships-in: compose-plugins 0.5.1 (sole runtime dependency composebus==0.1.2)
+- config: manifest fields: contract, domain, name, version, description, documentation, issue_tracker, codeowners, requirements, run, config_schema, bus, license, eula, capabilities, warnings, may_not_embed, ui; the WSGI app reads SCRIPT_NAME
+- maturity: built-tested
+- evidence: python/compose_plugins/tests: 1713 passed, 3 skipped with the repo's compose_plugins seated first. With ONLY <repo>/python on PYTHONPATH on this Mac: 510 failed, 1204 passed, 2 skipped, because stale site-packages compose-plugins 0.1.0 wins. ENV CAVEAT (measured, python 3.13.2): with only <repo>/python on PYTHONPATH this Mac imports a STALE installed compose-plugins 0.1.0 and the result is worse; with <repo>/python/compose_plugins seated first the result is the one stated. Fix is the owner's call (pip install -e python/compose_plugins, uninstall the stale 0.1.0, or change the conftest seating rule); nothing was installed.
+- source: python/compose_plugins/compose_plugins/
+- spec: CXC-PLUGIN-CONTRACT (spec 95), CXC-PLUGIN-AUTHORING (spec 98)
+- depends-on-blocks: BLOCK-PLUGIN-CONTRACT
+- bus-identity: n/a - a library; it exposes no bus of its own
+- depends-on: [BLOCK-PLUGIN-CONTRACT]
+- see-also: [SPEC:CXC-PLUGIN-CONTRACT], [SPEC:CXC-PLUGIN-AUTHORING], [BLOCKFIND-SPEC-VS-CODE-VERSIONS-PORTS]
+- part-of: [BLOCK-CATALOG]
+
+## 4. Overlaps and disagreements
+
+Findings only. Nothing in this section is decided; each node records what the code does, what a spec says, and where the two part.
+
+### [BLOCKFIND-TIME-PLUGIN-VS-TIME-SERVICE] Two clocks that are both called the time plug-in
+
+- kind: block-finding
+- status: open - finding only, not decided
+- blocks: BLOCK-BUS-TIME, BLOCK-TIME-BASE
+- observed-in-code: BLOCK-BUS-TIME publishes _bus/time (wall-clock whole UNIX seconds, 1 Hz) from every bus; BLOCK-TIME-BASE publishes time/base (raw monotonic) plus time/<body> from one service (services/time_service, standalone or plug-in).
+- spec-says: CXC-TIME-SERVICE (spec 79) makes them different facts by design; the catalog states it because both are called the time plug-in in conversation.
+- evidence: inventory section (b) item 1; the skipper ComposeServer's time/base was not seen on the broker in the 2026-11-30 sample.
+- see-also: [BLOCK-BUS-TIME], [BLOCK-TIME-BASE], [SPEC:CXC-TIME-SERVICE]
+- part-of: [BLOCK-CATALOG]
+
+### [BLOCKFIND-HEARTBEAT-FORMS] Heartbeat forms on one broker
+
+- kind: block-finding
+- status: open - finding only, not decided
+- blocks: BLOCK-BUS-LIVENESS, BLOCK-NODE-RED-NODES, BLOCK-COMPOSER-MCP, BLOCK-PRINT-SERVICES, BLOCK-APP-FRAMEWORK; external: fleet-telemetry
+- form-1: _bus/heartbeat with the node in the body (node, uptime_s, interval_s; exp 15), every 5 s, from every ComposeIO bus (BLOCK-BUS-LIVENESS). Live 2026-11-30: intelligence-console and compose-launch-bar.
+- form-2: _bus/heartbeat/fleet-<host> with node, uptime_s, interval_s, online and an LWT on the same topic, every 5 s, published by fleet-telemetry in the provisionIO repo (roles/fleet-telemetry/composebus_publisher/client.py, HEARTBEAT_NS = _bus/heartbeat/%s, agent fleet.agent.version 0.3.2), NOT by anything in the composeio repo. Hosts seen: skipper, professor, mim-m2, maker, m2-mini, davids-mac-mini, bz-arr, computeengine. The payload node is the bare host while src is fleet-<host>; the kernel receiver keys on val.node.
+- form-3: _bus/heartbeat/nodered-<clientId> every 30 s (BLOCK-NODE-RED-NODES).
+- also: composer/intelligence/heartbeat from BLOCK-COMPOSER-MCP, and a separate print-services heartbeat cadence (PRINT_SERVICES_HEARTBEAT).
+- interop: the kernel ingests every _bus/ form the same way (any HEARTBEAT-typed message; MQTT subscribes _bus/#), so they interoperate today.
+- spec-says: spec 01 describes a master _bus/heartbeat plus a per-module _bus/heartbeat/<module_id> (BP-BUS-HEARTBEAT: 10 s master, 30 s modules, string value alive, degraded or shutting_down); spec 08 APP-S3 says each app publishes _bus/heartbeat/<app_id>. The code beats every 5 s with a dict, from every bus, on the single _bus/heartbeat topic (code recorded as the behaviour). No spec node states which form is canonical.
+- see-also: [BLOCK-BUS-LIVENESS], [BLOCK-NODE-RED-NODES], [BLOCK-COMPOSER-MCP], [BLOCK-PRINT-SERVICES], [BLOCK-APP-FRAMEWORK], [SPEC:CXC-FRESHNESS]
+- part-of: [BLOCK-CATALOG]
+
+### [BLOCKFIND-BUS-TIME-MULTIPLE-PUBLISHERS] The _bus/time publishers against the single bus master
+
+- kind: block-finding
+- status: open - finding only, not decided
+- blocks: BLOCK-BUS-TIME, BLOCK-BUS-KERNEL
+- observed-in-code: every ComposeIOBus publishes _bus/time unless constructed with announce_time=False (bus.py:522).
+- spec-says: spec 01 BP-BUS-TIME treats _bus/time as the announcement that a bus master has come up, i.e. a single publisher.
+- evidence: in a 10 s passive sample of the live broker (2026-11-30) src compose-launch-bar sent 11 and src intelligence-console sent 10 messages of _bus/time.
+- see-also: [BLOCK-BUS-TIME], [BLOCK-BUS-KERNEL]
+- part-of: [BLOCK-CATALOG]
+
+### [BLOCKFIND-SPEC-VS-CODE-VERSIONS-PORTS] Version and port disagreements between specs, deploy notes and code
+
+- kind: block-finding
+- status: open - finding only, not decided
+- blocks: BLOCK-BUS-KERNEL, BLOCK-BUS-LIVENESS, BLOCK-BUS-TIME, BLOCK-COMPOSE-PLUGINS, BLOCK-COMPOSEIO-PLUGIN-HOST, BLOCK-FINGERPRINT-TEMPLATE-STORE, BLOCK-COORDINATION-RELAY
+- version-1: CXC-CBK-PKG-DISTRIBUTION says composebus 0.1.0; the code is 0.1.2 and composeio pins composebus==0.1.2.
+- version-2: the repo's compose-plugins is 0.5.1; the site-packages copy on the measuring Mac is a stale 0.1.0 that wins over the repo copy, so compose-plugins-dependent tests pass only with python/compose_plugins seated first (whole suite 510 failed, 1204 passed with only python/ on PYTHONPATH; 1713 passed, 3 skipped with the repo copy first). Environmental, not a code defect.
+- version-3: CXC-CS-DEFAULT-PLUGINS (status: proposed) says time is a default plug-in and freshness is pending; the code ships five default plug-ins (time, liveness, discovery, log, state_manager) installed by every bare bus. The composebus/plugins/__init__.py docstring calls them default-loaded ComposeServer plug-ins.
+- version-4: spec 81's header still names document_store as a sink, which spec 92 retired.
+- port-1: deploy/composeserver/README.md (an untracked overlay) says the template store runs on :8423; the code default FINGERPRINT_TEMPLATE_STORE_PORT is 8422, the same as the coordination_relay default RELAY_PORT 8422. Both on code defaults on one host collide.
+- port-2: broker defaults still point at the retired mqtt-broker.local (time_service, storage_monitor, uart_mqtt_bridge, wake_word, fingerprint_service), at localhost:1884 (can bridge, wake_word), or at localhost (service_hub storage URL). The current bus master is skipper.local:1883. Default values only; a deploy may override them. The composer_mcp README documents MQTT on localhost:1883.
+- see-also: [BLOCK-BUS-KERNEL], [BLOCK-COMPOSE-PLUGINS], [BLOCK-COMPOSEIO-PLUGIN-HOST], [BLOCK-FINGERPRINT-TEMPLATE-STORE], [BLOCK-COORDINATION-RELAY], [CXC-CBK-PKG-DISTRIBUTION], [CXC-CS-DEFAULT-PLUGINS]
+- part-of: [BLOCK-CATALOG]
+
+### [BLOCKFIND-OTHER-OVERLAPS] Other overlaps between blocks
+
+- kind: block-finding
+- status: open - finding only, not decided
+- blocks: BLOCK-CAN-MQTT-BRIDGE, BLOCK-PEER-CANBRIDGE, BLOCK-COMPOSER-MCP, BLOCK-TRANSPORT-MCP, BLOCK-BUS-ENVELOPE, BLOCK-NS-ANNOUNCE, BLOCK-DEVICE-ANNOUNCE, BLOCK-BUS-DISCOVERY
+- can-bridges: services/can_mqtt_bridge (deployed, SocketCAN, env-configured) against composeio/peer/canbridge.py (a Transport-shaped peer with its own id map, ISO-TP framing and mock CAN). They share peer/socketcan.py but not the id mapping or framing; the peer one has no production caller.
+- service-and-plugin-pairs: bus_storage, fingerprint_template_store, time_service, storage_monitor and print_services each have a standalone run mode and a plug-in face. They are catalogued once each, with both run modes in runs-in.
+- mcp-surfaces: BLOCK-COMPOSER-MCP (the composer/* vocabulary, SSE, :8430) against BLOCK-TRANSPORT-MCP (spec 90, the ComposeServer umbrella over plug-in tools).
+- envelope-framing: written three times: composebus/bus_envelope.py, the transport's own framing in transport_mqtt.py, and fleet-telemetry's composebus_publisher/envelope.py outside the repo.
+- announce-roots: ns_announce.py (_device/announce, name learning) and device_announce.py (_device/broadcast/announce poll, device census) share the poll topic; related, not duplicate.
+- discovery: _bus/discovery comes from BLOCK-BUS-DISCOVERY (scope local, on module registration), from app.py, and from fleet-telemetry every 60 s (global): one namespace, two cadences, two scopes.
+- see-also: [BLOCK-CAN-MQTT-BRIDGE], [BLOCK-PEER-CANBRIDGE], [BLOCK-COMPOSER-MCP], [BLOCK-TRANSPORT-MCP], [BLOCK-BUS-ENVELOPE], [BLOCK-NS-ANNOUNCE], [BLOCK-DEVICE-ANNOUNCE], [BLOCK-BUS-DISCOVERY]
+- part-of: [BLOCK-CATALOG]
+
 ---
 
 **Version**: 0.1
-**Status**: Draft — capability facet model + seed; maturity/tier calls awaiting architect ratify
+**Status**: Draft — capability facet model + seed; maturity/tier calls awaiting architect ratify; block catalog (sections 3 and 4) added 2026-11-30, awaiting review
 
 *CXC-CAPABILITY-MAP — the platform's self-description of what it CAN DO. Query it (`lts_find(kind=capability)`) before you grep the code.*
