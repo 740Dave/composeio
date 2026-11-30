@@ -300,7 +300,7 @@ manifests that state 0.1, 0.2 or 0.3 and refuses a newer MINOR (`"0.4"`) naming 
 
 ### Fixed
 
-- **DEFECT-COMPOSE-PLUGINS-UPGRADE-THAT-WIDENS-3E963B**: in 0.2.0 an upgrade that did not widen
+- **Refusing a non-widening upgrade still upgraded**: in 0.2.0 an upgrade that did not widen
   and kept the EULA proceeded whatever the operator chose (a click on "Refuse" upgraded the
   plug-in). A refuse now always stops: with no gate, `accepted=False` raises
   `OperatorDeclined` before any side effect and writes a `decline` entry. The web manager
