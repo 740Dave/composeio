@@ -9,34 +9,43 @@ same under 0.5.1.
 ### Added
 
 - **The UI is served by the plug-in's own runner process.** For a plug-in that declares
-  `ui` and runs at the subprocess level, the host assigns the port
-  (`Host.assign_ui_port(domain)`, which by default finds a free loopback port), and the
-  runner is started with the `port_arg` words added, every `{port}` replaced by that port.
-  The runner reads those words back against the `port_arg` template and sets
-  `self.ui_port` (an `int`) on the plug-in before its `start` runs. If the words do not
-  match, or the number is not from 1 to 65535, the start fails with "ui port not
-  recovered". The plug-in binds exactly that port on 127.0.0.1; if the bind fails, the
-  start fails and the plug-in shows `failed(...)`.
+  `ui` and runs at the subprocess level, the host assigns the port and the runner is
+  started with the `port_arg` words added, every `{port}` replaced by that port. The
+  runner reads those words back against the `port_arg` template and sets `self.ui_port`
+  (an `int`) on the plug-in before its `start` runs. If the words do not match, or the
+  number is not from 1 to 65535, the start fails with "ui port not recovered". The
+  plug-in binds exactly that port on 127.0.0.1; if the bind fails, the start fails and
+  the plug-in shows `failed(...)`. A plug-in that declares no `ui` gets no `ui_port`
+  from the library; read it with `getattr(self, "ui_port", None)`.
+- **`Host.assign_ui_port(domain)`**, an optional member. Its default finds a free
+  loopback port without listening on it. A host that keeps a port table overrides it.
+  The value must be exactly an `int` from 1 to 65535: a bool, a string, a float, `None`,
+  0, 65536, -1, and an `IntEnum` or any other `int` subclass are all refused, naming
+  `assign_ui_port` and the value. The check runs at every launch (enable, restart and
+  upgrade) before that operation records anything.
+- **The operator's decline comes first.** An upgrade the operator declines asks the host
+  for no port, whatever the host would have returned, and writes its one decline entry
+  (plus its one refused consent line when the upgrade needed consent). An accepted
+  upgrade asks for one port, after that decision and before the consent gate.
+- **The runner reads its own options by name.** An unknown option before the runner's own
+  options, or any other word before the port words, fails the start naming that word; it
+  is never taken as part of the port words. A `port_arg` such as `--fd {port}` or
+  `-h {port}` therefore works.
+- **The port words leave the plug-in's `sys.argv`.** The runner removes them before any
+  plug-in code runs; the runner's own words stay.
+- **`PluginManager.ui_port(domain)`** returns the port assigned to the plug-in's current
+  runner, or `None` (not running, no `ui`, in-process). A host that keeps the default port
+  assignment reads the port it must probe from it. It only reads; a domain that is not
+  installed is refused, naming it.
+- **`PluginManager.ui_state(domain)`** returns `"none"` (no `ui` declared),
+  `"not-running"`, `"running"` or `"unavailable-inprocess"`. It reads the level stored
+  with the install (the level the plug-in actually ran at, else the level consented to),
+  never calls the host, and only reads. A domain that is not installed is refused.
 - **The UI lives exactly as long as the runner.** Stop, disable, uninstall, upgrade and a
   crash each end the runner, so no listener is left on the port. A restart gets a fresh
   port.
 - **At the in-process level there is no UI.** `ui_port` is `None`, nothing is started or
   bound by the library, and the plug-in otherwise runs as usual.
-- **`PluginManager.ui_state(domain)`** returns `"none"` (no `ui` declared), `"not-running"`,
-  `"running"` or `"unavailable-inprocess"`. It only reads. A plug-in that is not installed
-  is refused, naming the domain.
-- **`PluginManager.ui_port(domain)`** returns the port assigned to the plug-in's current
-  runner, or `None` (not running, no `ui`, in-process). A host that keeps the default port
-  assignment reads the port it must probe from it. It only reads; a domain that is not
-  installed is refused, naming it.
-- A port the host assigns must be an int from 1 to 65535. Anything else (a bool, a string,
-  a float, `None`, 0, 65536, -1) is refused, naming `assign_ui_port` and the value, before
-  enable, restart or upgrade records anything.
-- `ui_state` reads the level stored with the install and never calls the host. The runner
-  reads only the trailing words for the port, so a `port_arg` such as `--fd {port}` or
-  `-h {port}` works.
-- A plug-in that declares no `ui` gets no `ui_port` from the library; read it with
-  `getattr(self, "ui_port", None)`.
 
 ### Unchanged
 
@@ -48,7 +57,7 @@ same under 0.5.1.
   (every conformance fixture); a runner that serves a `ui` holds exactly one more socket,
   its listener on 127.0.0.1.
 
-## 0.5.0 (not uploaded)
+## 0.5.0
 
 Implements the Shared Plug-in Contract v0.5 (ComposeIO spec 95, section 21,
 `[CXC-PC-V05-BASIS]`; base: compose-plugins 0.4.0, composeio main 028cb64). Contract 0.5 is

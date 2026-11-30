@@ -941,23 +941,87 @@ def test_CXC_PC_V05_T_UI_PROCESS_P9f_an_unknown_leading_option_fails_the_start_n
     assert install_enable(pm, _make(tmp_path, "src-ok")) == "running"
 
 
-def test_CXC_PC_V05_T_UI_PROCESS_P9g_a_gated_decline_asks_no_port_and_an_accepted_park_asks_one(
-        tmp_path, probe_env):
-    from compose_plugins.errors import OperatorDeclined
+def _gated_v2(tmp_path, name):
+    """v2 with a NEW EULA: a real consent trigger (CXC-PC-V02-EULA-RECONSENT)."""
+    v2 = _make(tmp_path, name, version="2.0.0")
+    mp = v2 / "manifest.json"
+    d = json.loads(mp.read_text())
+    d["eula"] = "EULA.txt"
+    mp.write_text(json.dumps(d, indent=2) + "\n")
+    (v2 / "EULA.txt").write_text("An end-user licence for the test.\n")
+    return v2
+
+
+class _Raises(Exception):
+    pass
+
+
+@pytest.mark.parametrize("bad", ["8080", 0, None, True, "RAISES", "INTENUM", "GOOD"])
+def test_CXC_PC_V05_T_UI_PROCESS_P9g_a_gated_decline_asks_no_port_writes_one_refused_and_one_decline(
+        tmp_path, probe_env, bad):
+    import enum
+    from compose_plugins.errors import ConsentDenied, OperatorDeclined
     p = free_port()
-    host, pm = _stack(tmp_path / "p9g", "subprocess", [p, "8080"])
+    host, pm = _stack(tmp_path / "p9g-g", "subprocess", [p])
     assert install_enable(pm, _make(tmp_path, "src-a")) == "running"
-    # a GATED upgrade (a changed ui is a declaration change) declined: no port asked
-    v2 = _make(tmp_path, "src-b", version="2.0.0", ui=dict(UI, ui_path="/x"))
+    v2 = _gated_v2(tmp_path, "src-b")
     prompt = pm.prepare_upgrade(v2)
-    asked = list(host.assigned)
-    cbefore = _lines(host.state_root, "consent.jsonl")
-    with pytest.raises(OperatorDeclined):
-        pm.upgrade(v2, consented_sha256=prompt.manifest_sha256, operator="op", accepted=False)
-    assert host.assigned == asked
-    new = _lines(host.state_root, "consent.jsonl")[len(cbefore):]
-    assert [e.get("decision") for e in new] in (["refused"], [])  # one refused line when gated
-    assert pm.ui_port(D) == p and http_status(p) == 200
+    assert prompt.gate is True and prompt.content.eula is not None, "the fixture is not gated"
+    eula = prompt.content.eula.sha256
+
+    def assign(domain):
+        host.assigned.append("ASKED")
+        if bad == "RAISES":
+            raise _Raises("host exploded")
+        if bad == "INTENUM":
+            return enum.IntEnum("Port", {"WEB": 8080}).WEB
+        return free_port() if bad == "GOOD" else bad
+    host.assign_ui_port = assign
+    asked, gates = len(host.assigned), len(host.gate_calls)
+    before = tree_bytes(host.state_root)
+    with pytest.raises(OperatorDeclined, match="DECLINED by the operator; nothing changed") as ei:
+        pm.upgrade(v2, consented_sha256=prompt.manifest_sha256, operator="op", accepted=False,
+                   consented_eula_sha256=eula)
+    assert isinstance(ei.value, ConsentDenied)
+    assert len(host.assigned) == asked, "a gated decline asked the host for a port"
+    cons_new = [x for x in _lines(host.state_root, "consent.jsonl")]
+    life_new = _lines(host.state_root, "installs.jsonl")
+    after = tree_bytes(host.state_root)
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    assert set(changed) <= {"consent.jsonl", "installs.jsonl"}, changed
+    assert [e.get("decision") for e in cons_new][-1:] == ["refused"]
+    assert [e.get("decision") for e in cons_new].count("refused") == 1
+    assert [e.get("event") for e in life_new].count("decline") == 1
+    assert life_new[-1].get("event") == "decline"
+    assert pm.running(D) is not None and pm.ui_port(D) == p and http_status(p) == 200
+    assert pm.record(D)["version"] == "1.0.0"
+    del host.assign_ui_port
+    # the gate IS reached on the accepted path (control: same fixture, a good port)
+    host.assigned.clear()
+    host._ports = [free_port()]
+    gates = len(host.gate_calls)
+    do_upgrade(pm, _gated_v2(tmp_path, "src-c"))
+    assert len(host.gate_calls) == gates + 1, "the accepted gated upgrade never reached the gate"
+    assert len(host.assigned) == 1
+
+
+@pytest.mark.parametrize("tokens", [["--bogus", "--port", "{p}"], ["--bogus", "x", "--port", "{p}"]])
+def test_CXC_PC_V05_T_UI_PROCESS_P9f_a_non_option_word_before_the_port_tokens_fails_the_start_naming_it(
+        tmp_path, probe_env, monkeypatch, tokens):
+    from compose_plugins import runner as R
+    p = free_port()
+    real = subprocess.Popen
+
+    def popen(argv, *a, **k):
+        if "compose_plugins._child" in argv:
+            argv = list(argv[:5]) + [t.replace("{p}", str(p)) for t in tokens]   # --fd N, then these
+        return real(argv, *a, **k)
+    monkeypatch.setattr(R.subprocess, "Popen", popen)
+    host, pm = _stack(tmp_path / "p9f-x3", "subprocess", [p])
+    do_install(pm, _make(tmp_path, "src"))
+    status = pm.enable(D, operator="op")
+    assert status.startswith("failed(") and "--bogus" in status, status
+    assert records(probe_env) == [] and lsof_pids(p, listen=False) == set()
 
 
 def test_CXC_PC_V05_T_UI_PROCESS_P9g_an_accepted_upgrade_that_parks_asks_one_port_and_records_none(
