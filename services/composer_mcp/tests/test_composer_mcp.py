@@ -108,8 +108,8 @@ def test_bus_id_defaults_and_reads_env(monkeypatch):
 
 
 def test_client_id_names_bus_and_instance():
-    cid = srv.make_client_id("shop-floor", "skipper-123")
-    assert cid == "composer-mcp-shop-floor-skipper-123"
+    cid = srv.make_client_id("shop-floor", "host-123")
+    assert cid == "composer-mcp-shop-floor-host-123"
     # Same bus, two instances: still distinct.
     assert srv.make_client_id("b", "h-1") != srv.make_client_id("b", "h-2")
     # Unsafe characters never reach the broker.
