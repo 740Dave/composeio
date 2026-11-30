@@ -69,6 +69,8 @@ class _Handler(_H):
     def log_message(self, *a):
         pass
 
+_IMPORT_ARGV = list(_sys.argv)
+
 
 def _record(inst):
     path = _os.environ.get("UI_PROBE_RECORD")
@@ -78,7 +80,7 @@ def _record(inst):
     with open(path, "a") as f:
         f.write(_json.dumps({"has": hasattr(inst, "ui_port"), "value": val,
                              "type": type(val).__name__, "pid": _os.getpid(),
-                             "in_start": True, "argv": list(_sys.argv)}) + "\\n")
+                             "in_start": True, "argv": list(_sys.argv), "import_argv": _IMPORT_ARGV}) + "\\n")
 
 
 def _serve(inst):
@@ -839,7 +841,7 @@ def _lines(root: Path, name: str) -> list:
 
 
 @pytest.mark.parametrize("bad", ["8080", 0, None, True])
-def test_CXC_PC_V05_T_UI_PROCESS_U1_a_declined_upgrade_asks_no_port_and_writes_one_decline(
+def test_CXC_PC_V05_T_UI_PROCESS_P9g_a_declined_upgrade_asks_no_port_and_writes_one_decline(
         tmp_path, probe_env, bad):
     from compose_plugins.errors import OperatorDeclined
     p = free_port()
@@ -879,7 +881,7 @@ def test_CXC_PC_V05_T_UI_PROCESS_P9d_a_plugin_consented_in_process_but_run_as_su
     assert host.calls == []
 
 
-def test_CXC_PC_V05_T_UI_PROCESS_U3_an_int_subclass_port_is_refused(tmp_path, probe_env):
+def test_CXC_PC_V05_T_UI_PROCESS_P9a_an_int_subclass_port_is_refused(tmp_path, probe_env):
     import enum
     from compose_plugins.errors import PluginContractRefusal
 
@@ -893,21 +895,92 @@ def test_CXC_PC_V05_T_UI_PROCESS_U3_an_int_subclass_port_is_refused(tmp_path, pr
     assert tree_bytes(host.state_root) == before
 
 
-def test_CXC_PC_V05_T_UI_PROCESS_U4_the_plugin_never_sees_the_port_tokens_in_sys_argv(
-        tmp_path, probe_env):
+@pytest.mark.parametrize("port_arg", ["--port {port}", "--fd {port}"])
+def test_CXC_PC_V05_T_UI_PROCESS_P9e_the_plugin_never_sees_the_port_tokens_in_sys_argv(
+        tmp_path, probe_env, port_arg):
     p = free_port()
-    host, pm = _stack(tmp_path / "u4", "subprocess", [p])
-    assert install_enable(pm, _make(tmp_path, "src")) == "running"
-    argv = records(probe_env)[0]["argv"]
-    assert str(p) not in argv and "--port" not in argv, argv
-    assert "--fd" in argv, "the runner's own words are untouched"
+    host, pm = _stack(tmp_path / "p9e", "subprocess", [p])
+    assert install_enable(pm, _make(tmp_path, "src", ui=dict(UI, port_arg=port_arg))) == "running"
+    r = records(probe_env)[0]
+    assert r["value"] == p
+    for label in ("argv", "import_argv"):
+        argv = r[label]
+        assert str(p) not in argv and "--port" not in argv, (label, argv)
+        assert argv.count("--fd") == 1, (label, "the runner's own words are untouched", argv)
 
 
 @pytest.mark.parametrize("words", [["--bogus", "7", "--fd", "3"], ["--port", "8080", "--fd", "3"],
                                    ["-x"], []])
-def test_CXC_PC_V05_T_UI_PROCESS_U5_an_unknown_leading_option_is_not_taken_as_port_tokens(
-        words):
+def test_CXC_PC_V05_T_UI_PROCESS_P9f_the_runner_reads_its_own_options_by_name(words):
     cp = subprocess.run([__import__("sys").executable, "-m", "compose_plugins._child"] + words,
                         capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
     assert cp.returncode == 2, (cp.returncode, cp.stderr)
-    assert "runner option" in cp.stderr
+    assert "runner option" in cp.stderr and (words[:1] == [] or words[0] in cp.stderr), cp.stderr
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_P9f_an_unknown_leading_option_fails_the_start_naming_it(
+        tmp_path, probe_env, monkeypatch):
+    from compose_plugins import runner as R
+    p = free_port()
+    real = subprocess.Popen
+
+    def popen(argv, *a, **k):
+        if "compose_plugins._child" in argv:
+            argv = list(argv[:3]) + ["--bogus", "1"] + list(argv[3:])   # before --fd N
+        return real(argv, *a, **k)
+    monkeypatch.setattr(R.subprocess, "Popen", popen)
+    host, pm = _stack(tmp_path / "p9f", "subprocess", [p])
+    do_install(pm, _make(tmp_path, "src"))
+    status = pm.enable(D, operator="op")
+    assert status.startswith("failed(") and "--bogus" in status, status
+    assert "ui port not recovered" not in status
+    assert records(probe_env) == [] and lsof_pids(p, listen=False) == set()
+    monkeypatch.undo()
+    # the options the runner knows, in the order its table lists them: the start succeeds
+    host, pm = _stack(tmp_path / "p9f-ok", "subprocess", [free_port()])
+    assert install_enable(pm, _make(tmp_path, "src-ok")) == "running"
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_P9g_a_gated_decline_asks_no_port_and_an_accepted_park_asks_one(
+        tmp_path, probe_env):
+    from compose_plugins.errors import OperatorDeclined
+    p = free_port()
+    host, pm = _stack(tmp_path / "p9g", "subprocess", [p, "8080"])
+    assert install_enable(pm, _make(tmp_path, "src-a")) == "running"
+    # a GATED upgrade (a changed ui is a declaration change) declined: no port asked
+    v2 = _make(tmp_path, "src-b", version="2.0.0", ui=dict(UI, ui_path="/x"))
+    prompt = pm.prepare_upgrade(v2)
+    asked = list(host.assigned)
+    cbefore = _lines(host.state_root, "consent.jsonl")
+    with pytest.raises(OperatorDeclined):
+        pm.upgrade(v2, consented_sha256=prompt.manifest_sha256, operator="op", accepted=False)
+    assert host.assigned == asked
+    new = _lines(host.state_root, "consent.jsonl")[len(cbefore):]
+    assert [e.get("decision") for e in new] in (["refused"], [])  # one refused line when gated
+    assert pm.ui_port(D) == p and http_status(p) == 200
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_P9g_an_accepted_upgrade_that_parks_asks_one_port_and_records_none(
+        tmp_path, probe_env):
+    p, q = free_port(), free_port()
+    host, pm = _stack(tmp_path / "p9g2", "subprocess", [p, q])
+    assert install_enable(pm, _make(tmp_path, "src-a")) == "running"
+
+    def required(d):
+        d["config_schema"] = {"properties": {"need": {"title": "Need", "type": "string"}},
+                              "required": ["need"], "title": "Config", "type": "object"}
+    v2 = _make(tmp_path, "src-b", version="2.0.0")
+    mp = v2 / "manifest.json"
+    d = json.loads(mp.read_text())
+    required(d)
+    mp.write_text(json.dumps(d, indent=2) + "\n")
+    src = (v2 / D / "plugin.py").read_text()
+    (v2 / D / "plugin.py").write_text(src.replace(
+        "greeting: str = \"hello\"", "greeting: str = \"hello\"\n        need: str"))
+    try:
+        do_upgrade(pm, v2)
+    except Exception:
+        pass
+    assert host.assigned == [p, q], host.assigned
+    assert lsof_pids(q, listen=False) == set()
+    assert str(q).encode() not in b"".join(tree_bytes(host.state_root).values())
