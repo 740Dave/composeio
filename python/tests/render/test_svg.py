@@ -311,7 +311,7 @@ def test_c3_bound_src_swaps_document(monkeypatch):
         app.stop()
 
 
-def test_c3_missing_asset_renders_placeholder_not_crash():
+def test_c3_missing_asset_draws_nothing_not_crash():
     app = _app(_svg_config("bus://assets/svg/definitely_missing_xyz.svg"))
     try:
         app.render_frame_at(0.0)          # must not raise

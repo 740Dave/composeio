@@ -287,6 +287,7 @@ class SkiaWindow(SkiaCanvas):
 
     def present(self) -> None:
         """Blit the raster surface to the window.  One call per frame."""
+        self._close_open_layers()
         if not self._open:
             return
         row_bytes = self._width * 4
@@ -313,6 +314,7 @@ class SkiaWindow(SkiaCanvas):
         back-buffer (cheap, GPU-side), but the per-frame CPU->GPU texture
         UPLOAD shrinks from the whole surface to just the damage.  Falls back
         to a full present() when there is nothing to scope."""
+        self._close_open_layers()
         if not self._open:
             return
         if not rects:

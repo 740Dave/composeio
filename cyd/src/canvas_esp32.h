@@ -160,6 +160,7 @@ public:
     void draw_line(float x1, float y1, float x2, float y2) override;
     void draw_path(const PathCommand* cmds, int count) override;
     void fill_path(const PathCommand* cmds, int count) override;
+    using Canvas::fill_path;   /* keep the rule overload visible */
 
     void set_fill_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) override;
     void set_stroke_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) override;
@@ -175,6 +176,7 @@ public:
     void clear_shadow() override;
 
     void set_opacity(float a) override;
+    float get_opacity() const override { return _state.opacity; }
 
     void save() override;
     void restore() override;

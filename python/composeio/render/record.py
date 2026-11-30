@@ -101,8 +101,13 @@ class RecordingCanvas(Canvas):
     def draw_path(self, commands: List[PathCommand]):
         self._rec("draw_path", list(commands))
 
-    def fill_path(self, commands: List[PathCommand]):
-        self._rec("fill_path", list(commands))
+    def fill_path(self, commands: List[PathCommand], rule: str = "nonzero"):
+        # the rule is recorded only when it is not the default, so a
+        # display list of rule-less fills stays exactly what it was
+        if rule == "nonzero":
+            self._rec("fill_path", list(commands))
+        else:
+            self._rec("fill_path", list(commands), rule)
 
     # -- Style State ------------------------------------------------------------
 
@@ -138,6 +143,11 @@ class RecordingCanvas(Canvas):
     def restore(self):
         self._rec("restore")
 
+    def save_layer(self, alpha):
+        # recorded verbatim: the REPLAY target decides whether it has a real
+        # layer or degrades ([CXC-R-DRAW-PRIMITIVES-ENVELOPE])
+        self._rec("save_layer", alpha)
+
     def translate(self, dx, dy):
         self._rec("translate", dx, dy)
 
@@ -152,6 +162,9 @@ class RecordingCanvas(Canvas):
 
     def clip_round_rect(self, x, y, w, h, radius):
         self._rec("clip_round_rect", x, y, w, h, radius)
+
+    def clip_path(self, commands: List[PathCommand], rule: str = "nonzero"):
+        self._rec("clip_path", list(commands), rule)
 
     # -- Text -----------------------------------------------------------------
 

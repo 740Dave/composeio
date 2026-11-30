@@ -18,17 +18,57 @@ so a given (offset, scale) renders deterministically.  The upstream
 Mermaid/Graphviz -> SVG diagram SERVICE ([CXC-SVG-C5]) is a Node hub
 workload (out of this Python render engine); this widget is its universal
 consumer — point `src` at the `doc://diagrams/{id}.svg` it produces.
+
+Native SMIL animation ([CXC-SVG-WIDGET-CLOCK]): when the loaded document
+has at least one surviving animation ([CXC-SVG-SMIL]) the widget registers
+with the engine clock (the clocked-widget registry the Lottie widget uses),
+computes its document time T on every tick (a pure function of the logical
+clock, [CXC-SVG-SMIL-EVAL]) and requests a redraw ONLY when the evaluated
+animation values differ from the set it last drew.  A static document never
+registers and costs nothing per frame.  Bindable: `src`, `playing`,
+`speed`, `reduced_motion` (shows `reduced_motion_src`, or `src` frozen at
+T = 0 when that is absent).  The bus carries state; the widget owns time.
 """
 
 from __future__ import annotations
 
-from typing import Any, Optional
+import hashlib
+import logging
+from collections import OrderedDict
+from typing import Any, Dict, Optional, Tuple
 
 from ..canvas import Canvas, Size
 from ..svg import SvgDocument, SvgError, render_svg
+from ..svg.smil import evaluate
 from ..widget import Constraints, Rect, Widget
 
-_DIM = (0x66, 0x66, 0x78)
+logger = logging.getLogger("composeio.render.svg")
+
+# Parse cache ([CXC-SVG-SMIL] parse-time): a document is parsed ONCE per
+# (source, content hash); a re-fetch of unchanged bytes reuses the tree and
+# its validated animation list.
+_PARSE_CACHE: "OrderedDict[Tuple[str, str], SvgDocument]" = OrderedDict()
+_PARSE_CACHE_MAX = 32
+
+
+def parse_cached(src: str, data: bytes) -> SvgDocument:
+    """Parse *data* (fetched from *src*) once per (src, sha256(data))."""
+    key = (src, hashlib.sha256(data).hexdigest())
+    doc = _PARSE_CACHE.get(key)
+    if doc is not None:
+        _PARSE_CACHE.move_to_end(key)
+        return doc
+    doc = SvgDocument.from_bytes(data)
+    _PARSE_CACHE[key] = doc
+    while len(_PARSE_CACHE) > _PARSE_CACHE_MAX:
+        _PARSE_CACHE.popitem(last=False)
+    return doc
+
+
+def _bool(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
 
 
 class SvgWidget(Widget):
@@ -41,12 +81,28 @@ class SvgWidget(Widget):
                  fit: str = "contain",
                  pan_zoom: Any = False,
                  default_font_family: str = "",
+                 playing: Any = True,
+                 speed: Any = 1.0,
+                 reduced_motion: Any = False,
+                 reduced_motion_src: Any = None,
                  **kwargs: Any) -> None:
         # state exists BEFORE super().__init__ so property setters invoked
         # via base-class kwargs find their fields (the Lottie convention).
-        self._doc: Optional[SvgDocument] = None
-        self._load_tried = False
+        self._docs: Dict[str, Optional[SvgDocument]] = {}
+        self._warned_load: set = set()
         self._src = ""
+        # -- animation clock ([CXC-SVG-WIDGET-CLOCK] / [CXC-SVG-SMIL-EVAL]) --
+        self._playing = True
+        self._speed = 1.0
+        self._speed_warned = False
+        self._reduced = False
+        self._rm_src: Optional[str] = None
+        self._T_base = 0.0                 # document time at the base
+        self._t_base: Optional[float] = None   # engine clock at the base
+        self._last_now: Optional[float] = None
+        self._values: Optional[dict] = None    # evaluated at the last tick
+        self._drawn: Optional[dict] = None     # values last drawn
+        self._clocked = False
         # pan/zoom view transform ([CXC-SVG-C6])
         self.pan_zoom = bool(pan_zoom)
         self._view_scale = 1.0
@@ -61,6 +117,10 @@ class SvgWidget(Widget):
         # "" keeps the global Plex fallback (Intelligence Console stays Plex)
         self.default_font_family = str(default_font_family or "")
         self._src = str(src)
+        self._playing = _bool(playing)
+        self.speed = speed
+        self._reduced = _bool(reduced_motion)
+        self._rm_src = str(reduced_motion_src) if reduced_motion_src else None
         if self.pan_zoom:
             self.interactive = True
 
@@ -78,9 +138,77 @@ class SvgWidget(Widget):
         if value == self._src:
             return
         self._src = value
-        self._doc = None
-        self._load_tried = False
-        self.request_redraw()
+        self._docs.pop(value, None)
+        self._doc_changed()
+
+    @property
+    def playing(self) -> bool:
+        return self._playing
+
+    @playing.setter
+    def playing(self, value: Any) -> None:
+        value = _bool(value)
+        if value == self._playing:
+            return
+        self._rebase()
+        self._playing = value
+
+    @property
+    def speed(self) -> float:
+        return self._speed
+
+    @speed.setter
+    def speed(self, value: Any) -> None:
+        try:
+            v = float(value)
+            ok = v >= 0.0 and v == v and v != float("inf") \
+                and not isinstance(value, bool)
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            if not self._speed_warned:
+                self._speed_warned = True
+                logger.warning("[CXC-SVG-WIDGET-CLOCK] svg %s: speed %r "
+                               "ignored (must be a number >= 0)",
+                               self.widget_id if hasattr(self, "widget_id")
+                               else "?", value)
+            return
+        if v == self._speed:
+            return
+        self._rebase()
+        self._speed = v
+
+    @property
+    def reduced_motion(self) -> bool:
+        return self._reduced
+
+    @reduced_motion.setter
+    def reduced_motion(self, value: Any) -> None:
+        value = _bool(value)
+        if value == self._reduced:
+            return
+        self._reduced = value
+        self._doc_changed()
+
+    @property
+    def reduced_motion_src(self) -> Optional[str]:
+        return self._rm_src
+
+    @reduced_motion_src.setter
+    def reduced_motion_src(self, value: Any) -> None:
+        value = str(value) if value else None
+        if value == self._rm_src:
+            return
+        self._rm_src = value
+        if self._reduced:
+            self._doc_changed()
+
+    def coerce_bound_attr(self, attr: str, raw: Any) -> Any:
+        """`speed` is validated by its setter (a bad value is ignored with
+        one warning), so pass the raw bus value through."""
+        if attr == "speed":
+            return raw
+        return NotImplemented
 
     def on_bus_state(self, namespace: str, value: Any) -> None:
         """A bound namespace value switches the source URI reactively."""
@@ -88,34 +216,145 @@ class SvgWidget(Widget):
             self.src = value
 
     def set_document(self, doc: SvgDocument) -> None:
-        """Directly install a parsed document (tests / embedders)."""
-        self._doc = doc
-        self._load_tried = True
+        """Directly install a parsed document for the current source
+        (tests / embedders)."""
+        self._docs[self._active_src()] = doc
+        self._doc_changed(reload=False)
+
+    # ------------------------------------------------------------------
+    # Which document, and its time ([CXC-SVG-WIDGET-CLOCK])
+    # ------------------------------------------------------------------
+
+    def _active_src(self) -> str:
+        if self._reduced and self._rm_src:
+            return self._rm_src
+        return self._src
+
+    def _frozen(self) -> bool:
+        """reduced_motion with no calm variant: src frozen at T = 0."""
+        return self._reduced and not self._rm_src
+
+    @property
+    def _doc(self) -> Optional[SvgDocument]:
+        return self._docs.get(self._active_src())
+
+    def _doc_changed(self, reload: bool = True) -> None:
+        """A src / reduced_motion swap: rebase time with T reset to 0
+        ([CXC-SVG-SMIL-EVAL]), re-decide clock registration, redraw."""
+        self._T_base = 0.0
+        self._t_base = self._last_now
+        self._values = None
+        self._drawn = None
+        if self._ctx is not None:
+            self._ensure_loaded()
+        self._sync_clock()
+        self.request_redraw()
+
+    def _rebase(self) -> None:
+        """Before `playing` or `speed` changes: move the base to the last
+        ticked clock so T does not jump."""
+        if self._t_base is not None and self._last_now is not None:
+            self._T_base = self.document_time(self._last_now)
+            self._t_base = self._last_now
+
+    def document_time(self, now: Optional[float] = None) -> float:
+        """Document time T at engine clock *now* — a pure function of the
+        clock and the (base_t, base_T, playing, speed) state."""
+        if self._frozen():
+            return 0.0
+        if now is None:
+            now = self._last_now
+        if not self._playing or self._t_base is None or now is None:
+            return self._T_base
+        return self._T_base + self._speed * (now - self._t_base)
+
+    def _animates(self) -> bool:
+        doc = self._doc
+        return doc is not None and doc.animates and not self._frozen()
+
+    def _sync_clock(self) -> None:
+        if self._ctx is None:
+            return
+        want = self._animates()
+        if want and not self._clocked:
+            reg = getattr(self._ctx, "register_clocked", None)
+            if reg is not None:
+                reg(self)
+                self._clocked = True
+        elif not want and self._clocked:
+            unreg = getattr(self._ctx, "unregister_clocked", None)
+            if unreg is not None:
+                unreg(self)
+            self._clocked = False
+
+    def on_mount(self, ctx: Any = None) -> None:
+        super().on_mount(ctx)
+        self._ensure_loaded()
+        self._sync_clock()
+
+    def on_unmount(self) -> None:
+        if self._clocked and self._ctx is not None:
+            unreg = getattr(self._ctx, "unregister_clocked", None)
+            if unreg is not None:
+                unreg(self)
+        self._clocked = False
+        super().on_unmount()
+
+    def on_clock_tick(self, now: float) -> bool:
+        """Advance T and evaluate every animated attribute.  Returns True
+        (request a redraw) ONLY when the values differ from the set last
+        drawn — holds between discrete swaps and a paused clock cost no
+        repaint."""
+        self._last_now = now
+        if self._t_base is None:
+            self._t_base = now                 # time origin: FIRST tick
+        doc = self._doc
+        if doc is None or not doc.animates or self._frozen():
+            return False
+        self._values = evaluate(doc.animations, self.document_time(now))
+        return self._values != self._drawn
+
+    def _frame_values(self, doc: SvgDocument) -> Optional[dict]:
+        if not doc.animates:
+            return None
+        if self._frozen():
+            return evaluate(doc.animations, 0.0)
+        if self._values is None:
+            self._values = evaluate(doc.animations, self.document_time())
+        return self._values
 
     # ------------------------------------------------------------------
     # Loading ([CXC-SVG-WIDGET] via AssetManager)
     # ------------------------------------------------------------------
 
     def _ensure_loaded(self) -> Optional[SvgDocument]:
-        if self._doc is not None or self._load_tried or not self._src:
-            return self._doc
-        self._load_tried = True
+        src = self._active_src()
+        if src in self._docs:                    # loaded, failed, or installed
+            return self._docs[src]
+        if not src:
+            return None
         data: Optional[bytes] = None
         assets = getattr(self._ctx, "assets", None) if self._ctx else None
         if assets is not None:
-            data = assets.get_bytes(self._src)
+            data = assets.get_bytes(src)
         else:                                        # unmounted fallback (dev)
             try:
                 from composeio import resolve as _resolve
-                data = _resolve.resolve_bytes(self._src)
+                data = _resolve.resolve_bytes(src)
             except Exception:
                 data = None
+        doc: Optional[SvgDocument] = None
         if data is not None:
             try:
-                self._doc = SvgDocument.from_bytes(data)
+                doc = parse_cached(src, data)
             except SvgError:
-                self._doc = None
-        return self._doc
+                doc = None
+        if doc is None and src not in self._warned_load:
+            self._warned_load.add(src)
+            logger.warning("[CXC-SVG-WIDGET] svg %s: %r could not be fetched "
+                           "or parsed; drawing nothing", self.widget_id, src)
+        self._docs[src] = doc
+        return doc
 
     # ------------------------------------------------------------------
     # Pan / zoom interaction ([CXC-SVG-C6])
@@ -173,34 +412,28 @@ class SvgWidget(Widget):
 
     def draw(self, canvas: Canvas, rect: Rect) -> None:
         doc = self._ensure_loaded()
-        if doc is not None:
-            if self.pan_zoom and (self._view_scale != 1.0
-                                  or self._view_x or self._view_y):
-                canvas.save()
-                canvas.clip_rect(rect.x, rect.y, rect.w, rect.h)
-                canvas.translate(self._view_x, self._view_y)
-                if self._view_scale != 1.0:
-                    # zoom about the rect origin (offset already accounts
-                    # for the cursor anchor)
-                    canvas.translate(rect.x, rect.y)
-                    canvas.scale(self._view_scale, self._view_scale)
-                    canvas.translate(-rect.x, -rect.y)
-                render_svg(canvas, doc, rect, self.fit,
-                           default_font_family=self.default_font_family or None)
-                canvas.restore()
-            else:
-                render_svg(canvas, doc, rect, self.fit,
-                           default_font_family=self.default_font_family or None)
+        if doc is None:
+            # an absent, unfetchable or unparseable document draws nothing
+            # ([CXC-SVG-WIDGET-CLOCK] attributes; warned once at load)
             return
-        # fallback placeholder — the screen is never broken
-        canvas.save()
-        canvas.set_fill_color(0x28, 0x28, 0x3C)
-        canvas.fill_rect(rect.x, rect.y, rect.w, rect.h)
-        canvas.set_stroke_color(*_DIM)
-        canvas.set_stroke_width(1)
-        canvas.stroke_rect(rect.x, rect.y, rect.w, rect.h)
-        canvas.set_fill_color(*_DIM)
-        canvas.set_font("sans-serif", 10, "regular")
-        canvas.draw_text(self._src or "no svg",
-                         rect.x + rect.w / 2, rect.y + rect.h / 2, "center")
-        canvas.restore()
+        values = self._frame_values(doc)
+        self._drawn = values
+        if self.pan_zoom and (self._view_scale != 1.0
+                              or self._view_x or self._view_y):
+            canvas.save()
+            canvas.clip_rect(rect.x, rect.y, rect.w, rect.h)
+            canvas.translate(self._view_x, self._view_y)
+            if self._view_scale != 1.0:
+                # zoom about the rect origin (offset already accounts
+                # for the cursor anchor)
+                canvas.translate(rect.x, rect.y)
+                canvas.scale(self._view_scale, self._view_scale)
+                canvas.translate(-rect.x, -rect.y)
+            render_svg(canvas, doc, rect, self.fit,
+                       default_font_family=self.default_font_family or None,
+                       values=values)
+            canvas.restore()
+        else:
+            render_svg(canvas, doc, rect, self.fit,
+                       default_font_family=self.default_font_family or None,
+                       values=values)

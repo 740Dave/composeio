@@ -11,6 +11,7 @@ All coordinates are in logical pixels. The backend handles DPI scaling.
 Angles are in radians. Colors are RGBA 0-255.
 """
 
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, List, Optional, Tuple
@@ -98,6 +99,87 @@ PathCommand = MoveTo | LineTo | CurveTo | QuadTo | ArcTo | Close
 
 
 # ---------------------------------------------------------------------------
+# Fill rules, path bounds and one-time contract warnings
+# ([CXC-R-DRAW-FILL-RULE] [CXC-R-DRAW-CLIP-PATH] [CXC-R-DRAW-SAVE-LAYER])
+# ---------------------------------------------------------------------------
+
+FILL_NONZERO = "nonzero"
+FILL_EVENODD = "evenodd"
+FILL_RULES = (FILL_NONZERO, FILL_EVENODD)
+
+_contract_log = logging.getLogger("composeio.render.canvas")
+_contract_warned: set = set()
+
+
+def warn_once(key: str, message: str) -> None:
+    """Log *message* once per process for *key* (the contract's
+    "warns once per process" rule).  Never raises."""
+    if key in _contract_warned:
+        return
+    _contract_warned.add(key)
+    _contract_log.warning("[CXC-R-DRAW] %s", message)
+
+
+def warn_degraded(primitive: str, message: str) -> None:
+    """The one-time warning a degrading backend emits for *primitive*."""
+    warn_once(f"degraded:{primitive}", message)
+
+
+def normalize_fill_rule(rule: Any) -> str:
+    """Return ``"nonzero"`` or ``"evenodd"``.  Any other value is a caller
+    error: it is treated as ``nonzero`` with a one-time warning."""
+    if rule == FILL_NONZERO or rule == FILL_EVENODD:
+        return rule
+    if isinstance(rule, str) and rule.strip().lower() in FILL_RULES:
+        return rule.strip().lower()
+    warn_once("invalid-fill-rule",
+              f"fill rule {rule!r} is not nonzero/evenodd; using nonzero")
+    return FILL_NONZERO
+
+
+def clamp_layer_alpha(alpha: Any) -> float:
+    """``save_layer`` alpha: clamped to 0.0 - 1.0; a non-numeric value is
+    treated as 1.0 with a one-time warning."""
+    try:
+        a = float(alpha)
+    except (TypeError, ValueError):
+        warn_once("invalid-layer-alpha",
+                  f"save_layer alpha {alpha!r} is not numeric; using 1.0")
+        return 1.0
+    if a != a:                                          # NaN
+        warn_once("invalid-layer-alpha",
+                  "save_layer alpha is NaN; using 1.0")
+        return 1.0
+    return 0.0 if a < 0.0 else 1.0 if a > 1.0 else a
+
+
+def path_bounds(commands: List["PathCommand"]
+                ) -> Tuple[float, float, float, float]:
+    """Conservative (x0, y0, x1, y1) over every coordinate of *commands*
+    (control points included).  An arc contributes its end point and a box
+    of its radii around it, so the result always contains the arc.  Empty
+    input returns (0, 0, 0, 0)."""
+    xs: List[float] = []
+    ys: List[float] = []
+    for cmd in commands:
+        if isinstance(cmd, (MoveTo, LineTo)):
+            xs.append(cmd.x); ys.append(cmd.y)
+        elif isinstance(cmd, CurveTo):
+            xs += [cmd.cp1x, cmd.cp2x, cmd.x]
+            ys += [cmd.cp1y, cmd.cp2y, cmd.y]
+        elif isinstance(cmd, QuadTo):
+            xs += [cmd.x1, cmd.x]
+            ys += [cmd.y1, cmd.y]
+        elif isinstance(cmd, ArcTo):
+            r = max(abs(cmd.rx), abs(cmd.ry))
+            xs += [cmd.x - 2 * r, cmd.x + 2 * r]
+            ys += [cmd.y - 2 * r, cmd.y + 2 * r]
+    if not xs:
+        return (0.0, 0.0, 0.0, 0.0)
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+# ---------------------------------------------------------------------------
 # Abstract drawing canvas
 # ---------------------------------------------------------------------------
 
@@ -157,8 +239,16 @@ class Canvas(ABC):
         """Stroked arbitrary path."""
 
     @abstractmethod
-    def fill_path(self, commands: List[PathCommand]) -> None:
-        """Filled arbitrary path."""
+    def fill_path(self, commands: List[PathCommand],
+                  rule: str = FILL_NONZERO) -> None:
+        """Filled arbitrary path under *rule* ([CXC-R-DRAW-FILL-RULE]).
+
+        ``rule`` is ``"nonzero"`` (the default, so every call site that
+        passes no rule keeps its behaviour) or ``"evenodd"``.  Any other
+        value is a caller error: treat it as ``nonzero`` and warn once per
+        process.  A backend that cannot honour the rule fills with its
+        native rule and warns once per process
+        ([CXC-R-DRAW-PRIMITIVES-ENVELOPE])."""
 
     # -- Style State --------------------------------------------------------
 
@@ -207,7 +297,31 @@ class Canvas(ABC):
 
     @abstractmethod
     def restore(self) -> None:
-        """Pop graphics state."""
+        """Pop graphics state.  Also closes the innermost open
+        ``save_layer`` and composites it ([CXC-R-DRAW-SAVE-LAYER])."""
+
+    def save_layer(self, alpha: float) -> None:
+        """Push graphics state AND begin a group that composites as ONE
+        unit at *alpha* on the matching ``restore()``
+        ([CXC-R-DRAW-SAVE-LAYER]).  Overlapping children inside the group
+        do not show through each other during a fade.
+
+        This concrete body is the DECLARED DEGRADATION
+        ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]) inherited by every backend that
+        has not implemented offscreen layers: ``save()`` followed by
+        per-paint alpha via ``set_opacity``, with a one-time warning.
+        Overlapping children then bleed through each other during a fade;
+        non-overlapping content is identical.  (The per-paint alpha relies
+        on ``save()``/``restore()`` covering the opacity style state, as
+        the contract's ``save()`` says; the generic default cannot read
+        the current opacity, so nested degraded layers do not multiply.)
+        The Skia backend overrides this with a real layer."""
+        warn_degraded("save_layer",
+                      "group opacity degraded to per-paint alpha")
+        a = clamp_layer_alpha(alpha)
+        self.save()
+        if a < 1.0:
+            self.set_opacity(a)
 
     @abstractmethod
     def translate(self, dx: float, dy: float) -> None:
@@ -229,6 +343,31 @@ class Canvas(ABC):
     def clip_round_rect(self, x: float, y: float, w: float, h: float,
                         radius: float) -> None:
         """Restrict drawing to a rounded rectangle."""
+
+    def clip_path(self, commands: List[PathCommand],
+                  rule: str = FILL_NONZERO) -> None:
+        """Intersect the clip with the interior of *commands* under *rule*
+        ([CXC-R-DRAW-CLIP-PATH]), interpreted in the CURRENT transform like
+        ``clip_rect``.  The clip lasts until the enclosing ``restore()``
+        and only ever narrows.  An EMPTY command list (or a zero-area path)
+        is an EMPTY clip: nothing draws until ``restore()``.
+
+        This concrete body is the DECLARED DEGRADATION
+        ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]) inherited by every backend that
+        has not implemented path clips: ``clip_rect`` to the path's
+        bounding box, with a one-time warning (the behaviour an SVG
+        clipPath had before this primitive existed).  The box is taken in
+        the current user space and handed to ``clip_rect``, which applies
+        the current transform; under translate/scale that is exactly the
+        device-space bounding box.  The Skia backend overrides this with a
+        real anti-aliased path clip."""
+        warn_degraded("clip_path", "path clip degraded to its bounding box")
+        normalize_fill_rule(rule)
+        x0, y0, x1, y1 = path_bounds(commands)
+        if x1 <= x0 or y1 <= y0:
+            self.clip_rect(0.0, 0.0, 0.0, 0.0)          # empty clip
+            return
+        self.clip_rect(x0, y0, x1 - x0, y1 - y0)
 
     # -- Text ---------------------------------------------------------------
 

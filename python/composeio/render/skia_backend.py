@@ -38,6 +38,11 @@ from .canvas import (
     QuadTo,
     Size,
     TextMetrics,
+    FILL_EVENODD,
+    FILL_NONZERO,
+    clamp_layer_alpha,
+    normalize_fill_rule,
+    warn_once,
 )
 
 if TYPE_CHECKING:
@@ -49,9 +54,14 @@ def _color(r: int, g: int, b: int, a: int = 255) -> int:
     return skia.ColorSetARGB(a, r, g, b)
 
 
-def _build_skia_path(commands: List[PathCommand]) -> skia.Path:
-    """Translate our PathCommand list into a Skia Path object."""
+def _build_skia_path(commands: List[PathCommand],
+                     rule: str = FILL_NONZERO) -> skia.Path:
+    """Translate our PathCommand list into a Skia Path object, filled under
+    *rule* ([CXC-R-DRAW-FILL-RULE]: nonzero = kWinding, evenodd =
+    kEvenOdd)."""
     path = skia.Path()
+    if rule == FILL_EVENODD:
+        path.setFillType(skia.PathFillType.kEvenOdd)
     for cmd in commands:
         match cmd:
             case MoveTo(x, y):
@@ -122,6 +132,10 @@ class SkiaCanvas(Canvas):
     def __init__(self) -> None:
         self._surface: Optional[skia.Surface] = None
         self._canvas: Optional[skia.Canvas] = None
+        # One entry per open save()/save_layer(): True for a layer.  Lets
+        # restore() detect an unbalanced pop and present() close a layer
+        # left open ([CXC-R-DRAW-SAVE-LAYER] boundary).
+        self._save_kinds: List[bool] = []
         self._width = 0
         self._height = 0
 
@@ -222,10 +236,23 @@ class SkiaCanvas(Canvas):
         info = skia.ImageInfo.MakeN32Premul(width, height)
         self._surface = skia.Surface.MakeRaster(info)
         self._canvas = self._surface.getCanvas()
+        self._save_kinds = []
+
+    def _close_open_layers(self) -> None:
+        """Close any save_layer left open at present() (one-time warning,
+        [CXC-R-DRAW-SAVE-LAYER]): restore down to just below the OUTERMOST
+        open layer so its content is composited before the flush."""
+        if True not in self._save_kinds or self._canvas is None:
+            return
+        first = self._save_kinds.index(True)
+        warn_once("layer-open-at-present",
+                  "save_layer left open at present(); closed by the backend")
+        self._canvas.restoreToCount(first + 1)
+        del self._save_kinds[first:]
 
     def present(self) -> None:
-        # Raster backend: no-op.  Use save_png() to persist.
-        pass
+        # Raster backend: nothing to flush.  Use save_png() to persist.
+        self._close_open_layers()
 
     def get_surface_size(self) -> Size:
         return Size(float(self._width), float(self._height))
@@ -292,9 +319,15 @@ class SkiaCanvas(Canvas):
         paint = self._apply_shadow(self._active_stroke())
         self._canvas.drawPath(_build_skia_path(commands), paint)
 
-    def fill_path(self, commands: List[PathCommand]) -> None:
+    def fill_path(self, commands: List[PathCommand],
+                  rule: str = FILL_NONZERO) -> None:
+        """[CXC-R-DRAW-FILL-RULE] implemented: the rule maps to the Skia
+        path fill type, so a gradient fill set before the call is filled
+        under the same rule."""
+        if rule != FILL_NONZERO:
+            rule = normalize_fill_rule(rule)
         paint = self._apply_shadow(self._active_fill())
-        self._canvas.drawPath(_build_skia_path(commands), paint)
+        self._canvas.drawPath(_build_skia_path(commands, rule), paint)
 
     # -- Style State --------------------------------------------------------
 
@@ -368,9 +401,27 @@ class SkiaCanvas(Canvas):
 
     def save(self) -> None:
         self._canvas.save()
+        self._save_kinds.append(False)
+
+    def save_layer(self, alpha: float) -> None:
+        """[CXC-R-DRAW-SAVE-LAYER] implemented: an offscreen layer bounded
+        by the current clip (Skia saveLayerAlpha), composited once at
+        *alpha* by the matching restore().  alpha 1.0 is a plain save()."""
+        a = clamp_layer_alpha(alpha)
+        if a >= 1.0:
+            self._canvas.save()
+        else:
+            self._canvas.saveLayerAlpha(None, int(round(a * 255.0)))
+        self._save_kinds.append(a < 1.0)
 
     def restore(self) -> None:
+        if self._canvas.getSaveCount() <= 1:
+            warn_once("restore-without-save",
+                      "restore() with no open save/save_layer ignored")
+            return
         self._canvas.restore()
+        if self._save_kinds:
+            self._save_kinds.pop()
 
     def translate(self, dx: float, dy: float) -> None:
         self._canvas.translate(dx, dy)
@@ -388,6 +439,18 @@ class SkiaCanvas(Canvas):
                         radius: float) -> None:
         rrect = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(x, y, w, h), radius, radius)
         self._canvas.clipRRect(rrect)
+
+    def clip_path(self, commands: List[PathCommand],
+                  rule: str = FILL_NONZERO) -> None:
+        """[CXC-R-DRAW-CLIP-PATH] implemented: an anti-aliased path clip in
+        the current transform.  An empty command list is an EMPTY clip."""
+        if rule != FILL_NONZERO:
+            rule = normalize_fill_rule(rule)
+        if not commands:
+            self._canvas.clipRect(skia.Rect.MakeEmpty())
+            return
+        self._canvas.clipPath(_build_skia_path(commands, rule),
+                              skia.ClipOp.kIntersect, True)
 
     # -- Bitmap Font Atlas (opt-in) -----------------------------------------
 

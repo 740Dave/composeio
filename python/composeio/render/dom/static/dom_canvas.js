@@ -45,6 +45,28 @@
       m[1] * n[4] + m[3] * n[5] + m[5],
     ];
   }
+  // One-time contract warnings ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]): a missing
+  // primitive DEGRADES and warns once per process; it never throws.
+  const _warned = new Set();
+  function warnOnce(key, msg) {
+    if (_warned.has(key)) return;
+    _warned.add(key);
+    if (typeof console !== "undefined" && console.warn) console.warn("[CXC-R-DRAW] " + msg);
+  }
+  // Conservative bounds over every coordinate of a command list (control
+  // points included; an arc adds a box of its radii) -> [x0, y0, x1, y1].
+  function pathBounds(commands) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const add = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
+    for (const cmd of commands) {
+      const k = cmd[0];
+      if (k === "M" || k === "L") add(cmd[1], cmd[2]);
+      else if (k === "C") { add(cmd[1], cmd[2]); add(cmd[3], cmd[4]); add(cmd[5], cmd[6]); }
+      else if (k === "Q") { add(cmd[1], cmd[2]); add(cmd[3], cmd[4]); }
+      else if (k === "A") { const r = 2 * Math.max(Math.abs(cmd[1]), Math.abs(cmd[2])); add(cmd[6] - r, cmd[7] - r); add(cmd[6] + r, cmd[7] + r); }
+    }
+    return x0 === Infinity ? [0, 0, 0, 0] : [x0, y0, x1, y1];
+  }
   function matStr(m) {
     return "matrix(" + m[0] + "," + m[1] + "," + m[2] + "," + m[3] + "," + m[4] + "," + m[5] + ")";
   }
@@ -208,7 +230,12 @@
       svg.appendChild(p);
       return this._append(svg);
     }
-    fill_path(commands) {
+    // [CXC-R-DRAW-FILL-RULE] DECLARED DEGRADATION on this backend: the rule
+    // is ignored and the path fills with the native (SVG default, nonzero)
+    // rule; requesting evenodd warns once.  Treated as degraded until this
+    // backend passes the conformance golden ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]).
+    fill_path(commands, rule) {
+      if (rule !== undefined && rule !== "nonzero") warnOnce("fill_rule", "fill_path rule '" + rule + "' ignored (native nonzero)");
       const svg = this._svgWrap("fill_path");
       const p = this.doc.createElementNS(SVG_NS, "path");
       p.setAttribute("d", this._pathD(commands));
@@ -238,6 +265,18 @@
     set_opacity(a) { this._state.opacity = a; }
 
     // -- Transform & clip -------------------------------------------------
+    // [CXC-R-DRAW-SAVE-LAYER] DECLARED DEGRADATION: save() then per-paint
+    // alpha (the group alpha multiplies into the opacity of every paint until
+    // the matching restore(), which pops it with the rest of the state).
+    // Overlapping children bleed during a fade; one-time warning.
+    save_layer(alpha) {
+      let a = Number(alpha);
+      if (!isFinite(a)) { warnOnce("layer_alpha", "save_layer alpha not numeric; using 1.0"); a = 1.0; }
+      a = Math.max(0, Math.min(1, a));
+      warnOnce("save_layer", "save_layer degraded to per-paint alpha");
+      this.save();
+      this._state.opacity = this._state.opacity * a;
+    }
     save() { this._stack.push(Object.assign({}, this._state, { transform: this._state.transform.slice(), font: Object.assign({}, this._state.font) })); }
     restore() { if (this._stack.length) this._state = this._stack.pop(); }
     translate(dx, dy) { this._state.transform = matMul(this._state.transform, [1, 0, 0, 1, dx, dy]); }
@@ -265,6 +304,15 @@
     }
     clip_rect(x, y, w, h) { return this._clip(x, y, w, h, 0); }
     clip_round_rect(x, y, w, h, radius) { return this._clip(x, y, w, h, radius); }
+    // [CXC-R-DRAW-CLIP-PATH] DECLARED DEGRADATION: clip to the path's bounding
+    // box via clip_rect (in the current transform); an empty path is an empty
+    // clip.  One-time warning.
+    clip_path(commands, rule) {
+      warnOnce("clip_path", "clip_path degraded to its bounding box");
+      const b = pathBounds(commands || []);
+      if (b[2] <= b[0] || b[3] <= b[1]) return this._clip(0, 0, 0, 0, 0);
+      return this._clip(b[0], b[1], b[2] - b[0], b[3] - b[1], 0);
+    }
 
     // -- Text -------------------------------------------------------------
     set_font_scale(scale) { this._fontScale = scale || 1.0; }

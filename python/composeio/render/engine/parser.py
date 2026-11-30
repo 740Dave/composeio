@@ -1158,9 +1158,16 @@ def build_leaf(spec: dict, comp: Composition) -> Widget:
             width=float(spec.get("width", 200)),
             height=float(spec.get("height", 200)),
             fit=str(spec.get("fit", "contain")),
-            pan_zoom=spec.get("pan_zoom", False))
+            pan_zoom=spec.get("pan_zoom", False),
+            # [CXC-SVG-WIDGET-CLOCK] animation transport (literal or bound)
+            playing=spec.get("playing", True),
+            speed=spec.get("speed", 1.0),
+            reduced_motion=spec.get("reduced_motion", False),
+            reduced_motion_src=spec.get("reduced_motion_src"))
         if spec.get("src"):
             comp.asset_uris.append(str(spec["src"]))
+        if spec.get("reduced_motion_src"):
+            comp.asset_uris.append(str(spec["reduced_motion_src"]))
     elif key in ("launch_tile", "launchtile"):
         # [SPEC:CXC-LAUNCHBAR] [CXC-LB-TILE] one ribbon tile: icon + label +
         # one launch intent.  A press publishes `_app/<target>/open` and nothing

@@ -380,8 +380,11 @@ BINDABLE_ATTRS_BY_TYPE: Dict[str, tuple] = {
     "lottie": ("speed", "autoplay", "loop", "go_to_and_stop",
                "play_segments", "src"),
     # [SPEC:CXC-SVG] — a bound `src` swaps the vector graphic reactively
-    # ([CXC-SVG-C3]); surfaced in the Composer Bindings tab.
-    "svg": ("src", "fit"),
+    # ([CXC-SVG-C3]); the animation transport of [CXC-SVG-WIDGET-CLOCK]
+    # (playing / speed / reduced_motion + its calm variant) rides the same
+    # bindings; surfaced in the Composer Bindings tab.
+    "svg": ("src", "fit", "playing", "speed", "reduced_motion",
+            "reduced_motion_src"),
     "media": ("src", "speed", "autoplay", "loop", "fit"),
     # [SPEC:CXC-IC] [CXC-IC-CANVAS] — the mermaid SOURCE is the state on the
     # bus; a bound `source` (or the subscribed `thread/diagram` namespace)

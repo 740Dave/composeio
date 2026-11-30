@@ -19,21 +19,22 @@ Element -> primitive map (per [CXC-R-DRAW-SVG]):
     path      -> draw/fill_path (M,L,H,V,C,S,Q,T,A,Z via path_data.py)
     g         -> save/restore + transform
     use/defs  -> parse-time id lookup + inline expansion
-    linear/radialGradient -> set_linear/radial_gradient
-    clipPath  -> clip_rect (bbox; see CONTRACT GAPS)
+    linear/radialGradient -> set_linear/radial_gradient (radial
+                             spreadMethod="repeat" -> repeated stops)
+    pattern   -> save + clip_path(shape) + tiles + restore
+    clipPath  -> clip_path(commands, clip-rule)
+    fill-rule -> fill_path(commands, rule)
+    opacity   -> save_layer(opacity) ... restore (per-paint alpha only
+                 for an element that draws exactly one paint)
     text      -> set_font + draw_text
     image     -> decode_image + draw_image (data:/file: hrefs)
+    SMIL      -> evaluated per frame (smil.py) into attribute overrides
 
-CONTRACT GAPS (flagged, [CXC-SVG] decisions for ratification) — the
-Canvas contract intentionally exposes translate/rotate/scale + clip_rect
-but NOT a general 2x3 matrix, path-clip, or even-odd fill.  So:
-  * transform="matrix(...)"/skew is decomposed to translate+rotate+scale;
-    residual shear warns once and is approximated (like Lottie's skew).
-  * clip-path with a non-rect shape approximates to the clip's bbox.
-  * fill-rule="evenodd" warns once; the contract fills nonzero-winding.
-Group `opacity` is composed into paint alpha (no offscreen layer), the
-same seam the Lottie renderer documents.  Unsupported features warn once
-and are skipped — the screen is never broken.
+The contract has no general 2x3 matrix, so transform="matrix(...)"/skew
+is decomposed to translate+rotate+scale and a residual shear is baked into
+the geometry points.  An element at effective opacity 0 is skipped with no
+canvas calls at all.  Unsupported features warn once and are skipped — the
+screen is never broken.
 """
 
 from __future__ import annotations
@@ -43,12 +44,14 @@ import logging
 import math
 from typing import Dict, List, Optional, Tuple
 
-from ..canvas import (ArcTo, Canvas, Close, CurveTo, GradientStop, LineTo,
-                      MoveTo, PathCommand, QuadTo)
+from ..canvas import (FILL_EVENODD, FILL_NONZERO, ArcTo, Canvas, Close,
+                      CurveTo, GradientStop, LineTo, MoveTo, PathCommand,
+                      QuadTo)
 from ..widget import Rect
 from .model import (MAT_IDENTITY, Matrix, SvgDocument, SvgNode, mat_apply,
                     mat_inverse, mat_mul, parse_length, parse_transform)
 from .path_data import parse_path
+from .smil import ANIMATION_TAGS, evaluate
 
 logger = logging.getLogger("composeio.render.svg")
 
@@ -415,6 +418,11 @@ class SvgRenderer:
     def __init__(self, canvas: Canvas, doc: SvgDocument) -> None:
         self.c = canvas
         self.doc = doc
+        # [CXC-SVG-SMIL-EVAL] evaluated animation overrides for THIS frame:
+        # {(id(node), attr): value}; empty for a static frame.
+        self.anim: Dict[Tuple[int, str], object] = {}
+        # pattern ids being expanded (guards a pattern that references itself)
+        self._pattern_stack: Tuple[int, ...] = ()
         # [CXC-LB-TILE] BOUND STATUS TINT — an OPTIONAL wholesale recolour.
         # When set (an (r, g, b) tuple), every resolved INK colour (fills +
         # strokes on paths/rects/circles/lines/text) becomes the tint, so a
@@ -434,7 +442,33 @@ class SvgRenderer:
     def render(self, node: SvgNode, parent_style: Dict[str, str],
                alpha: float) -> None:
         tag = node.tag
+        if tag in ANIMATION_TAGS:
+            return                              # parsed once, never drawn
+        anim = self.anim
+        nid = id(node)
+
+        # Element opacity ([CXC-SVG-CLIP-OPACITY]).  An element whose
+        # effective opacity is 0 is skipped ENTIRELY: no state push, no
+        # draw calls, no walk of its subtree (a stacked-layer document keeps
+        # most of its layers at 0 at any t).
+        op = 1.0
+        if anim and (nid, "opacity") in anim:
+            op = anim[(nid, "opacity")]
+        else:
+            raw_op = node.attrs.get("opacity")
+            if raw_op is not None:
+                try:
+                    op = max(0.0, min(1.0, float(raw_op)))
+                except ValueError:
+                    op = 1.0
+        if op <= 0.0 or alpha <= 0.0:
+            return
+
         style = _inherit(parent_style, node)
+        if anim:
+            fill_v = anim.get((nid, "fill"))
+            if fill_v is not None:
+                style["fill"] = fill_v          # discrete paint-server swap
 
         # Honor display:none / visibility:hidden ([CXC-CIC] David's ext_mode
         # hidden groups: row2-tabs / row3-tabs / in-show-non-interactive-
@@ -449,29 +483,41 @@ class SvgRenderer:
         if _is_hidden(style):
             return
 
-        # element opacity multiplies into the alpha we thread through
-        # (composed into paint alpha, not an offscreen layer — the same
-        # seam the Lottie renderer documents)
+        # opacity < 1 lowers to save_layer(opacity) ... restore() around the
+        # element and its children, so overlapping children fade as ONE unit.
+        # The contract allows per-paint alpha instead ONLY for an element that
+        # draws exactly one paint with no overlapping content — that case keeps
+        # folding the opacity into the paint alpha (byte-stable with the
+        # pre-layer output).
+        layer = False
         local_alpha = alpha
-        op = node.attrs.get("opacity")
-        if op is not None:
-            try:
-                local_alpha = alpha * max(0.0, min(1.0, float(op)))
-            except ValueError:
-                pass
-        if local_alpha <= 0.0:
-            return
+        if op < 1.0:
+            if self._single_paint(node, style):
+                local_alpha = alpha * op
+            else:
+                layer = True
 
         transform = node.attrs.get("transform")
+        t_anim = anim.get((nid, "transform")) if anim else None
         clip_ref = node.attrs.get("clip-path")
+        if "mask" in node.attrs:
+            _warn_once("mask")
 
         saved_pt = self._pt_mat
-        self.c.save()
+        if layer:
+            self.c.save_layer(op)
+        else:
+            self.c.save()
         try:
-            if transform:
+            if t_anim is not None:
+                kind, ax, ay, additive = t_anim
+                if additive == "sum" and transform:
+                    self._apply_node_transform(transform)
+                self._apply_node_transform(f"{kind}({ax!r},{ay!r})")
+            elif transform:
                 self._apply_node_transform(transform)
             if clip_ref:
-                self._apply_clip(clip_ref)
+                self._apply_clip(clip_ref, node)
 
             if tag in ("svg", "g", "a"):
                 for child in node.children:
@@ -479,8 +525,8 @@ class SvgRenderer:
             elif tag == "use":
                 self._draw_use(node, style, local_alpha)
             elif tag in ("defs", "clipPath", "linearGradient",
-                         "radialGradient", "symbol", "title", "desc",
-                         "metadata", "style"):
+                         "radialGradient", "pattern", "symbol", "title",
+                         "desc", "metadata", "style"):
                 return                          # non-drawing / by-reference
             elif tag == "rect":
                 self._draw_rect(node, style, local_alpha)
@@ -503,6 +549,42 @@ class SvgRenderer:
         finally:
             self.c.restore()
             self._pt_mat = saved_pt
+
+    # Leaf shapes whose paint count can be read off their style.
+    _SHAPE_TAGS = ("rect", "circle", "ellipse", "line", "polyline",
+                   "polygon", "path")
+
+    def _single_paint(self, node: SvgNode, style: Dict[str, str]) -> bool:
+        """True when *node* draws exactly ONE paint (a fill or a stroke, not
+        both, and not a pattern, which is many paints) — the only case in
+        which element opacity may stay per-paint alpha
+        ([CXC-SVG-CLIP-OPACITY] opacity-lowering)."""
+        if node.tag == "use":
+            ref = self.doc.ids.get(node.attrs.get("href", "").lstrip("#"))
+            if ref is None or ref.tag not in self._SHAPE_TAGS:
+                return False
+            anim = self.anim
+            if anim and (id(ref), "opacity") in anim:
+                return False
+            ref_style = _inherit(style, ref)
+            if anim and (id(ref), "fill") in anim:
+                ref_style["fill"] = anim[(id(ref), "fill")]
+            return self._single_paint(ref, ref_style)
+        if node.tag not in self._SHAPE_TAGS:
+            return False
+        paints = 0
+        if node.tag != "line":
+            raw = style.get("fill")
+            raw = "black" if raw is None else raw.strip()
+            if raw.lower() != "none":
+                kind, _ = self._resolve_paint(raw, quiet=True)
+                if kind == "pattern":
+                    return False
+                if kind != "none":
+                    paints += 1
+        if self._has_stroke(style):
+            paints += 1
+        return paints == 1
 
     def _apply_node_transform(self, transform: str) -> None:
         """Apply an element ``transform`` to the CTM, baking any residual shear
@@ -567,27 +649,63 @@ class SvgRenderer:
                 pass
         return max(0, min(255, int(round(a * 255.0))))
 
+    def _fill_path_rule(self, cmds: List[PathCommand], rule: str) -> None:
+        """fill_path under *rule* ([CXC-R-DRAW-FILL-RULE]).  The default
+        rule is passed implicitly, so a nonzero fill is the exact call it
+        always was."""
+        if rule == FILL_EVENODD:
+            self.c.fill_path(cmds, FILL_EVENODD)
+        else:
+            self.c.fill_path(cmds)
+
+    def _resolve_paint(self, raw: str, quiet: bool = False):
+        """Classify an SVG paint string: ('none', None) | ('color', raw) |
+        ('gradient', node) | ('pattern', node).  ``url(#id)`` whose id does
+        not exist falls back to the paint after the url (``url(#p) red``),
+        else none, with a one-time warning ([CXC-SVG-PATTERN] boundary)."""
+        v = raw.strip()
+        if v.lower() == "none" or not v:
+            return ("none", None)
+        if not v.lower().startswith("url("):
+            return ("color", v)
+        close = v.find(")")
+        ref = v[v.find("(") + 1:close if close > 0 else len(v)]
+        ref = ref.strip().strip("'\"").lstrip("#")
+        node = self.doc.ids.get(ref)
+        if node is not None and node.tag in ("linearGradient",
+                                             "radialGradient"):
+            return ("gradient", node)
+        if node is not None and node.tag == "pattern":
+            return ("pattern", node)
+        if not quiet:
+            _warn_once(f"paint url #{ref} (missing paint server)")
+        fallback = v[close + 1:].strip() if close > 0 else ""
+        if fallback and not fallback.lower().startswith("url("):
+            return self._resolve_paint(fallback, quiet)
+        return ("none", None)
+
     def _fill(self, cmds: List[PathCommand], style: Dict[str, str],
               alpha: float, *, default_black: bool = True) -> bool:
         """Set up + emit a fill for *cmds*.  Returns True if it painted."""
         raw = style.get("fill")
         if raw is None:
             raw = "black" if default_black else "none"
-        raw = raw.strip()
-        if raw.lower() == "none":
+        kind, val = self._resolve_paint(raw)
+        if kind == "none":
             return False
-        if style.get("fill-rule", "").strip().lower() == "evenodd":
-            _warn_once("fill-rule evenodd")
-        if raw.lower().startswith("url("):
-            return self._fill_gradient(raw, cmds, style, alpha)
-        col = self._ink(_parse_color(raw, self._current(style)))
+        rule = _fill_rule(style.get("fill-rule"))
+        if kind == "gradient":
+            return self._fill_gradient(val, cmds, style, alpha, rule)
+        if kind == "pattern":
+            return self._fill_pattern(val, cmds, style, alpha, rule)
+        col = self._ink(_parse_color(val, self._current(style)))
         if col is None:
             return False
         a = self._alpha255(alpha, "fill-opacity", style)
         if a <= 0:
             return False
         self.c.set_fill_color(col[0], col[1], col[2], a)
-        self.c.fill_path(cmds)
+        self._fill_path_rule(cmds, rule)
         return True
 
     def _stroke(self, cmds: List[PathCommand], style: Dict[str, str],
@@ -595,6 +713,11 @@ class SvgRenderer:
         raw = style.get("stroke")
         if raw is None or raw.strip().lower() in ("none", ""):
             return
+        if raw.strip().lower().startswith("url("):
+            kind, _ = self._resolve_paint(raw, quiet=True)
+            if kind == "pattern":
+                _warn_once("pattern as a stroke paint")
+                return
         width = parse_length(style.get("stroke-width"), 1.0)
         if width <= 0:
             return
@@ -655,86 +778,229 @@ class SvgRenderer:
                                     a=max(0, min(255, int(round(sa * 255.0))))))
         return out
 
-    def _fill_gradient(self, raw: str, cmds: List[PathCommand],
-                       style: Dict[str, str], alpha: float) -> bool:
-        gid = raw[raw.find("(") + 1:raw.find(")")].strip().strip("'\"")
-        gid = gid.lstrip("#")
-        node = self._resolve_gradient(gid)
-        if node is None:
-            _warn_once(f"gradient url #{gid}")
-            return False
+    def _fill_gradient(self, node: SvgNode, cmds: List[PathCommand],
+                       style: Dict[str, str], alpha: float,
+                       rule: str = FILL_NONZERO) -> bool:
         stops = self._gradient_stops(node, self._alpha255(
             alpha, "fill-opacity", style) / 255.0)
         if not stops:
             return False
-        units = node.attrs.get("gradientUnits", "objectBoundingBox")
-        bx, by, bw, bh = _cmds_bbox(cmds)
-
-        def ux(val: str, default: float, span: float, origin: float) -> float:
-            if units == "userSpaceOnUse":
-                return parse_length(val, default)
-            # objectBoundingBox: fraction of the shape bbox
-            frac = (float(val.rstrip("%")) / 100.0 if val and "%" in val
-                    else float(val) if val not in (None, "") else default)
-            return origin + frac * span
-
-        if node.tag == "linearGradient":
-            x1 = ux(node.attrs.get("x1", ""), 0.0, bw, bx)
-            y1 = ux(node.attrs.get("y1", ""), 0.0, bh, by)
-            x2 = ux(node.attrs.get("x2", ""), 1.0, bw, bx)
-            y2 = ux(node.attrs.get("y2", ""), 0.0, bh, by)
-            gt = node.attrs.get("gradientTransform")
-            if gt:
-                (x1, y1), (x2, y2) = _pts_through(gt, [(x1, y1), (x2, y2)])
-            self.c.set_linear_gradient(x1, y1, x2, y2, stops)
-        else:
-            cx = ux(node.attrs.get("cx", ""), 0.5, bw, bx)
-            cy = ux(node.attrs.get("cy", ""), 0.5, bh, by)
-            if units == "userSpaceOnUse":
-                r = parse_length(node.attrs.get("r"),
-                                 0.5 * math.hypot(bw, bh))
-            else:
-                rf = (float(node.attrs.get("r", "0.5").rstrip("%")) / 100.0
-                      if "%" in node.attrs.get("r", "") else
-                      float(node.attrs.get("r", 0.5)))
-                r = rf * math.hypot(bw, bh) / math.sqrt(2)
-            gt = node.attrs.get("gradientTransform")
-            if gt:
-                _warn_once("radial gradientTransform")
-            self.c.set_radial_gradient(cx, cy, r, stops)
-        self.c.fill_path(cmds)
+        if not self._setup_gradient_paint(node, cmds, stops, style):
+            return False
+        self._fill_path_rule(cmds, rule)
         self.c.set_fill_color(0, 0, 0, 255)      # neutralize gradient paint
         return True
 
+    # -- pattern paint servers ([CXC-SVG-PATTERN]) ---------------------------
+
+    _MAX_PATTERN_TILES = 4096
+
+    def _fill_pattern(self, pnode: SvgNode, cmds: List[PathCommand],
+                      style: Dict[str, str], alpha: float,
+                      rule: str = FILL_NONZERO) -> bool:
+        """Lower a pattern fill: save, clip_path(shape, rule), the tiles
+        row by row, restore.  Each tile is save; the patternTransform calls;
+        translate to the tile origin; clip_rect(0, 0, w, h); the pattern's
+        children; restore.  Returns True if it painted."""
+        if not cmds or id(pnode) in self._pattern_stack:
+            if cmds:
+                _warn_once("pattern that references itself")
+            return False
+        a = pnode.attrs
+        for unsupported in ("viewBox", "preserveAspectRatio", "href"):
+            if unsupported in a:
+                _warn_once(f"<pattern> {unsupported}")
+        bx0, by0, bx1, by1 = _tight_bounds(cmds)
+        bw, bh = bx1 - bx0, by1 - by0
+        obb = a.get("patternUnits", "objectBoundingBox").strip() \
+            != "userSpaceOnUse"
+        px = _pattern_num(a.get("x"), 0.0)
+        py = _pattern_num(a.get("y"), 0.0)
+        pw = _pattern_num(a.get("width"), 0.0)
+        ph = _pattern_num(a.get("height"), 0.0)
+        if None in (px, py, pw, ph):
+            _warn_once("<pattern> non-numeric x/y/width/height")
+            return False
+        if obb:
+            px, py = bx0 + px * bw, by0 + py * bh
+            pw, ph = pw * bw, ph * bh
+        if not (pw > 0.0 and ph > 0.0):
+            _warn_once("<pattern> width/height <= 0 (paints nothing)")
+            return False
+
+        ops, pmat = _pattern_transform(a.get("patternTransform"))
+        inv = mat_inverse(pmat)
+        if inv is None:
+            _warn_once("<pattern> singular patternTransform")
+            return False
+        corners = [mat_apply(inv, x, y) for x, y in
+                   ((bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1))]
+        u0 = min(c[0] for c in corners)
+        u1 = max(c[0] for c in corners)
+        v0 = min(c[1] for c in corners)
+        v1 = max(c[1] for c in corners)
+        i0 = math.floor((u0 - px) / pw)
+        i1 = max(i0, math.ceil((u1 - px) / pw) - 1)
+        j0 = math.floor((v0 - py) / ph)
+        j1 = max(j0, math.ceil((v1 - py) / ph) - 1)
+        count = (i1 - i0 + 1) * (j1 - j0 + 1)
+        if count > self._MAX_PATTERN_TILES:
+            _warn_once(f"<pattern> tile count above "
+                       f"{self._MAX_PATTERN_TILES} (paints nothing)")
+            return False
+
+        content_obb = a.get("patternContentUnits", "userSpaceOnUse").strip() \
+            == "objectBoundingBox"
+        tile_alpha = self._alpha255(alpha, "fill-opacity", style) / 255.0
+        if tile_alpha <= 0.0:
+            return False
+        tile = self._pattern_tile(pnode, tile_alpha)
+
+        c = self.c
+        c.save()
+        try:
+            c.clip_path(cmds, rule)
+            for j in range(j0, j1 + 1):
+                ty = py + j * ph
+                for i in range(i0, i1 + 1):
+                    c.save()
+                    for name, args in ops:
+                        getattr(c, name)(*args)
+                    c.translate(px + i * pw, ty)
+                    c.clip_rect(0.0, 0.0, pw, ph)
+                    if content_obb:
+                        c.scale(bw, bh)
+                    tile.replay(c)
+                    c.restore()
+        finally:
+            c.restore()
+        return True
+
+    def _pattern_tile(self, pnode: SvgNode, alpha: float):
+        """The pattern's children lowered ONCE into a contract display list
+        (RecordingCanvas) and replayed per tile: every tile still issues the
+        children's canvas calls, the walk itself runs once.  Cached on the
+        document unless an animation drives a node inside the pattern."""
+        from ..record import RecordingCanvas
+        key = (id(pnode), alpha, self.tint)
+        cacheable = not self.anim or not _subtree_animated(pnode, self.anim)
+        cache = self.doc.tile_cache
+        if cacheable and key in cache:
+            return cache[key]
+        rec = RecordingCanvas(delegate=self.c)
+        sub = SvgRenderer(rec, self.doc)
+        sub.anim = self.anim
+        sub.tint = self.tint
+        sub._pattern_stack = self._pattern_stack + (id(pnode),)
+        pstyle = _inherit({"fill": "black", "stroke": "none"}, pnode)
+        for child in pnode.children:
+            sub.render(child, pstyle, alpha)
+        if cacheable:
+            cache[key] = rec
+        return rec
+
     # -- clip --------------------------------------------------------------
 
-    def _apply_clip(self, clip_ref: str) -> None:
+    def _apply_clip(self, clip_ref: str, element: SvgNode) -> None:
+        """Lower ``clip-path="url(#id)"`` to ``clip_path(commands, rule)``
+        ([CXC-SVG-CLIP-OPACITY]).  Called after the element's transform, so
+        the clip is expressed in the element's own user space.  A single
+        untransformed <rect> child MAY lower to clip_rect (spec table)."""
         cid = clip_ref
         if "url(" in clip_ref:
             cid = clip_ref[clip_ref.find("(") + 1:clip_ref.find(")")]
         cid = cid.strip().strip("'\"").lstrip("#")
         node = self.doc.ids.get(cid)
         if node is None or node.tag != "clipPath":
+            _warn_once(f"clip-path url #{cid} (not a clipPath; unclipped)")
             return
-        # collect the union bbox of the clip's child shapes (CONTRACT GAP:
-        # the contract has no path clip, so we clip to the bounding box)
-        boxes = []
-        rect_only = True
+        if "clip-path" in node.attrs:
+            _warn_once("clipPath inside a clipPath")
+        units = node.attrs.get("clipPathUnits", "userSpaceOnUse").strip()
+        obb = units == "objectBoundingBox"
+        shapes = [ch for ch in node.children
+                  if ch.tag in self._SHAPE_TAGS and not _is_hidden(
+                      _element_style(ch))]
         for ch in node.children:
-            cmds = self._shape_to_cmds(ch)
-            if ch.tag != "rect":
-                rect_only = False
-            if cmds:
-                boxes.append(_cmds_bbox(cmds))
-        if not boxes:
+            if "clip-path" in ch.attrs:
+                _warn_once("clipPath inside a clipPath")
+            if ch.tag not in self._SHAPE_TAGS and ch.tag not in (
+                    "title", "desc", "metadata") \
+                    and ch.tag not in ANIMATION_TAGS:
+                _warn_once(f"<clipPath> child <{ch.tag}>")
+        if (len(shapes) == 1 and shapes[0].tag == "rect" and not obb
+                and not shapes[0].attrs.get("transform")
+                and not shapes[0].attrs.get("rx")
+                and not shapes[0].attrs.get("ry")):
+            r = shapes[0].attrs
+            self.c.clip_rect(parse_length(r.get("x"), 0.0),
+                             parse_length(r.get("y"), 0.0),
+                             parse_length(r.get("width"), 0.0),
+                             parse_length(r.get("height"), 0.0))
             return
-        x0 = min(b[0] for b in boxes)
-        y0 = min(b[1] for b in boxes)
-        x1 = max(b[0] + b[2] for b in boxes)
-        y1 = max(b[1] + b[3] for b in boxes)
-        if not rect_only or len(boxes) > 1:
-            _warn_once("non-rect clip-path (approximated to bbox)")
-        self.c.clip_rect(x0, y0, x1 - x0, y1 - y0)
+        rule = FILL_NONZERO
+        contours: List[List[PathCommand]] = []
+        for i, ch in enumerate(shapes):
+            st = _element_style(ch)
+            if i == 0:
+                rule = _fill_rule(st.get("clip-rule"))
+            cmds = self._shape_to_cmds(ch)
+            t = ch.attrs.get("transform")
+            if t and cmds:
+                cmds = _cmds_through(parse_transform(t), cmds)
+            contours.extend(_split_contours(cmds))
+        if obb and contours:
+            x0, y0, x1, y1 = self._node_bounds(element)
+            m: Matrix = (x1 - x0, 0.0, 0.0, y1 - y0, x0, y0)
+            contours = [_cmds_through(m, c) for c in contours]
+        if rule == FILL_NONZERO:
+            contours = _normalize_winding(contours)
+        commands = [cmd for c in contours for cmd in c]
+        if rule == FILL_EVENODD:
+            self.c.clip_path(commands, FILL_EVENODD)
+        else:
+            self.c.clip_path(commands)
+
+    def _node_bounds(self, node: SvgNode, depth: int = 0
+                     ) -> Tuple[float, float, float, float]:
+        """(x0, y0, x1, y1) of *node*'s geometry in its OWN user space (its
+        own transform excluded) — the objectBoundingBox reference."""
+        if node.tag in self._SHAPE_TAGS:
+            cmds = self._shape_to_cmds(node)
+            if node.tag == "line":
+                a = node.attrs
+                cmds = [MoveTo(parse_length(a.get("x1"), 0.0),
+                               parse_length(a.get("y1"), 0.0)),
+                        LineTo(parse_length(a.get("x2"), 0.0),
+                               parse_length(a.get("y2"), 0.0))]
+            return _tight_bounds(cmds) if cmds else (0.0, 0.0, 0.0, 0.0)
+        kids = node.children
+        if node.tag == "use":
+            ref = self.doc.ids.get(node.attrs.get("href", "").lstrip("#"))
+            kids = [] if ref is None else (
+                ref.children if ref.tag in ("symbol", "svg") else [ref])
+        if depth > 32:
+            return (0.0, 0.0, 0.0, 0.0)
+        xs: List[float] = []
+        ys: List[float] = []
+        for ch in kids:
+            if ch.tag in ANIMATION_TAGS or ch.tag in (
+                    "defs", "clipPath", "pattern", "linearGradient",
+                    "radialGradient", "title", "desc", "metadata"):
+                continue
+            b = self._node_bounds(ch, depth + 1)
+            if b[2] <= b[0] and b[3] <= b[1]:
+                continue
+            t = ch.attrs.get("transform")
+            m = parse_transform(t) if t else MAT_IDENTITY
+            for x, y in ((b[0], b[1]), (b[2], b[1]), (b[2], b[3]),
+                         (b[0], b[3])):
+                px, py = mat_apply(m, x, y)
+                xs.append(px)
+                ys.append(py)
+        if not xs:
+            return (0.0, 0.0, 0.0, 0.0)
+        return (min(xs), min(ys), max(xs), max(ys))
 
     def _shape_to_cmds(self, node: SvgNode) -> List[PathCommand]:
         """Geometry-only conversion (no paint) — used by clip + use."""
@@ -786,6 +1052,11 @@ class SvgRenderer:
                 self._paint_path(_round_rect_cmds(x, y, w, h, radius),
                                  style, alpha)
                 return
+            if self._fill_is_pattern(style):
+                # a pattern fill is lowered over the shape's geometry
+                self._paint_path(_round_rect_cmds(x, y, w, h, radius),
+                                 style, alpha)
+                return
             fill = self._rect_fill_setup(style, alpha, x, y, w, h)
             if fill:
                 self.c.fill_round_rect(x, y, w, h, radius)
@@ -798,6 +1069,11 @@ class SvgRenderer:
                 LineTo(x, y + h), Close()]
         self._paint_path(cmds, style, alpha)
 
+    def _fill_is_pattern(self, style: Dict[str, str]) -> bool:
+        raw = style.get("fill")
+        return bool(raw) and raw.strip().lower().startswith("url(") and \
+            self._resolve_paint(raw, quiet=True)[0] == "pattern"
+
     def _rect_fill_setup(self, style, alpha, x, y, w, h) -> str:
         """Configure fill paint for a round-rect; returns 'color'|'grad'|''."""
         raw = style.get("fill")
@@ -807,19 +1083,22 @@ class SvgRenderer:
         if raw.lower() == "none":
             return ""
         if raw.lower().startswith("url("):
-            # reuse the gradient setup against the rect bbox
-            cmds = [MoveTo(x, y), LineTo(x + w, y), LineTo(x + w, y + h),
-                    LineTo(x, y + h), Close()]
-            gid = raw[raw.find("(") + 1:raw.find(")")].strip().strip("'\"#")
-            node = self._resolve_gradient(gid)
-            if node is None:
+            kind, val = self._resolve_paint(raw)
+            if kind == "none":
                 return ""
-            stops = self._gradient_stops(
-                node, self._alpha255(alpha, "fill-opacity", style) / 255.0)
-            if not stops:
-                return ""
-            self._setup_gradient_paint(node, cmds, stops, style)
-            return "grad"
+            if kind == "color":
+                raw = val
+            else:
+                # reuse the gradient setup against the rect bbox
+                cmds = [MoveTo(x, y), LineTo(x + w, y), LineTo(x + w, y + h),
+                        LineTo(x, y + h), Close()]
+                stops = self._gradient_stops(
+                    val, self._alpha255(alpha, "fill-opacity", style) / 255.0)
+                if not stops:
+                    return ""
+                if not self._setup_gradient_paint(val, cmds, stops, style):
+                    return ""
+                return "grad"
         col = self._ink(_parse_color(raw, self._current(style)))
         if col is None:
             return ""
@@ -829,8 +1108,14 @@ class SvgRenderer:
         self.c.set_fill_color(col[0], col[1], col[2], a)
         return "color"
 
-    def _setup_gradient_paint(self, node, cmds, stops, style):
-        """Set the gradient shader (shared by rect + generic path)."""
+    def _setup_gradient_paint(self, node, cmds, stops, style) -> bool:
+        """Set the gradient shader (shared by rect + generic path).  Returns
+        False when nothing should paint."""
+        if len(stops) == 1:
+            # SVG: a single stop paints its colour (a gradient needs two)
+            st = stops[0]
+            self.c.set_fill_color(st.r, st.g, st.b, st.a)
+            return True
         units = node.attrs.get("gradientUnits", "objectBoundingBox")
         bx, by, bw, bh = _cmds_bbox(cmds)
 
@@ -859,7 +1144,23 @@ class SvgRenderer:
                 rf = (float(rstr.rstrip("%")) / 100.0 if "%" in rstr
                       else float(rstr))
                 r = rf * math.hypot(bw, bh) / math.sqrt(2)
+            gt = node.attrs.get("gradientTransform")
+            if gt:
+                cx, cy, r = _radial_through(gt, cx, cy, r)
+            if r <= 0.0:
+                # SVG: a zero radius paints the colour of the last stop
+                last = stops[-1]
+                self.c.set_fill_color(last.r, last.g, last.b, last.a)
+                return True
+            spread = (node.attrs.get("spreadMethod") or "pad").strip()
+            if spread == "reflect":
+                _warn_once("radialGradient spreadMethod=reflect (as pad)")
+            elif spread == "repeat":
+                rep_ = _repeat_radial(cx, cy, r, stops, _tight_bounds(cmds))
+                if rep_ is not None:
+                    r, stops = rep_
             self.c.set_radial_gradient(cx, cy, r, stops)
+        return True
 
     def _reset_gradient_if(self, fill: str) -> None:
         if fill == "grad":
@@ -1200,6 +1501,318 @@ def _pts_through(transform: str,
 
 
 # ---------------------------------------------------------------------------
+# Fill rule, contours, bounds, pattern + radial-spread helpers
+# ---------------------------------------------------------------------------
+
+def _fill_rule(value: Optional[str]) -> str:
+    """SVG fill-rule / clip-rule -> contract rule (default nonzero; an
+    unknown value is SVG-invalid and falls back to the default)."""
+    if value is not None and value.strip().lower() == "evenodd":
+        return FILL_EVENODD
+    return FILL_NONZERO
+
+
+def _split_contours(cmds: List[PathCommand]) -> List[List[PathCommand]]:
+    """Split a command list into contours, each starting with a MoveTo."""
+    out: List[List[PathCommand]] = []
+    cur: List[PathCommand] = []
+    for cmd in cmds:
+        if isinstance(cmd, MoveTo) and cur:
+            out.append(cur)
+            cur = []
+        cur.append(cmd)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _arc_center(x1: float, y1: float, a: ArcTo):
+    """SVG endpoint -> center parameterisation (SVG 1.1 F.6.5).  Returns
+    (cx, cy, rx, ry, phi, theta1, dtheta) or None for a degenerate arc."""
+    rx, ry = abs(a.rx), abs(a.ry)
+    x2, y2 = a.x, a.y
+    if rx == 0.0 or ry == 0.0 or (x1 == x2 and y1 == y2):
+        return None
+    phi = math.radians(a.rotation)
+    cp, sp = math.cos(phi), math.sin(phi)
+    dx, dy = (x1 - x2) / 2.0, (y1 - y2) / 2.0
+    x1p, y1p = cp * dx + sp * dy, -sp * dx + cp * dy
+    lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+    if lam > 1.0:
+        s = math.sqrt(lam)
+        rx, ry = rx * s, ry * s
+    num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p
+    den = rx * rx * y1p * y1p + ry * ry * x1p * x1p
+    co = math.sqrt(max(0.0, num / den)) if den else 0.0
+    if a.large_arc == a.sweep:
+        co = -co
+    cxp, cyp = co * rx * y1p / ry, -co * ry * x1p / rx
+    cx = cp * cxp - sp * cyp + (x1 + x2) / 2.0
+    cy = sp * cxp + cp * cyp + (y1 + y2) / 2.0
+
+    def ang(ux, uy, vx, vy):
+        return math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+    t1 = ang(1.0, 0.0, (x1p - cxp) / rx, (y1p - cyp) / ry)
+    dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry,
+             (-x1p - cxp) / rx, (-y1p - cyp) / ry)
+    if not a.sweep and dt > 0:
+        dt -= 2 * math.pi
+    elif a.sweep and dt < 0:
+        dt += 2 * math.pi
+    return (cx, cy, rx, ry, phi, t1, dt)
+
+
+def _flatten(cmds: List[PathCommand], steps: int = 8
+             ) -> List[Tuple[float, float]]:
+    """Polyline approximation of a command list (for bounds/area only)."""
+    pts: List[Tuple[float, float]] = []
+    x = y = sx = sy = 0.0
+    for cmd in cmds:
+        if isinstance(cmd, MoveTo):
+            x, y = sx, sy = cmd.x, cmd.y
+            pts.append((x, y))
+        elif isinstance(cmd, LineTo):
+            x, y = cmd.x, cmd.y
+            pts.append((x, y))
+        elif isinstance(cmd, CurveTo):
+            for k in range(1, steps + 1):
+                t = k / steps
+                mt = 1.0 - t
+                pts.append((mt ** 3 * x + 3 * mt * mt * t * cmd.cp1x
+                            + 3 * mt * t * t * cmd.cp2x + t ** 3 * cmd.x,
+                            mt ** 3 * y + 3 * mt * mt * t * cmd.cp1y
+                            + 3 * mt * t * t * cmd.cp2y + t ** 3 * cmd.y))
+            x, y = cmd.x, cmd.y
+        elif isinstance(cmd, QuadTo):
+            for k in range(1, steps + 1):
+                t = k / steps
+                mt = 1.0 - t
+                pts.append((mt * mt * x + 2 * mt * t * cmd.x1 + t * t * cmd.x,
+                            mt * mt * y + 2 * mt * t * cmd.y1 + t * t * cmd.y))
+            x, y = cmd.x, cmd.y
+        elif isinstance(cmd, ArcTo):
+            c = _arc_center(x, y, cmd)
+            if c is not None:
+                cx, cy, rx, ry, phi, t1, dt = c
+                cp, sp = math.cos(phi), math.sin(phi)
+                n = max(steps, int(abs(dt) / (math.pi / 16)) + 1)
+                for k in range(1, n):
+                    th = t1 + dt * k / n
+                    ex, ey = rx * math.cos(th), ry * math.sin(th)
+                    pts.append((cx + cp * ex - sp * ey, cy + sp * ex + cp * ey))
+            x, y = cmd.x, cmd.y
+            pts.append((x, y))
+        elif isinstance(cmd, Close):
+            x, y = sx, sy
+    return pts
+
+
+def _tight_bounds(cmds: List[PathCommand]
+                  ) -> Tuple[float, float, float, float]:
+    """(x0, y0, x1, y1) of the drawn geometry: on-curve points plus the
+    curves' extrema (sampled), not their control polygon."""
+    pts = _flatten(cmds, steps=16)
+    if not pts:
+        return (0.0, 0.0, 0.0, 0.0)
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _signed_area(contour: List[PathCommand]) -> float:
+    pts = _flatten(contour)
+    a = 0.0
+    for i in range(len(pts)):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % len(pts)]
+        a += x0 * y1 - x1 * y0
+    return a / 2.0
+
+
+def _reverse_contour(contour: List[PathCommand]) -> List[PathCommand]:
+    """The same contour traversed backwards (MoveTo at the old end)."""
+    if not contour or not isinstance(contour[0], MoveTo):
+        return contour
+    closed = isinstance(contour[-1], Close)
+    body = [c for c in contour[1:] if not isinstance(c, Close)]
+    # start point of each segment
+    starts: List[Tuple[float, float]] = []
+    x, y = contour[0].x, contour[0].y
+    for c in body:
+        starts.append((x, y))
+        x, y = c.x, c.y
+    out: List[PathCommand] = [MoveTo(x, y)]
+    for c, (px, py) in zip(reversed(body), reversed(starts)):
+        if isinstance(c, LineTo):
+            out.append(LineTo(px, py))
+        elif isinstance(c, CurveTo):
+            out.append(CurveTo(c.cp2x, c.cp2y, c.cp1x, c.cp1y, px, py))
+        elif isinstance(c, QuadTo):
+            out.append(QuadTo(c.x1, c.y1, px, py))
+        elif isinstance(c, ArcTo):
+            out.append(ArcTo(c.rx, c.ry, c.rotation, c.large_arc,
+                             not c.sweep, px, py))
+        else:
+            out.append(LineTo(px, py))
+    if closed:
+        out.append(Close())
+    return out
+
+
+def _normalize_winding(contours: List[List[PathCommand]]
+                       ) -> List[List[PathCommand]]:
+    """Under nonzero, give every contour the same direction (positive
+    signed area) so overlapping clipPath children UNION rather than
+    cancel ([CXC-SVG-CLIP-OPACITY])."""
+    return [_reverse_contour(c) if _signed_area(c) < 0.0 else c
+            for c in contours]
+
+
+def _subtree_animated(node: SvgNode, anim: Dict) -> bool:
+    ids = {k[0] for k in anim}
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if id(n) in ids:
+            return True
+        stack.extend(n.children)
+    return False
+
+
+def _pattern_num(value: Optional[str], default: float) -> Optional[float]:
+    """A pattern length: absent -> default; a number or percentage ->
+    float (a percentage is a fraction); anything else -> None."""
+    if value is None:
+        return default
+    v = value.strip()
+    pct = v.endswith("%")
+    if pct:
+        v = v[:-1]
+    for unit in ("px",):
+        if v.endswith(unit):
+            v = v[:-len(unit)]
+    try:
+        f = float(v)
+    except ValueError:
+        return None
+    if not math.isfinite(f):
+        return None
+    return f / 100.0 if pct else f
+
+
+def _similarity(m: Matrix):
+    """Decompose *m* as translate(e, f) rotate(theta) scale(sx, sy) with no
+    skew.  Returns (e, f, theta, sx, sy) or None when the matrix skews."""
+    a, b, c, d, e, f = m
+    sx = math.hypot(a, b)
+    if sx == 0.0:
+        return None
+    cos, sin = a / sx, b / sx
+    sy = -sin * c + cos * d
+    skew = cos * c + sin * d
+    if abs(skew) > 1e-9 * max(1.0, abs(sx), abs(sy)):
+        return None
+    return (e, f, math.atan2(sin, cos), sx, sy)
+
+
+def _pattern_transform(value: Optional[str]):
+    """patternTransform -> (contract ops, matrix) ([CXC-SVG-PATTERN]).
+    translate / rotate / scale lower directly; matrix() only when it is
+    translate + rotate + scale with no skew.  skewX / skewY / a skewing
+    matrix: warn once, the whole transform is identity."""
+    import re
+    if not value:
+        return [], MAT_IDENTITY
+    ops: List[Tuple[str, tuple]] = []
+    for name, arg in re.findall(r"(\w+)\s*\(([^)]*)\)", value):
+        vals = _floats(arg)
+        if name == "translate":
+            ops.append(("translate", (vals[0] if vals else 0.0,
+                                      vals[1] if len(vals) > 1 else 0.0)))
+        elif name == "scale":
+            sx = vals[0] if vals else 1.0
+            ops.append(("scale", (sx, vals[1] if len(vals) > 1 else sx)))
+        elif name == "rotate":
+            ang = math.radians(vals[0] if vals else 0.0)
+            if len(vals) >= 3:
+                ops.append(("translate", (vals[1], vals[2])))
+                ops.append(("rotate", (ang,)))
+                ops.append(("translate", (-vals[1], -vals[2])))
+            else:
+                ops.append(("rotate", (ang,)))
+        elif name == "matrix" and len(vals) == 6:
+            sim = _similarity(tuple(vals))   # type: ignore[arg-type]
+            if sim is None:
+                _warn_once("<pattern> skewing patternTransform (identity)")
+                return [], MAT_IDENTITY
+            e, f, th, sx, sy = sim
+            ops.append(("translate", (e, f)))
+            if th:
+                ops.append(("rotate", (th,)))
+            if sx != 1.0 or sy != 1.0:
+                ops.append(("scale", (sx, sy)))
+        else:
+            _warn_once(f"<pattern> patternTransform {name} (identity)")
+            return [], MAT_IDENTITY
+    m = MAT_IDENTITY
+    for name, args in ops:
+        if name == "translate":
+            m = mat_mul(m, (1.0, 0.0, 0.0, 1.0, args[0], args[1]))
+        elif name == "scale":
+            m = mat_mul(m, (args[0], 0.0, 0.0, args[1], 0.0, 0.0))
+        else:
+            co, si = math.cos(args[0]), math.sin(args[0])
+            m = mat_mul(m, (co, si, -si, co, 0.0, 0.0))
+    return ops, m
+
+
+def _radial_through(transform: str, cx: float, cy: float, r: float
+                    ) -> Tuple[float, float, float]:
+    """Apply a radial gradientTransform: the centre maps exactly; the
+    radius scales by the transform's scale.  Exact for translate / rotate /
+    uniform scale; a non-uniform or skewing transform cannot be expressed
+    by the contract's circular gradient and is approximated (warn once)."""
+    m = parse_transform(transform)
+    ncx, ncy = mat_apply(m, cx, cy)
+    sim = _similarity(m)
+    if sim is not None and abs(abs(sim[3]) - abs(sim[4])) <= \
+            1e-9 * max(1.0, abs(sim[3])):
+        return ncx, ncy, r * abs(sim[3])
+    _warn_once("non-uniform radial gradientTransform (approximated)")
+    a, b, c, d, _e, _f = m
+    return ncx, ncy, r * math.sqrt(abs(a * d - b * c))
+
+
+_MAX_SPREAD_REPEATS = 256
+
+
+def _repeat_radial(cx: float, cy: float, r: float,
+                   stops: List[GradientStop],
+                   bounds: Tuple[float, float, float, float]):
+    """spreadMethod="repeat" ([CXC-SVG-RADIAL-SPREAD]): the stop list is
+    repeated k = ceil(R / r) times, R being the distance from the centre to
+    the farthest corner of the filled element's bounding box; repetition m
+    has offsets (m + offset) / k, so each period restarts at the first stop
+    (a hard edge at every period boundary).  The gradient radius is k * r,
+    so every period is exactly r wide and the last one reaches past R.
+    Returns (radius, stops) or None for pad (k above the cap: warn once)."""
+    x0, y0, x1, y1 = bounds
+    R = max(math.hypot(x - cx, y - cy)
+            for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
+    k = max(1, math.ceil(R / r))
+    if k > _MAX_SPREAD_REPEATS:
+        _warn_once(f"radial spreadMethod=repeat above {_MAX_SPREAD_REPEATS} "
+                   "periods (as pad)")
+        return None
+    out: List[GradientStop] = []
+    for m in range(k):
+        for s in stops:
+            out.append(GradientStop(offset=(m + s.offset) / k, r=s.r, g=s.g,
+                                    b=s.b, a=s.a))
+    return k * r, out
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -1207,8 +1820,15 @@ def render_svg(canvas: Canvas, doc: SvgDocument, rect: Rect,
                fit: str = "contain",
                base_fill: Optional[str] = None,
                default_font_family: Optional[str] = None,
-               tint: Optional[Tuple[int, int, int]] = None) -> None:
+               tint: Optional[Tuple[int, int, int]] = None,
+               time: Optional[float] = None,
+               values: Optional[Dict] = None) -> None:
     """Render *doc* into *rect* through the Canvas contract.
+
+    ``time`` (document time T, seconds) renders the SMIL animation frame at
+    T ([CXC-SVG-SMIL-EVAL]); ``values`` passes an evaluation the caller
+    already made (``smil.evaluate(doc.animations, T)``, the svg widget's
+    redraw test).  Neither given: the static document (T-independent).
 
     fit: contain (default, letterboxed) | cover | stretch — mirrors the
     Lottie/Image fit modes and honours viewBox aspect ratio.  Pure
@@ -1257,6 +1877,10 @@ def render_svg(canvas: Canvas, doc: SvgDocument, rect: Rect,
             canvas.translate(-vb_x, -vb_y)
         renderer = SvgRenderer(canvas, doc)
         renderer.tint = tint
+        if values is None and time is not None and doc.animations:
+            values = evaluate(doc.animations, time)
+        if values:
+            renderer.anim = values
         base_style = {"fill": "black", "stroke": "none"}
         if base_fill:
             base_style["fill"] = base_fill

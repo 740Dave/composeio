@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <cstdio>
 
 /* ----- Value types ------------------------------------------------ */
 
@@ -78,6 +79,19 @@ struct PathCommand {
     }
 };
 
+/* Fill rule for fill_path / clip_path ([CXC-R-DRAW-FILL-RULE]; Python
+ * ABC parity: the strings "nonzero" / "evenodd"). */
+enum class FillRule : uint8_t { NonZero, EvenOdd };
+
+/* One-time contract warning ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]: a missing
+ * primitive degrades and warns ONCE per process; it never aborts the
+ * frame).  `flag` is the caller's static once-latch. */
+inline void cxc_warn_once(bool& flag, const char* msg) {
+    if (flag) return;
+    flag = true;
+    std::printf("[CXC-R-DRAW] %s\n", msg);
+}
+
 /* ----- Abstract Canvas interface ---------------------------------- */
 
 class Canvas {
@@ -111,6 +125,21 @@ public:
      * fill_path uses even-odd winding across subpaths. */
     virtual void draw_path(const PathCommand* cmds, int count) = 0;
     virtual void fill_path(const PathCommand* cmds, int count) = 0;
+
+    /* fill_path with a fill rule ([CXC-R-DRAW-FILL-RULE]).  The DEFAULT is
+     * the DECLARED DEGRADATION of [CXC-R-DRAW-PRIMITIVES-ENVELOPE]: fill
+     * with the backend's native rule (native_fill_rule(); the CYD and
+     * Qualia scanline fillers are even-odd only, so on those tiers a
+     * NONZERO request is the one that degrades), warning once when the
+     * requested rule differs from the native one.  A backend that
+     * implements both rules overrides this. */
+    virtual FillRule native_fill_rule() const { return FillRule::EvenOdd; }
+    virtual void fill_path(const PathCommand* cmds, int count, FillRule rule) {
+        static bool warned = false;
+        if (rule != native_fill_rule())
+            cxc_warn_once(warned, "fill_path rule ignored (native rule used)");
+        fill_path(cmds, count);
+    }
 
     /* -- Style State ----------------------------------------------- */
 
@@ -163,6 +192,54 @@ public:
      * completion precedent as decode_image / the transform ops. */
     virtual void clip_round_rect(float x, float y, float w, float h,
                                  float radius) { (void)radius; clip_rect(x, y, w, h); }
+
+    /* Clip to an arbitrary path ([CXC-R-DRAW-CLIP-PATH]).  The DEFAULT is
+     * the DECLARED DEGRADATION: clip_rect to the path's bounding box
+     * (control points included), warning once.  An EMPTY command list is
+     * an EMPTY clip (nothing draws until restore()), never "no clip". */
+    virtual void clip_path(const PathCommand* cmds, int count,
+                           FillRule rule = FillRule::NonZero) {
+        static bool warned = false;
+        (void)rule;
+        cxc_warn_once(warned, "clip_path degraded to its bounding box");
+        bool any = false;
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        for (int i = 0; i < count; i++) {
+            const PathCommand& c = cmds[i];
+            if (c.op == PathCommand::Op::Close) continue;
+            float px[3] = {c.x, c.cx1, c.cx2};
+            float py[3] = {c.y, c.cy1, c.cy2};
+            int np = c.op == PathCommand::Op::Cubic ? 3
+                   : c.op == PathCommand::Op::Quad ? 2 : 1;
+            for (int k = 0; k < np; k++) {
+                if (!any) { x0 = x1 = px[k]; y0 = y1 = py[k]; any = true; }
+                if (px[k] < x0) x0 = px[k];
+                if (px[k] > x1) x1 = px[k];
+                if (py[k] < y0) y0 = py[k];
+                if (py[k] > y1) y1 = py[k];
+            }
+        }
+        if (!any || x1 <= x0 || y1 <= y0) { clip_rect(0, 0, 0, 0); return; }
+        clip_rect(x0, y0, x1 - x0, y1 - y0);
+    }
+
+    /* Group opacity ([CXC-R-DRAW-SAVE-LAYER]): push state and composite
+     * everything until the matching restore() as ONE unit at `alpha`.
+     * The DEFAULT is the DECLARED DEGRADATION: save() then multiply alpha
+     * into the opacity of every subsequent paint (per-paint alpha; the
+     * save stack restores it), warning once.  Overlapping children then
+     * bleed during a fade.  get_opacity() lets nested degraded layers
+     * multiply; a backend whose state carries opacity overrides it. */
+    virtual float get_opacity() const { return 1.0f; }
+    virtual void save_layer(float alpha) {
+        static bool warned = false;
+        cxc_warn_once(warned, "save_layer degraded to per-paint alpha");
+        if (!(alpha >= 0.0f)) alpha = (alpha < 0.0f) ? 0.0f : 1.0f; /* NaN -> 1 */
+        if (alpha > 1.0f) alpha = 1.0f;
+        float base = get_opacity();
+        save();
+        if (alpha < 1.0f) set_opacity(base * alpha);
+    }
 
     /* -- Text ------------------------------------------------------ */
 

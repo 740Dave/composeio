@@ -23,15 +23,23 @@ Supported subset ([CXC-SVG-C2] element coverage):
   paint      fill, stroke, stroke-width, opacity, fill-opacity,
              stroke-opacity, currentColor, named + #hex + rgb() colors
   gradients  linearGradient, radialGradient (objectBoundingBox +
-             userSpaceOnUse units, stops, href stop inheritance)
-  clip       clipPath (bbox approximation — CONTRACT GAP, see renderer)
+             userSpaceOnUse units, stops, href stop inheritance,
+             radial spreadMethod="repeat")
+  patterns   <pattern> paint servers (tiles lowered to the contract)
+  clip       clipPath -> clip_path (arbitrary path, clip-rule)
+  fill-rule  nonzero / evenodd -> fill_path(commands, rule)
+  opacity    group opacity -> save_layer (offscreen group)
+  animation  the SMIL subset (smil.py): <animate> on opacity / fill,
+             <animateTransform> translate / scale, evaluated as a pure
+             function of document time T
   text       set_font + draw_text (x/y, font-size/family/weight,
              text-anchor); flattened tspans
   image      <image> data:/file: hrefs via decode_image/load_image
 
-Deferred / degraded (warn once, never crash): fill-rule=evenodd,
-sheared matrix()/skew, non-rect path clips, per-tspan repositioning,
-CSS <style> selectors, filters/masks/patterns, animation (SMIL).
+Deferred / degraded (warn once, never crash): per-tspan repositioning,
+CSS <style> selectors, filters, masks, SMIL outside the subset.  A
+backend without a real path clip / layer / fill rule degrades as the
+contract declares ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]).
 
 RENDERER identifies the active implementation ("canvas-contract"); if a
 backend gains a native SVG DOM later, swap behind render_svg()/
@@ -42,9 +50,11 @@ from .model import (SvgDocument, SvgError, mat_apply, mat_mul,
                     parse_transform, serialize_svg_group)
 from .canvas_renderer import render_element, render_svg
 from .path_data import parse_path
+from .smil import evaluate
 
 RENDERER = "canvas-contract"
 
 __all__ = ["SvgDocument", "SvgError", "render_svg", "render_element",
+           "evaluate",
            "parse_path", "RENDERER", "parse_transform", "mat_mul", "mat_apply",
            "serialize_svg_group"]

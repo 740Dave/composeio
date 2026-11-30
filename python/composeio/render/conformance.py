@@ -46,7 +46,11 @@ SCENE_W, SCENE_H = 320, 240
 # Capability tags a backend may lack (mirrors the CYD subset gap list)
 CAP_FULL = {"fill_arc", "paths", "transforms", "draw_image", "opacity",
             "round_rect", "gradients", "shadow", "clip_round_rect",
-            "vector_text"}
+            "vector_text", "fill_rule", "clip_path", "save_layer"}
+# fill_rule / clip_path / save_layer ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]):
+# only Skia implements them; every other backend DECLARES the degradation
+# (native fill rule, bounding-box clip, per-paint alpha), so their scenes
+# SKIP there until the backend implements the primitive and passes.
 # What the CYD ESP32Canvas implements today (see cyd/include/canvas.h).
 # vector_text = rasterizing the bundled Plex TTFs directly; the CYD
 # renders text from the pre-baked Plex atlas instead ([CXC-R-DRAW-FONT]).
@@ -269,6 +273,159 @@ scene_text_native._requires = {"vector_text"}
 
 
 # ---------------------------------------------------------------------------
+# Fill rule, path clip and group opacity ([CXC-R-DRAW-PRIMITIVES-EVIDENCE])
+# Each scene is built from the test cases on its primitive's node and has a
+# NEGATIVE control (the declared degradation) that must differ from it.
+# Fills only, so the goldens are bit-exact across Skia builds.
+# ---------------------------------------------------------------------------
+
+def _square(x0: float, y0: float, x1: float, y1: float) -> list:
+    """A closed square contour, clockwise in screen space."""
+    return [MoveTo(x0, y0), LineTo(x1, y0), LineTo(x1, y1), LineTo(x0, y1),
+            Close()]
+
+
+def _circle_contour(cx: float, cy: float, r: float, n: int = 48) -> list:
+    """A closed polygonal circle, wound the same way as _square."""
+    cmds = [MoveTo(cx + r, cy)]
+    for i in range(1, n):
+        a = 2 * math.pi * i / n
+        cmds.append(LineTo(cx + r * math.cos(a), cy + r * math.sin(a)))
+    cmds.append(Close())
+    return cmds
+
+
+def ring_path(cx: float, cy: float, r_out: float, r_in: float) -> list:
+    """Two concentric closed contours wound in the SAME direction."""
+    return _circle_contour(cx, cy, r_out) + _circle_contour(cx, cy, r_in)
+
+
+def star_path(cx: float, cy: float, r_out: float, r_in: float,
+              points: int = 5) -> list:
+    cmds = []
+    for i in range(points * 2):
+        r = r_out if i % 2 == 0 else r_in
+        a = -math.pi / 2 + math.pi * i / points
+        x, y = cx + r * math.cos(a), cy + r * math.sin(a)
+        cmds.append(MoveTo(x, y) if i == 0 else LineTo(x, y))
+    cmds.append(Close())
+    return cmds
+
+
+def scene_fill_rule(c: Canvas) -> None:
+    """[CXC-R-DRAW-FILL-RULE] test: the same ring under evenodd (hollow),
+    nonzero (disc) and no rule (disc)."""
+    _bg(c)
+    ring = ring_path(0, 0, 45, 22)
+    for x, rule in ((60, "evenodd"), (160, "nonzero"), (260, None)):
+        c.save()
+        c.translate(x, 120)
+        c.set_fill_color(0x26, 0xA6, 0x9A)
+        if rule is None:
+            c.fill_path(ring)
+        else:
+            c.fill_path(ring, rule)
+        c.restore()
+
+
+def scene_clip_path(c: Canvas) -> None:
+    """[CXC-R-DRAW-CLIP-PATH] test: a star clip over a filled rectangle; a
+    nested second clip leaves only the intersection; after restore() the
+    full rectangle draws again."""
+    _bg(c)
+    c.save()
+    c.clip_path(star_path(80, 120, 70, 28))
+    c.set_fill_color(0xFF, 0xA7, 0x26)
+    c.fill_rect(0, 0, 160, 240)
+    c.restore()
+    c.save()
+    c.clip_path(star_path(240, 100, 70, 28))
+    c.clip_path(_circle_contour(240, 150, 55), "evenodd")
+    c.set_fill_color(0x42, 0xA5, 0xF5)
+    c.fill_rect(160, 0, 160, 240)
+    c.restore()
+    c.set_fill_color(0xEF, 0x53, 0x50)
+    c.fill_rect(150, 215, 20, 20)                 # unclipped after restore
+
+
+def scene_save_layer(c: Canvas) -> None:
+    """[CXC-R-DRAW-SAVE-LAYER] test: two overlapping opaque rectangles of
+    different colours inside save_layer(0.5): the lower one is NOT visible
+    through the upper one in the overlap.  A nested layer multiplies."""
+    _bg(c)
+    c.save_layer(0.5)
+    c.set_fill_color(0x26, 0xA6, 0x9A)
+    c.fill_rect(30, 40, 120, 100)
+    c.set_fill_color(0xFF, 0xA7, 0x26)
+    c.fill_rect(90, 90, 120, 100)
+    c.restore()
+    c.save_layer(0.5)
+    c.set_fill_color(0xEF, 0x53, 0x50)
+    c.fill_rect(220, 30, 80, 80)
+    c.save_layer(0.5)
+    c.set_fill_color(0x42, 0xA5, 0xF5)
+    c.fill_rect(240, 130, 60, 80)
+    c.restore()
+    c.restore()
+
+
+def scene_fill_rule_degraded(c: Canvas) -> None:
+    """Negative control: every ring filled nonzero (the degradation)."""
+    _bg(c)
+    ring = ring_path(0, 0, 45, 22)
+    for x in (60, 160, 260):
+        c.save()
+        c.translate(x, 120)
+        c.set_fill_color(0x26, 0xA6, 0x9A)
+        c.fill_path(ring)
+        c.restore()
+
+
+def scene_clip_path_degraded(c: Canvas) -> None:
+    """Negative control: each path clip replaced by its bounding box."""
+    from .canvas import path_bounds
+    _bg(c)
+
+    def bbox_clip(cmds):
+        x0, y0, x1, y1 = path_bounds(cmds)
+        c.clip_rect(x0, y0, x1 - x0, y1 - y0)
+    c.save()
+    bbox_clip(star_path(80, 120, 70, 28))
+    c.set_fill_color(0xFF, 0xA7, 0x26)
+    c.fill_rect(0, 0, 160, 240)
+    c.restore()
+    c.save()
+    bbox_clip(star_path(240, 100, 70, 28))
+    bbox_clip(_circle_contour(240, 150, 55))
+    c.set_fill_color(0x42, 0xA5, 0xF5)
+    c.fill_rect(160, 0, 160, 240)
+    c.restore()
+    c.set_fill_color(0xEF, 0x53, 0x50)
+    c.fill_rect(150, 215, 20, 20)
+
+
+def scene_save_layer_degraded(c: Canvas) -> None:
+    """Negative control: per-paint alpha instead of a layer."""
+    _bg(c)
+    c.set_fill_color(0x26, 0xA6, 0x9A, 128)
+    c.fill_rect(30, 40, 120, 100)
+    c.set_fill_color(0xFF, 0xA7, 0x26, 128)
+    c.fill_rect(90, 90, 120, 100)
+    c.set_fill_color(0xEF, 0x53, 0x50, 128)
+    c.fill_rect(220, 30, 80, 80)
+    c.set_fill_color(0x42, 0xA5, 0xF5, 64)
+    c.fill_rect(240, 130, 60, 80)
+
+
+#: golden scene -> its degraded negative control
+NEGATIVE_CONTROLS = {
+    "fill_rule": scene_fill_rule_degraded,
+    "clip_path": scene_clip_path_degraded,
+    "save_layer": scene_save_layer_degraded,
+}
+
+
+# ---------------------------------------------------------------------------
 # SVG scenes ([SPEC:CXC-SVG] [CXC-SVG-C1]/[CXC-SVG-C7]) — an SVG document
 # rendered THROUGH the contract (render/svg decomposes it to primitives),
 # so the same golden-verified pixels appear on every backend that has the
@@ -347,6 +504,9 @@ SCENES: List[Scene] = [
     Scene("transform_clip", scene_transform_clip, frozenset({"transforms"})),
     Scene("text", scene_text),
     Scene("text_native", scene_text_native, frozenset({"vector_text"})),
+    Scene("fill_rule", scene_fill_rule, frozenset({"paths", "fill_rule"})),
+    Scene("clip_path", scene_clip_path, frozenset({"paths", "clip_path"})),
+    Scene("save_layer", scene_save_layer, frozenset({"save_layer"})),
     Scene("svg_simple", scene_svg_simple),
     Scene("svg_complex", scene_svg_complex,
           frozenset({"paths", "transforms", "gradients", "opacity"})),

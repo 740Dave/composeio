@@ -134,6 +134,38 @@ async function main() {
     assert(clip.querySelector('[data-prim="fill_rect"]'), "drawn element is inside the clip box");
   });
 
+  await test("Declared degradations: path clip -> bbox clip_rect, save_layer -> per-paint alpha, fill rule -> native, each warned once", () => {
+    const doc = new Document();
+    const c = new DomCanvas({ document: doc, parent: doc.body });
+    c.create_surface(100, 100);
+    const warned = [];
+    const prev = console.warn; console.warn = (m) => warned.push(String(m));
+    try {
+      c.save();
+      c.clip_path([["M", 10, 20], ["L", 60, 20], ["L", 35, 70], ["Z"]], "nonzero");
+      const clip = c.root.querySelector('[data-prim="clip_rect"]');
+      assert(clip, "path clip realized as a clip_rect box");
+      eq(clip.style.width, "50px"); eq(clip.style.height, "50px");
+      c.restore();
+      c.save(); c.clip_path([], "nonzero"); c.restore();
+      c.save_layer(0.5);
+      c.set_fill_color(255, 0, 0, 255); c.fill_rect(0, 0, 10, 10);
+      c.save_layer(0.5); c.fill_rect(0, 0, 10, 10); c.restore();
+      c.restore();
+      const fills = c.root.querySelectorAll('[data-prim="fill_rect"]');
+      eq(fills[0].style.opacity, "0.5", "group alpha applied per paint");
+      eq(fills[1].style.opacity, "0.25", "nested degraded layers multiply");
+      c.fill_rect(0, 0, 10, 10);
+      assert(!c.root.querySelectorAll('[data-prim="fill_rect"]')[2].style.opacity, "restore pops the layer alpha");
+      c.fill_path([["M", 0, 0], ["L", 10, 0], ["L", 10, 10], ["Z"]], "evenodd");
+      c.fill_path([["M", 0, 0], ["L", 10, 0], ["L", 10, 10], ["Z"]], "evenodd");
+      assert(c.root.querySelector('[data-prim="fill_path"]'), "evenodd path still fills (native rule)");
+    } finally { console.warn = prev; }
+    eq(warned.filter((m) => /clip_path/.test(m)).length, 1, "clip_path warned once");
+    eq(warned.filter((m) => /save_layer/.test(m)).length, 1, "save_layer warned once");
+    eq(warned.filter((m) => /rule/.test(m)).length, 1, "fill rule warned once");
+  });
+
   await test("V5 measure_text: headless fallback flags approximate (glass covers real)", () => {
     const doc = new Document();
     const c = new DomCanvas({ document: doc, parent: doc.body });

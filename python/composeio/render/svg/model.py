@@ -149,6 +149,21 @@ class SvgDocument:
     viewbox: Tuple[float, float, float, float]
     preserve_aspect_ratio: str
     ids: Dict[str, SvgNode] = field(default_factory=dict)
+    # [CXC-SVG-SMIL] the validated animation list, parsed ONCE with the
+    # tree (render/svg/smil.py); empty for a static document.
+    animations: list = field(default_factory=list, compare=False)
+    # features warned once for THIS document ([CXC-SVG-SMIL-UNSUPPORTED])
+    smil_warnings: list = field(default_factory=list, compare=False)
+    # per-document cache of recorded pattern tiles (render/svg pattern
+    # lowering); content-derived, so it never changes the drawn output
+    tile_cache: dict = field(default_factory=dict, compare=False, repr=False)
+
+    @property
+    def animates(self) -> bool:
+        """True iff at least one animation survived validation — the
+        switch that makes the svg widget clock-driven
+        ([CXC-SVG-SMIL] document-has-animation)."""
+        return bool(self.animations)
 
     # -- viewport ----------------------------------------------------------
 
@@ -214,8 +229,13 @@ class SvgDocument:
         par = (root.attrs.get("preserveAspectRatio")
                or root.attrs.get("preserveaspectratio")
                or "xMidYMid meet")
+        from .smil import SmilWarnings, parse_animations
+        warnings = SmilWarnings()
+        animations = parse_animations(root, ids, warnings)
         return cls(root=root, width=width, height=height, viewbox=viewbox,
-                   preserve_aspect_ratio=par.strip(), ids=ids)
+                   preserve_aspect_ratio=par.strip(), ids=ids,
+                   animations=animations,
+                   smil_warnings=warnings.features)
 
     # -- resolved element geometry ([CXC-SVG] id -> viewBox-space lookup) ----
 
