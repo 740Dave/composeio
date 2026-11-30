@@ -78,7 +78,7 @@ def _draw_text(w):
 # =============================================================================
 
 STATUS_KEYS = {"ts", "reachable", "fresh", "corpus_count", "total_nodes",
-               "total_edges", "last_refresh", "corpora"}
+               "total_edges", "last_refresh", "index_built_at", "corpora"}
 
 
 def test_status_source_selftest_passes():

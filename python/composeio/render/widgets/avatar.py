@@ -212,9 +212,13 @@ class AvatarWidget(Widget):
             if changed:
                 self.request_redraw()
             return False
-        self._halo_scale, self._halo_op = ct.breathe(now)
+        # The breathe is sampled on the ambient grid (~15 fps); the blink stays
+        # on the true clock because its window is only ~64 ms. Repaint only
+        # when what is drawn actually changed.
+        before = (self._halo_scale, self._halo_op, self._blink)
+        self._halo_scale, self._halo_op = ct.breathe(ct.ambient_now(now))
         self._blink = ct.blink_scale(now)
-        return True
+        return (self._halo_scale, self._halo_op, self._blink) != before
 
     # -- rendering -------------------------------------------------------------
 

@@ -62,7 +62,7 @@ sys.path.insert(0, str(_REPO / "python"))  # composeio (+ decision_ops._enginepa
 _RAIL_SRC = _REPO / "compose_projects" / "intelligence" / "tools" / "lts_engine_status.py"
 
 _KEYS = {"ts", "reachable", "fresh", "corpus_count", "total_nodes",
-         "total_edges", "last_refresh", "corpora"}
+         "total_edges", "last_refresh", "index_built_at", "corpora"}
 
 
 def _load_rail():

@@ -168,8 +168,10 @@ class LinkHealthWidget(CircleWidget):
 
     def on_clock_tick(self, now: float) -> bool:
         """Evaluate health, publish it on change, and drive the dot's own
-        colour + beat.  Returns True when the dot needs a repaint this frame
-        (an engaged beat frame, or the frame health flipped)."""
+        colour + beat.  Returns True when the dot needs a repaint this frame:
+        health flipped, or the engaged beat moved the dot's opacity or colour
+        (the beat is sampled at ``ct.AMBIENT_FPS``, so most 60 fps frames
+        return False)."""
         state = self.compute_state(time.monotonic(), self._connected())
 
         if state != self._published_state:
@@ -187,8 +189,11 @@ class LinkHealthWidget(CircleWidget):
             if ct.reduced_motion(self._ctx):
                 self.opacity = 1.0
                 return changed                 # rest frame; repaint only on flip
-            self.opacity = ct.pulse(now, ct.BEAT_PERIOD, ct.BEAT_LOW)
-            return True                        # beating -> repaint every frame
+            # beating: sampled on the ambient grid (~15 fps), so repaint only
+            # on the frames where the dot's opacity actually moved.
+            before = (self.opacity, self.fill_color)
+            self.opacity = ct.pulse(ct.ambient_now(now), ct.BEAT_PERIOD, ct.BEAT_LOW)
+            return changed or (self.opacity, self.fill_color) != before
 
         # Offline: NOT beating, held at full opacity, warm/crit colour.
         self.fill_color = t.crit if state == CHANNEL_OFFLINE else t.warn

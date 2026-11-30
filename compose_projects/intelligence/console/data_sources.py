@@ -724,7 +724,7 @@ def build_console_sources(
     sources.append(_src("beepout_viewer_launcher", beepout_viewer_launcher.main,
                         ["--mqtt", mqtt_url]))
     sources.append(_src("lts_engine_status", lts_engine_status.main,
-                        ["--mqtt", mqtt_url, "--interval", "10"]))
+                        ["--mqtt", mqtt_url, "--interval", "60"]))
     # config_persister — the DURABLE write-back for the Configuration tab's global
     # settings (retention · heartbeat cadence). Subscribes the config namespaces and
     # folds edits into the meta-object; re-seeds persisted values so a late-joining

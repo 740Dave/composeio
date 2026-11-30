@@ -28,7 +28,15 @@ root + a retired ``MagmaTools`` import) is exactly how this rail was born
 permanently "unreachable".  Any probe failure still degrades to the
 reachable:false payload rather than taking the source thread down.
 
-Run:  python3 lts_engine_status.py --mqtt mqtt://mqtt-broker.local:1883 --interval 10
+COST: building the store parses every served corpus (tens of thousands of nodes,
+seconds of CPU). The probe therefore builds it ONCE and reuses it until a TTL
+(``--store-ttl``, default 300 s) has passed; each tick only re-reads the per-corpus
+``stats`` and ``freshness``. ``freshness`` re-hashes the corpus files on disk at
+read time, so an edit made after the build shows as ``fresh:false`` on the next
+tick rather than being hidden; the node/edge counts are as of the build, and the
+payload's ``index_built_at`` says when that was.
+
+Run:  python3 lts_engine_status.py --mqtt mqtt://mqtt-broker.local:1883 --interval 60
       python3 lts_engine_status.py --once        # print one status, no bus
       python3 lts_engine_status.py --selftest
 """
@@ -59,6 +67,10 @@ SRC = "lts_engine_status"
 #: the label the singleton, the log lines and the self-created bus share.
 LABEL = "lts-engine-status"
 DEFAULT_INTERVAL = 10.0
+#: seconds a built store is reused before the probe rebuilds it. The build is the
+#: expensive step (a full parse of every served corpus); reads off a built store
+#: are cheap and freshness is re-checked against the files on every read.
+DEFAULT_STORE_TTL = 300.0
 # Empty => resolve the engine via the SHARED seat decision_ops uses (env
 # FACTLATTICE_ENGINE_ROOT, default ~/factlattice-internal-dev); an explicit
 # --factlattice still overrides.  The old FACTLATTICE_ROOT / ~/factlattice default
@@ -80,12 +92,14 @@ def _iso(ts: Optional[float] = None) -> str:
 
 
 def build_status(corpora: List[Dict[str, Any]],
-                 ts: Optional[str] = None) -> Dict[str, Any]:
+                 ts: Optional[str] = None,
+                 index_built_at: Optional[str] = None) -> Dict[str, Any]:
     """Assemble the REACHABLE status payload from a list of per-corpus dicts
     (each ``{corpus, fresh, nodes, edges, last_refresh}``).  Totals are the
     sum over corpora; the aggregate ``fresh`` is the AND of every corpus's
     freshness (true iff EVERY corpus is fresh).  ``last_refresh`` is the most
-    recent per-corpus refresh.  Every key of the [CXC-DVL-STATUS-SOURCE] shape
+    recent per-corpus refresh.  ``index_built_at`` is when the engine store the
+    counts were read from was built (None when unknown).  Every key of the [CXC-DVL-STATUS-SOURCE] shape
     is present and JSON-serializable."""
     ts = ts or _iso()
     items: List[Dict[str, Any]] = []
@@ -114,6 +128,7 @@ def build_status(corpora: List[Dict[str, Any]],
         "total_nodes": total_nodes,
         "total_edges": total_edges,
         "last_refresh": last_refresh,
+        "index_built_at": index_built_at,
         "corpora": items,
     }
 
@@ -130,6 +145,7 @@ def unreachable_status(ts: Optional[str] = None) -> Dict[str, Any]:
         "total_nodes": 0,
         "total_edges": 0,
         "last_refresh": None,
+        "index_built_at": None,
         "corpora": [],
     }
 
@@ -166,13 +182,30 @@ class FactlatticeProbe:
 
     ``corpora`` empty/None => the engine's OWN served set (``store.corpus_ids()``),
     so the rail reports whatever the engine actually serves rather than a
-    hardcoded guess; a non-empty ``corpora`` narrows to that subset."""
+    hardcoded guess; a non-empty ``corpora`` narrows to that subset.
 
-    def __init__(self, factlattice_root: str, corpora: Optional[List[str]]) -> None:
+    STORE CACHE: the built store is kept and reused until ``store_ttl`` seconds
+    (on ``clock``, monotonic by default) have passed since it was built; only then
+    is it rebuilt. A failed build caches nothing, so the next call retries.
+    ``index_built_at`` is the wall-clock ISO time of the build in use (None before
+    the first successful build)."""
+
+    def __init__(self, factlattice_root: str, corpora: Optional[List[str]],
+                 store_ttl: float = DEFAULT_STORE_TTL,
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self.root = factlattice_root
         self.corpora = corpora
+        self.store_ttl = float(store_ttl)
+        self._clock = clock
+        self._store: Any = None
+        self._built_mono: Optional[float] = None
+        self.index_built_at: Optional[str] = None
 
-    def __call__(self) -> List[Dict[str, Any]]:
+    def _get_store(self) -> Any:
+        now = self._clock()
+        if (self._store is not None and self._built_mono is not None
+                and now - self._built_mono < self.store_ttl):
+            return self._store
         _seat_engine(self.root)
         # Lazy import: an absent engine is a query-time failure (=> reachable:false),
         # not an import-time crash of the source module.
@@ -185,6 +218,11 @@ class FactlatticeProbe:
         # deployment-served set with the corpora derivable from the repo root alone.
         from composeio.decision_ops._corpusseat import build_engine_store  # noqa: E402
         store = build_engine_store(self.root)
+        self._store, self._built_mono, self.index_built_at = store, now, _iso()
+        return store
+
+    def __call__(self) -> List[Dict[str, Any]]:
+        store = self._get_store()
         ids = list(self.corpora) if self.corpora else list(store.corpus_ids())
         out: List[Dict[str, Any]] = []
         for corpus in ids:
@@ -242,7 +280,8 @@ def sample(probe: Callable[[], List[Dict[str, Any]]]) -> Dict[str, Any]:
     raises — a bad read never kills the source thread ([CXC-DVL-STATUS-SOURCE])."""
     try:
         corpora = probe()
-        return build_status(corpora)
+        return build_status(corpora,
+                            index_built_at=getattr(probe, "index_built_at", None))
     except Exception as exc:                # noqa: BLE001 — isolation boundary
         sys.stderr.write(f"[lts_engine_status] engine unreachable: {exc!r}\n")
         return unreachable_status()
@@ -252,7 +291,7 @@ def sample(probe: Callable[[], List[Dict[str, Any]]]) -> Dict[str, Any]:
 # The bus leg ([SPEC:CXC-SOURCES-ON-BUS] slice 2 — the REFERENCE conversion)
 # ---------------------------------------------------------------------------
 # This source was chosen to go FIRST because it is the least dangerous thing in
-# the console to get wrong: ONE namespace, a 10 s cadence, publish-only, no
+# the console to get wrong: ONE namespace, a slow cadence, publish-only, no
 # subscriber, and nothing catastrophic if it blips. It is also the qos 0 -> 1
 # case ([CXC-SOB-WIRE-DELTAS] delta 3), so the one wire delta that is not pure
 # bookkeeping gets exercised on the least important namespace on the bus.
@@ -266,7 +305,8 @@ def sample(probe: Callable[[], List[Dict[str, Any]]]) -> Dict[str, Any]:
 def run(mqtt_url: str, interval: float = DEFAULT_INTERVAL,
         factlattice_root: str = DEFAULT_FACTLATTICE,
         corpora: Optional[List[str]] = None,
-        *, bus=None, stop=None) -> int:
+        *, bus=None, stop=None,
+        store_ttl: float = DEFAULT_STORE_TTL) -> int:
     # SINGLETON ([SPEC:CXC-IC-SINGLETON]) FIRST, before the bus handle: a
     # yielding instance must never open a transport it is about to abandon.
     try:
@@ -283,7 +323,7 @@ def run(mqtt_url: str, interval: float = DEFAULT_INTERVAL,
         # incumbent releases the flock. Every OTHER path below must block.
         return 0
 
-    probe = FactlatticeProbe(factlattice_root, corpora)
+    probe = FactlatticeProbe(factlattice_root, corpora, store_ttl=store_ttl)
     b = source_bus.acquire_bus(mqtt_url, label=LABEL, bus=bus)
     source_bus.declare(b, NS, scope=Scope.GLOBAL, source=SRC,
                        label="lts-engine status")
@@ -314,7 +354,7 @@ def _selftest() -> int:
             fails.append(msg)
 
     KEYS = {"ts", "reachable", "fresh", "corpus_count", "total_nodes",
-            "total_edges", "last_refresh", "corpora"}
+            "total_edges", "last_refresh", "index_built_at", "corpora"}
 
     up = build_status([
         {"corpus": "a", "fresh": True, "nodes": 312, "edges": 540,
@@ -394,6 +434,9 @@ def main(argv=None, *, bus=None, stop=None) -> int:
     ap.add_argument("--factlattice", default=DEFAULT_FACTLATTICE,
                     help="override the engine library root; empty (default) "
                          "resolves via the shared FACTLATTICE_ENGINE_ROOT seat")
+    ap.add_argument("--store-ttl", type=float, default=DEFAULT_STORE_TTL,
+                    help="seconds to reuse a built engine store before rebuilding "
+                         f"it (default {DEFAULT_STORE_TTL:g})")
     ap.add_argument("--corpus", action="append", dest="corpora",
                     help="narrow to a corpus the engine serves (repeatable); "
                          "default = every corpus the engine serves")
@@ -404,11 +447,11 @@ def main(argv=None, *, bus=None, stop=None) -> int:
     if a.selftest:
         return _selftest()
     if a.once:
-        probe = FactlatticeProbe(a.factlattice, a.corpora)
+        probe = FactlatticeProbe(a.factlattice, a.corpora, store_ttl=a.store_ttl)
         print(json.dumps(sample(probe), indent=2))
         return 0
     return run(a.mqtt, a.interval, a.factlattice, a.corpora,
-               bus=bus, stop=stop)
+               bus=bus, stop=stop, store_ttl=a.store_ttl)
 
 
 if __name__ == "__main__":

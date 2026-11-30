@@ -125,10 +125,11 @@ def test_engaged_beats_green_and_publishes():
     animating = w.on_clock_tick(0.0)             # phase 0 -> opacity 1.0
     assert w._state == ENGAGED
     assert w.fill_color == ct.DARK.ok
-    assert animating is True                     # engaged -> beats every frame
+    # phase 0 draws exactly what the rest dot already shows -> no repaint
+    assert animating is False
     assert ("console/link/state", ENGAGED) in ctx.published
-    # half-period -> dimmed (the beat is live)
-    w.on_clock_tick(ct.BEAT_PERIOD / 2.0)
+    # half-period -> dimmed (the beat is live) and that frame repaints
+    assert w.on_clock_tick(ct.BEAT_PERIOD / 2.0) is True
     assert w.opacity < 1.0
 
 

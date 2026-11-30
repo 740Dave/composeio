@@ -437,6 +437,16 @@ BREATHE_SCALE_HI, BREATHE_OP_LO = 1.06, 0.85  #  opacity .85->1)
 BLINK_PERIOD, BLINK_WINDOW, BLINK_SCALE = 6.4, (0.055, 0.065), 0.12
 HOTPULSE_PERIOD, HOTPULSE_LOW = 2.4, 0.45     # gauge lead arc, crit zone only
 RUNPULSE_PERIOD, RUNPULSE_LOW = 1.6, 0.35     # subagent running dot
+#: frame rate of the slow ambient loops (avatar breathe, header live-dot beat).
+#: A multi-second ease does not need 60 fps; sampling it on this grid lets a
+#: clocked widget report "no visible change" on the frames in between, so the
+#: runtime skips their repaint.
+AMBIENT_FPS = 15.0
+
+
+def ambient_now(now: float) -> float:
+    """*now* snapped down to the AMBIENT_FPS grid."""
+    return math.floor(now * AMBIENT_FPS) / AMBIENT_FPS
 
 
 def pulse(now: float, period: float, low: float) -> float:
