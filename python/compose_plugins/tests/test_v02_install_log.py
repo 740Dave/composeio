@@ -694,7 +694,7 @@ def test_CXC_PC_V02_T_STORES_COMPAT_e_the_0_1_0_wheel_refuses_loudly(tmp_path):
 
 
 # =========================================================================== #
-# Candidate review c48ab58, F1 (base r24 CXC-PC-RUN import-package-name-rule,
+# Atomic in-process enable (base r24 CXC-PC-RUN import-package-name-rule,
 # still binding: in-process enable MUST be atomic). 0.2 added two failure
 # points after the import, the event append and the snapshot write; each must
 # leave sys.path, sys.modules, _HOLDERS, the manager's loaded set, the state
@@ -738,7 +738,7 @@ def test_CXC_PC_V02_T_INSTALL_LOG_ORDER_AND_FAULTS_enable_is_atomic(tmp_path, mo
 
 
 # =========================================================================== #
-# Candidate review c48ab58, F3: both files unreadable, both reported.
+# Both files unreadable: both are reported.
 # =========================================================================== #
 def test_CXC_PC_V02_T_INSTALL_LOG_FINDINGS_METHOD_both_unreadable(tmp_path):
     host, pm = _installed(tmp_path)

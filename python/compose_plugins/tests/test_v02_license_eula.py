@@ -524,7 +524,7 @@ def test_CXC_PC_V02_T_EULA_RECONSENT_TABLE_refused_changes_nothing(tmp_path):
 
 
 # =========================================================================== #
-# Candidate review c48ab58, F2: [CXC-PC-V02-EULA-HASH-RECORD] verify-human,
+# [CXC-PC-V02-EULA-HASH-RECORD] verify-human,
 # "the consent-records panel shows the EULA digest beside a record made with a
 # EULA, and nothing for a record made without".
 # =========================================================================== #

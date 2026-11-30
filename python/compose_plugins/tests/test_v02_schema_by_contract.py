@@ -58,7 +58,7 @@ def test_the_0_2_schema_file_is_shipped_and_reports_0_2():
 
 @pytest.mark.parametrize("contract", ["0.1", "0.2", "0.3"])
 def test_each_shipped_file_is_exactly_its_generated_schema(contract):
-    """define-once ([ruling S1]) for every shipped contract."""
+    """define-once (the shipped schema equals the generated one) for every shipped contract."""
     assert _file(M.SCHEMA_RESOURCES[contract]).decode("utf-8") == \
         M.render_schema_file(contract)
 

@@ -300,7 +300,7 @@ def test_negative_control_blocking_connect_does_not_retry():
 
 
 # --------------------------------------------------------------------------- #
-# N2: a malformed host must not silently kill retrying; health must say why
+# A malformed host must not silently kill retrying; health must say why
 # --------------------------------------------------------------------------- #
 
 def test_a_malformed_host_is_reported_not_silently_fatal(broker_down, caplog):
@@ -335,7 +335,7 @@ def test_a_malformed_host_with_real_paho_shows_in_health():
 
 
 # --------------------------------------------------------------------------- #
-# N5: repeated identical connect errors are thinned to a bounded log
+# Repeated identical connect errors are thinned to a bounded log
 # --------------------------------------------------------------------------- #
 
 class _Clock:
@@ -421,7 +421,7 @@ def test_a_different_error_is_logged_at_once_and_success_resets(broker_down,
 
 
 # --------------------------------------------------------------------------- #
-# N5 (round 2): a refused login is a CONNACK refusal FOLLOWED BY a disconnect
+# A refused login is a CONNACK refusal FOLLOWED BY a disconnect
 # --------------------------------------------------------------------------- #
 
 def _refused_login_storm(t, c, clock, n, step):

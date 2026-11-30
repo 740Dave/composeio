@@ -233,7 +233,7 @@ def test_CXC_PC_V03_T_UPGRADE_ADDS_AGENT_MESSAGING_c_d_decline_stops(tmp_path, h
     assert "acknowledged_warnings" not in new_consent[0]
     new_log = log_lines(pm)[n_log:]
     if how == "web-refuse":
-        # [R4 clarification] the web's gated refuse is record_decline: one `refused`
+        # [CXC-PC-V03-RULING-REFUSE-BEFORE-GATE], clarified: the web's gated refuse is record_decline: one `refused`
         # consent line and NO lifecycle entry (RULING-RECORD-DECLINE-UNCHANGED)
         assert new_log == []
         return

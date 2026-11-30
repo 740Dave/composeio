@@ -1,7 +1,7 @@
-"""Spec 95 r7 rulings: [CXC-PC-MANIFEST-FIELDS] qa-wave1-rulings (S1, G1, G2,
-G3, N1, N3, N5) and [CXC-PC-CONSENT-WIDENING] code-is-a-permission. Each test
-cites its ruling id in its docstring; each ruling has a positive and a negative
-control."""
+"""Spec 95 r7: the [CXC-PC-MANIFEST-FIELDS] validator readings (schema agreement,
+finite numbers, case-exact paths, exact-topic namespaces, size and depth limits,
+the blank and one-line rules, symlinked manifests) and [CXC-PC-CONSENT-WIDENING]
+code-is-a-permission. Each rule has a positive and a negative control."""
 from __future__ import annotations
 
 import json
@@ -48,7 +48,7 @@ def _points(ranges):
 
 
 # =========================================================================== #
-# S1 \u2014 the schema agrees with the validator under ECMA-262 and Python re.
+# The schema agrees with the validator under ECMA-262 and Python re.
 # =========================================================================== #
 def _mut(path, value):
     def f(m):
@@ -143,7 +143,7 @@ INEXPRESSIBLE_CASES = {
 
 
 def test_s1_zero_disagreements_under_python_jsonschema():
-    """[ruling S1] the adversarial set through Python jsonschema: the schema
+    """the adversarial set through Python jsonschema: the schema
     and the validator agree on every case except the documented inexpressible
     rules."""
     v = jsonschema.Draft202012Validator(build_schema())
@@ -158,7 +158,7 @@ def test_s1_zero_disagreements_under_python_jsonschema():
 
 
 def test_s1_inexpressible_cases_are_documented_in_the_schema_description():
-    """[ruling S1] each rule the schema cannot express is named in its description."""
+    """each rule the schema cannot express is named in its description."""
     desc = build_schema()["description"]
     for rule in SCHEMA_INEXPRESSIBLE:
         assert rule in desc
@@ -166,7 +166,7 @@ def test_s1_inexpressible_cases_are_documented_in_the_schema_description():
 
 
 def test_s1_negative_control_the_agreement_check_can_fail():
-    """[ruling S1] negative control: a schema written with `$` and `\\d` (the
+    """negative control: a schema written with `$` and `\\d` (the
     first-wave dialect) DISAGREES on the adversarial set."""
     s = build_schema()
     s["properties"]["version"]["pattern"] = (
@@ -183,7 +183,7 @@ def test_s1_negative_control_the_agreement_check_can_fail():
 
 
 def test_s1_patterns_use_only_the_dialect_neutral_subset():
-    """[ruling S1] no `$`, `\\d`, `\\w`, bare `\\s`/`\\S` or `.` wildcard."""
+    """no `$`, `\\d`, `\\w`, bare `\\s`/`\\S` or `.` wildcard."""
     for rule, p in PATTERNS.items():
         body = p.replace(r"(?![\s\S])", "").replace(r"[\s\S]", "")
         assert "$" not in body, rule
@@ -202,7 +202,7 @@ process.stdout.write(JSON.stringify(out));
 
 @pytest.mark.skipif(NODE is None, reason="node (an ECMA-262 engine) is not installed")
 def test_s1_every_pattern_means_the_same_in_ecma_262_and_python_re():
-    """[ruling S1] each pattern run by node's RegExp (u flag) and by Python re
+    """each pattern run by node's RegExp (u flag) and by Python re
     on the same strings gives the same answer, string by string."""
     probes = ["", "a", "hello_world", "hello_world\n", "1.0.0", "1.0.0\n", "\u0661.0.0",
               "\uff11.0.0", "x\u2028y", "x\u2029y", "\u200b", "\ufeff", "\u001c", "\u0085",
@@ -227,7 +227,7 @@ def test_s1_every_pattern_means_the_same_in_ecma_262_and_python_re():
 
 @pytest.mark.skipif(NODE is None, reason="node (an ECMA-262 engine) is not installed")
 def test_s1_negative_control_node_does_see_the_dollar_difference():
-    """[ruling S1] negative control: `^a$` on "a\\n" \u2014 Python re says yes,
+    """negative control: `^a$` on "a\\n" \u2014 Python re says yes,
     ECMA says no; the harness must report that."""
     r = subprocess.run([NODE, "-e", NODE_SCRIPT], input=json.dumps([["^a$", "a\n"]]),
                        capture_output=True, text=True, check=True)
@@ -236,7 +236,7 @@ def test_s1_negative_control_node_does_see_the_dollar_difference():
 
 @pytest.mark.parametrize("contract", ["0.1", "0.2"])
 def test_s1_shipped_file_is_exactly_the_generated_schema(contract):
-    """[ruling S1] define-once: each shipped file's bytes equal
+    """define-once: each shipped file's bytes equal
     render_schema_file(<its contract>) (0.2: one file per contract)."""
     from importlib import resources
     shipped = resources.files("compose_plugins.schema").joinpath(
@@ -245,7 +245,7 @@ def test_s1_shipped_file_is_exactly_the_generated_schema(contract):
 
 
 def test_s1_frozen_unicode_sets_match_this_python_when_versions_agree():
-    """[ruling S1/N3] the frozen whitespace, Cf and line-break sets equal what
+    """the frozen whitespace, Cf and line-break sets equal what
     this Python computes, when its Unicode version is the frozen one."""
     if unicodedata.unidata_version != UNICODE_VERSION_FROZEN:
         pytest.skip(f"this Python has Unicode {unicodedata.unidata_version}, sets are "
@@ -257,11 +257,11 @@ def test_s1_frozen_unicode_sets_match_this_python_when_versions_agree():
 
 
 # =========================================================================== #
-# G1 \u2014 finite numbers only.
+# Finite numbers only.
 # =========================================================================== #
 @pytest.mark.parametrize("num", ["1e999", "-1e999", "1E400", "123456789e999"])
 def test_g1_overflowing_numbers_are_refused(tmp_path, num):
-    """[ruling G1] 1e999 (parses to inf) is refused by the reader."""
+    """1e999 (parses to inf) is refused by the reader."""
     m = json.dumps(valid_manifest()).replace('"type": "object"}', f'"type": "object", "maximum": {num}}}', 1)
     (tmp_path / "manifest.json").write_text(m)
     with pytest.raises(ManifestUnreadable) as ei:
@@ -271,13 +271,13 @@ def test_g1_overflowing_numbers_are_refused(tmp_path, num):
 
 
 def test_g1_positive_control_large_finite_numbers_pass(tmp_path):
-    """[ruling G1] 1e308 and -1.5e-300 are finite and are read."""
+    """1e308 and -1.5e-300 are finite and are read."""
     (tmp_path / "manifest.json").write_text('{"a": 1e308, "b": -1.5e-300, "c": 10}')
     assert read_manifest(tmp_path).data == {"a": 1e308, "b": -1.5e-300, "c": 10}
 
 
 # =========================================================================== #
-# G2 \u2014 case-exact path matching, directory == wheel.
+# Case-exact path matching, directory == wheel.
 # =========================================================================== #
 def _sq_dir(tmp_path, ondisk):
     root = tmp_path / "pkg"
@@ -298,13 +298,13 @@ def _sq_wheel(tmp_path, ondisk):
                                            ("Sq/Inner", "sq/inner", False),
                                            ("sq/inner", "sq/inner", True)])
 def test_g2_case_exact_on_every_filesystem(tmp_path, make, ask, ondisk, ok):
-    """[ruling G2] 'SQ' does not match a directory named 'sq', for a
+    """'SQ' does not match a directory named 'sq', for a
     directory AND a wheel (one answer per package, whatever the filesystem)."""
     assert make(tmp_path, ondisk).has_directory(ask) is ok
 
 
 def test_g2_manifest_name_is_case_exact(tmp_path):
-    """[ruling G2] a file named MANIFEST.JSON is not manifest.json."""
+    """a file named MANIFEST.JSON is not manifest.json."""
     (tmp_path / "MANIFEST.JSON").write_text("{}")
     with pytest.raises(ManifestUnreadable) as ei:
         read_manifest(tmp_path)
@@ -313,7 +313,7 @@ def test_g2_manifest_name_is_case_exact(tmp_path):
 
 
 # =========================================================================== #
-# G3 \u2014 exact-topic namespaces.
+# Exact-topic namespaces.
 # =========================================================================== #
 @pytest.mark.parametrize("ns", [
     "plugins/hello_world/*", "plugins/hello_world/#", "plugins/hello_world/+",
@@ -324,7 +324,7 @@ def test_g2_manifest_name_is_case_exact(tmp_path):
     "plugins/hello_world/x\n",
 ])
 def test_g3_non_exact_topics_are_refused(ns):
-    """[ruling G3] segments [A-Za-z0-9_-]+, single '/', no wildcards, no dot segments."""
+    """segments [A-Za-z0-9_-]+, single '/', no wildcards, no dot segments."""
     m = valid_manifest()
     m["bus"]["publishes"][0]["namespace"] = ns
     exc = refused(m)
@@ -334,7 +334,7 @@ def test_g3_non_exact_topics_are_refused(ns):
 
 @pytest.mark.parametrize("ns", ["plugins/hello_world/a", "plugins/hello_world/A-b_9/c/D"])
 def test_g3_positive_control_and_composebus_accepts_too(ns):
-    """[ruling G3] exact topics pass, and composebus validate_pattern accepts them."""
+    """exact topics pass, and composebus validate_pattern accepts them."""
     from composebus.bus import validate_pattern
     m = valid_manifest()
     m["bus"]["publishes"][0]["namespace"] = ns
@@ -343,7 +343,7 @@ def test_g3_positive_control_and_composebus_accepts_too(ns):
 
 
 def test_g3_composebus_validate_pattern_is_consulted(monkeypatch):
-    """[ruling G3] negative control: if composebus refused a topic, so do we."""
+    """negative control: if composebus refused a topic, so do we."""
     import compose_plugins.manifest as mod
 
     def strict(p):
@@ -353,7 +353,7 @@ def test_g3_composebus_validate_pattern_is_consulted(monkeypatch):
 
 
 # =========================================================================== #
-# N1 \u2014 256 KiB and depth 64, both named.
+# 256 KiB and depth 64, both named.
 # =========================================================================== #
 def _exact(size: int) -> bytes:
     raw = b'{"pad": "' + b"p" * (size - 11) + b'"}'
@@ -362,7 +362,7 @@ def _exact(size: int) -> bytes:
 
 
 def test_n1_exactly_256_kib_is_read_and_one_byte_more_is_refused(tmp_path):
-    """[ruling N1] at most 256 KiB on disk."""
+    """at most 256 KiB on disk."""
     (tmp_path / "manifest.json").write_bytes(_exact(MAX_MANIFEST_BYTES))
     read_manifest(tmp_path)
     (tmp_path / "manifest.json").write_bytes(_exact(MAX_MANIFEST_BYTES + 1))
@@ -373,7 +373,7 @@ def test_n1_exactly_256_kib_is_read_and_one_byte_more_is_refused(tmp_path):
 
 
 def test_n1_wheel_limit_is_on_decompressed_size(tmp_path):
-    """[ruling N1] a small compressed member that inflates past 256 KiB is refused."""
+    """a small compressed member that inflates past 256 KiB is refused."""
     whl = tmp_path / "hw-1.0.0-py3-none-any.whl"
     with zipfile.ZipFile(whl, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("hw/manifest.json", _exact(MAX_MANIFEST_BYTES + 1))
@@ -385,7 +385,7 @@ def test_n1_wheel_limit_is_on_decompressed_size(tmp_path):
 
 
 def test_n1_bytes_limit_applies_in_parse_too():
-    """[ruling N1] parse_manifest_bytes refuses oversize bytes on its own."""
+    """parse_manifest_bytes refuses oversize bytes on its own."""
     from compose_plugins.package import parse_manifest_bytes
     with pytest.raises(ManifestUnreadable, match="too large"):
         parse_manifest_bytes(_exact(MAX_MANIFEST_BYTES + 1), location="x")
@@ -394,7 +394,7 @@ def test_n1_bytes_limit_applies_in_parse_too():
 
 @pytest.mark.parametrize("opener", ["[", '{"a":'])
 def test_n1_depth_64_is_read_and_65_is_refused_by_name(tmp_path, opener):
-    """[ruling N1] nesting deeper than 64 is a NAMED refusal, never RecursionError."""
+    """nesting deeper than 64 is a NAMED refusal, never RecursionError."""
     closer = "]" if opener == "[" else "}"
     ok = opener * MAX_NESTING_DEPTH + "1" + closer * MAX_NESTING_DEPTH
     (tmp_path / "manifest.json").write_text(ok)
@@ -408,7 +408,7 @@ def test_n1_depth_64_is_read_and_65_is_refused_by_name(tmp_path, opener):
 
 
 def test_n1_hostile_depth_inside_the_size_limit_is_named_not_recursionerror(tmp_path):
-    """[ruling N1] 100k levels within 256 KiB: a named refusal."""
+    """100k levels within 256 KiB: a named refusal."""
     (tmp_path / "manifest.json").write_text("[" * 100_000 + "]" * 100_000)
     with pytest.raises(ManifestUnreadable) as ei:
         read_manifest(tmp_path)
@@ -416,19 +416,19 @@ def test_n1_hostile_depth_inside_the_size_limit_is_named_not_recursionerror(tmp_
 
 
 def test_n1_brackets_inside_strings_do_not_count(tmp_path):
-    """[ruling N1] positive control: '[' and '{' inside a string are not nesting."""
+    """positive control: '[' and '{' inside a string are not nesting."""
     (tmp_path / "manifest.json").write_text(json.dumps({"s": "[" * 500 + '\\"{' * 100}))
     read_manifest(tmp_path)
 
 
 # =========================================================================== #
-# N3 \u2014 blank and one-line.
+# Blank and one-line.
 # =========================================================================== #
 @pytest.mark.parametrize("field", ["name", "description"])
 @pytest.mark.parametrize("value", ["\u200b", "\ufeff", "\u200b \u2060", "\u00ad", "\u3000\u00a0",
                                    "\U000e0001", "\u001f"])
 def test_n3_whitespace_or_cf_only_counts_as_empty(field, value):
-    """[ruling N3] non-empty = at least one character that is neither
+    """non-empty = at least one character that is neither
     whitespace nor Unicode format (Cf)."""
     m = valid_manifest()
     m[field] = value
@@ -438,7 +438,7 @@ def test_n3_whitespace_or_cf_only_counts_as_empty(field, value):
 @pytest.mark.parametrize("sep", ["\n", "\r", "\u000b", "\u000c", "\u001c", "\u001d", "\u001e",
                                  "\u0085", "\u2028", "\u2029"])
 def test_n3_one_line_forbids_every_separator(sep):
-    """[ruling N3] one line forbids every line and paragraph separator."""
+    """one line forbids every line and paragraph separator."""
     m = valid_manifest()
     m["description"] = f"one{sep}two"
     exc = refused(m)
@@ -446,7 +446,7 @@ def test_n3_one_line_forbids_every_separator(sep):
 
 
 def test_n3_positive_control():
-    """[ruling N3] a visible character among Cf/whitespace is non-empty; tabs are one line."""
+    """a visible character among Cf/whitespace is non-empty; tabs are one line."""
     m = valid_manifest()
     m["name"] = "\u200bX\u200b"
     m["description"] = "tab\tseparated, still one line"
@@ -454,10 +454,10 @@ def test_n3_positive_control():
 
 
 # =========================================================================== #
-# N5 \u2014 a symlinked manifest.json is refused.
+# A symlinked manifest.json is refused.
 # =========================================================================== #
 def test_n5_symlinked_manifest_in_a_directory_is_refused(tmp_path):
-    """[ruling N5] manifest.json that is a symlink (even to a file inside) is refused."""
+    """manifest.json that is a symlink (even to a file inside) is refused."""
     root = tmp_path / "pkg"
     root.mkdir()
     (root / "real.json").write_text(json.dumps(valid_manifest()))
@@ -469,7 +469,7 @@ def test_n5_symlinked_manifest_in_a_directory_is_refused(tmp_path):
 
 
 def test_n5_symlink_entry_in_a_wheel_is_refused(tmp_path):
-    """[ruling N5] a wheel member stored as a symlink is refused."""
+    """a wheel member stored as a symlink is refused."""
     whl = tmp_path / "hw-1.0.0-py3-none-any.whl"
     info = zipfile.ZipInfo("hw/manifest.json")
     info.external_attr = (0o120777 << 16)
@@ -483,7 +483,7 @@ def test_n5_symlink_entry_in_a_wheel_is_refused(tmp_path):
 
 
 def test_n5_positive_control_regular_file(tmp_path):
-    """[ruling N5] a regular manifest.json is read."""
+    """a regular manifest.json is read."""
     (tmp_path / "manifest.json").write_text("{}")
     assert read_manifest(tmp_path).data == {}
 
@@ -500,7 +500,7 @@ def _g(m):
 
 
 def test_code_pins_enter_granted_with_pep503_names():
-    """[ruling code-is-a-permission] code:<pep503-name>==<version>."""
+    """[code-is-a-permission] code:<pep503-name>==<version>."""
     m = valid_manifest()
     m["requirements"] = ["Requests_OAuthlib==2.0.0", "idna==3.7"]
     g = _g(m)
@@ -516,14 +516,14 @@ def test_code_pins_enter_granted_with_pep503_names():
     (["Idna==3.7"], ["idna==3.7"], False),             # PEP 503 same name
 ])
 def test_code_pin_changes_widen(old, new, widen):
-    """[ruling code-is-a-permission] adding or changing a pin widens."""
+    """[code-is-a-permission] adding or changing a pin widens."""
     m1, m2 = valid_manifest(), valid_manifest()
     m1["requirements"], m2["requirements"] = old, new
     assert widens(_g(m1), _g(m2)) is widen
 
 
 def test_code_changed_pin_is_marked_on_the_reconsent_screen():
-    """[ruling code-is-a-permission] the re-consent screen marks the changed pin."""
+    """[code-is-a-permission] the re-consent screen marks the changed pin."""
     m1, m2 = valid_manifest(), valid_manifest()
     m1["requirements"], m2["requirements"] = ["idna==3.6"], ["idna==3.7"]
     c = render_consent(_v(m2), host="composeio", runs_as="inprocess",
@@ -534,7 +534,7 @@ def test_code_changed_pin_is_marked_on_the_reconsent_screen():
 
 
 def test_code_raising_isolation_floor_does_not_widen_and_runs_as_is_shown():
-    """[ruling code-is-a-permission] more isolation weakens nothing: no widening;
+    """[code-is-a-permission] more isolation weakens nothing: no widening;
     the new runs-as level is on the screen."""
     m1, m2 = valid_manifest(), valid_manifest()
     m2["isolation_floor"] = "subprocess"

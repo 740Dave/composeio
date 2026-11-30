@@ -715,7 +715,7 @@ def test_bus_client_and_the_transport_expose_the_same_health_structure(broker):
 def test_every_paho_construction_in_the_repo_goes_through_the_helper():
     """The same rule over the WHOLE repository, with NO allowed exception:
     outside python/, the launcher, the CAN bridge, the change-notify test and
-    (candidate review F3) the storage bring-up collector all use the helper."""
+    the storage bring-up collector all use the helper."""
     hits, scanned = _scan(PYTHON_ROOT.parent, skip_top="python")
     assert scanned > 100, f"scan covered only {scanned} files"
     assert hits == {}, hits

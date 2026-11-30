@@ -188,7 +188,7 @@ def test_healthcheck_fails_when_fewer_connectors_than_expected(tmp_path, capsys)
 
 
 # --------------------------------------------------------------------------- #
-# N1: a timestamp from the future is stale, not fresh
+# A timestamp from the future is stale, not fresh
 # --------------------------------------------------------------------------- #
 
 def _good(**over):
@@ -209,7 +209,7 @@ def test_a_future_timestamp_is_stale(tmp_path, capsys):
 
 
 # --------------------------------------------------------------------------- #
-# N3: valid JSON of the wrong shape is an explicit exit 1, never a traceback
+# Valid JSON of the wrong shape is an explicit exit 1, never a traceback
 # --------------------------------------------------------------------------- #
 
 def test_wrong_shape_health_files_exit_1_with_a_message(tmp_path):
@@ -223,7 +223,7 @@ def test_wrong_shape_health_files_exit_1_with_a_message(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# N3 (round 2): a non-finite timestamp says nothing about age
+# A non-finite timestamp says nothing about age
 # --------------------------------------------------------------------------- #
 
 def test_a_non_finite_timestamp_is_malformed(tmp_path):
@@ -305,7 +305,7 @@ def test_extra_connectors_of_the_wrong_shape_is_malformed(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# N3 (round 3): inputs that raise something OTHER than OSError/ValueError
+# Inputs that raise something OTHER than OSError/ValueError
 # --------------------------------------------------------------------------- #
 
 def _run_healthcheck(path):

@@ -1,7 +1,7 @@
 ---
-scope: "The ComposeBus `time_service` — a generic, game-agnostic ComposeBus service app, shaped like `services/bus_storage` and `services/fingerprint_storage`, that publishes `time/base` (1 Hz default tick, schedule configurable via profile) carrying RAW MONOTONIC time, settled (UTC epoch when idle; game-elapsed-seconds-from-start in game). Everything locale- or planet-specific realizes that base as a separate 'time body' publishing `time/<body>`, with a per-body PRESENTATION/FORMAT that is itself configurable; time_service itself knows nothing of planets, locales, offsets, or rotation. DRAFT — audit round 1 applied (`docs/architecture/AUDIT-bus-time-service.md`), awaiting the architect's placement/ratify pass."
-audience: "David (architect) — audit round 1 applied, [CXC-TIME-AUDIT-R1]; the builder who will implement time_service and the game-world planet-realization layer; the render-engineer who owns the SHIP TIME leaf's locale-selector widget"
-boundary: "IN: time_service's own contract (`time/base`, raw monotonic value settled, 1 Hz default tick and per-body format CONFIGURABLE via profile — [CXC-TIME-BASE]'s `ruling-c2-q2`); the ship-time invariant and its idle default (San Francisco wall clock); the idle locale table (Caprica/Virgon/Tauron — Tauron=Ho Chi Minh City DECIDED, audit Q1 — Kobol reserved); the 'time body' realization pattern time/<body> and how a planet or locale becomes one; the SHIP TIME leaf's local-time view-selector; four open [DD-*] forks recorded and left OPEN, now updated per audit round 1. OUT: any planetary-rotation implementation (lives in the game-world layer, never in time_service — [CXC-TIME-PLANET-REALIZATION] states the boundary, does not cross it); the `colonial_clock` widget's rendering/display logic ([CXC-MODE-NAV-CIC-CHRONO-INSTANCE] owns that); wire-protocol ratification (open, [DD-TIME-WIRE-FORMAT]); any BSG-specific game profile content beyond the shape question raised in [DD-TIME-PROFILE-SHAPE]."
+scope: "The ComposeBus `time_service` — a generic, game-agnostic ComposeBus service app, shaped like `services/bus_storage` and `services/fingerprint_storage`, that publishes `time/base` (1 Hz default tick, schedule configurable via profile) carrying RAW MONOTONIC time, settled (UTC epoch when idle; game-elapsed-seconds-from-start in game). Everything locale- or planet-specific realizes that base as a separate 'time body' publishing `time/<body>`, with a per-body PRESENTATION/FORMAT that is itself configurable; time_service itself knows nothing of planets, locales, offsets, or rotation. DRAFT — audit corrections applied, awaiting the architect's placement/ratify pass."
+audience: "David (architect) — audit corrections applied, [CXC-TIME-AUDIT-R1]; the builder who will implement time_service and the game-world planet-realization layer; the render-engineer who owns the SHIP TIME leaf's locale-selector widget"
+boundary: "IN: time_service's own contract (`time/base`, raw monotonic value settled, 1 Hz default tick and per-body format CONFIGURABLE via profile — [CXC-TIME-BASE]'s `ruling-c2-q2`); the ship-time invariant and its idle default (San Francisco wall clock); the idle locale table (Caprica/Virgon/Tauron — Tauron=Ho Chi Minh City DECIDED — Kobol reserved); the 'time body' realization pattern time/<body> and how a planet or locale becomes one; the SHIP TIME leaf's local-time view-selector; four open [DD-*] forks recorded and left OPEN, now updated per the audit. OUT: any planetary-rotation implementation (lives in the game-world layer, never in time_service — [CXC-TIME-PLANET-REALIZATION] states the boundary, does not cross it); the `colonial_clock` widget's rendering/display logic ([CXC-MODE-NAV-CIC-CHRONO-INSTANCE] owns that); wire-protocol ratification (open, [DD-TIME-WIRE-FORMAT]); any BSG-specific game profile content beyond the shape question raised in [DD-TIME-PROFILE-SHAPE]."
 not-this: "Not a ratified spec — `[PLACEMENT UNRATIFIED]`, status draft, awaiting an independent design-input audit that checks every claim below against what David actually said (per [DX-INTERPRETATION-IS-AN-INFERENCE]). Not a rendering spec for the SHIP TIME leaf's clock face — that belongs to [CXC-MODE-NAV-CIC-CHRONO-INSTANCE] and the render-engineer's widget-kind registration. Not a planetary-simulation spec — rotation periods, orbits, and per-planet game logic are game-world content this document deliberately does not model. Not a build authorization."
 depends-on: [61-config-over-bus.lts, 62-composeplatform-vision.lts, 78-composeux-cic-mode-nav.lts]
 domain: plt.cux
@@ -22,8 +22,8 @@ updated: 2026-08-19
 > presentation/format, the same semantic-realization seam [CXC-VISION-SEMANTIC-REALIZATION] already names for
 > widgets. Rotation lives in the game-world entity that owns it, never in time_service
 > ([DX-LEAF-OWNS-BEHAVIOR]). `[PLACEMENT UNRATIFIED]` — filed as the next free numbered doc following
-> [CXC-VISION-PLACEMENT]'s precedent, pending the architect's own placement ruling. **DRAFT — audit round 1
-> applied (`docs/architecture/AUDIT-bus-time-service.md`, [CXC-TIME-AUDIT-R1]): 5 corrections + 2 rulings
+> [CXC-VISION-PLACEMENT]'s precedent, pending the architect's own placement ruling. **DRAFT — audit corrections
+> applied ([CXC-TIME-AUDIT-R1]): 5 corrections + 2 rulings
 > dispositioned. Four forks remain OPEN, now reconciled against the rulings:
 > [DD-TIME-WIRE-FORMAT], [DD-TIME-SCHEDULE-RETAINED], [DD-TIME-PROFILE-SHAPE], [DD-TIME-BODY-UNIFICATION].**
 
@@ -57,7 +57,7 @@ updated: 2026-08-19
 - definition: time_service publishes `time/base` carrying RAW MONOTONIC time, never a formatted clock string — UTC epoch seconds when idle; game-elapsed-seconds-from-start when a game module is running. This BASE VALUE is SETTLED — raw-monotonic and nothing else — because a planet ([CXC-TIME-PLANET-REALIZATION]) must be able to invert it into its own rotation phase, which a pre-formatted string cannot support.
 - tick-schedule: 1 Hz is the DEFAULT publish cadence (David confirmed: "1hz signal is fine", line 17847) — the cadence itself is CONFIGURABLE via the game-supplied time profile ([CXC-TIME-GAME-PROFILE]), not a hard-fixed constant. A profile MAY set a different tick rate for a given game module.
 - presentation-configurable: `time/base`'s own payload format is fixed raw-monotonic; any OTHER presentation/format (a formatted clock string, an offset view, a rotation-inverted view) is a per-body REALIZATION concern ([CXC-TIME-BODY], [CXC-TIME-PLANET-REALIZATION]), and that realization's format IS configurable per body/profile.
-- ruling-c2-q2: closes audit findings C2 (MISSING) and Q2 (David: "I'm fine with your proposal"). David's line-17810 origin ask — "configurable to emit a time packet on whatever schedule and in whatever format we want" — is CARRIED FORWARD, not superseded: the base VALUE stays raw-monotonic (settled, because a planet must be able to invert it to its own rotation), while the TICK SCHEDULE ([DD-TIME-SCHEDULE-RETAINED]) and the per-body PRESENTATION/FORMAT ([DD-TIME-WIRE-FORMAT]) are the configurable surfaces that honor it. Neither fork is closed by this ruling; both stay OPEN, now explicitly related to the decided configurability rather than orphaned.
+- ruling-c2-q2: closes an audit finding (the configurable tick and format were MISSING) and an audit question (David: "I'm fine with your proposal"). David's line-17810 origin ask — "configurable to emit a time packet on whatever schedule and in whatever format we want" — is CARRIED FORWARD, not superseded: the base VALUE stays raw-monotonic (settled, because a planet must be able to invert it to its own rotation), while the TICK SCHEDULE ([DD-TIME-SCHEDULE-RETAINED]) and the per-body PRESENTATION/FORMAT ([DD-TIME-WIRE-FORMAT]) are the configurable surfaces that honor it. Neither fork is closed by this ruling; both stay OPEN, now explicitly related to the decided configurability rather than orphaned.
 - dsd-source: (a local path, not published)
 - inference: the requirement that the base VALUE be RAW MONOTONIC rather than a pre-formatted clock remains an ARCHITECT INFERENCE, not David's stated words — derived because a planet must be able to invert a monotonic value into its own rotation phase. Recorded per [DX-INTERPRETATION-IS-AN-INFERENCE], not promoted beyond that.
 - rule: time_service never emits a per-body value on `time/base` itself — that is what [CXC-TIME-BODY] and [CXC-TIME-PLANET-REALIZATION] exist to do, each on its own `time/<body>` namespace.
@@ -85,11 +85,11 @@ updated: 2026-08-19
 ### [CXC-TIME-IDLE-LOCALES] Idle locale table — Caprica/Virgon/Tauron real-world stand-ins; Kobol reserved
 
 - status: decided
-- ruling-q1: DECIDED, David-confirmed (audit finding Q1) — Vietnam is a single time zone (Asia/Ho_Chi_Minh, UTC+7), so any city within it is equivalent and the country-to-city resolution is not an unflagged architect pick. Ho Chi Minh City stands as the idle locale, ambiguity hedge removed.
+- ruling-q1: DECIDED, David-confirmed (an audit question) — Vietnam is a single time zone (Asia/Ho_Chi_Minh, UTC+7), so any city within it is equivalent and the country-to-city resolution is not an unflagged architect pick. Ho Chi Minh City stands as the idle locale, ambiguity hedge removed.
 - dsd-source: (a local path, not published)
 - locale-caprica: Copenhagen
 - locale-virgon: Singapore
-- locale-tauron: Ho Chi Minh City, Vietnam (Asia/Ho_Chi_Minh) — decided, audit Q1.
+- locale-tauron: Ho Chi Minh City, Vietnam (Asia/Ho_Chi_Minh) — decided.
 - locale-kobol: intentionally NOT used in idle — reserved for gameplay, per David's own words.
 - rule: this table governs the IDLE realization only. An in-game profile may define different offsets for the same body names, per [CXC-TIME-GAME-PROFILE].
 - see-also: [CXC-TIME-BODY], [CXC-TIME-SHIP-INVARIANT]
@@ -97,7 +97,7 @@ updated: 2026-08-19
 
 ### [CXC-TIME-GAME-PROFILE] In-game — a time profile defines unique per-body offsets, loaded at game start
 
-- rule: the profile is loaded ONCE, at game start. Which fields it carries, and which layer (time_service vs. a time body vs. the game-world layer) consumes each, is not yet settled — see [DD-TIME-PROFILE-SHAPE], which now also carries the "base mode" framing as ONE CANDIDATE profile shape (audit C3), not a settled restriction.
+- rule: the profile is loaded ONCE, at game start. Which fields it carries, and which layer (time_service vs. a time body vs. the game-world layer) consumes each, is not yet settled — see [DD-TIME-PROFILE-SHAPE], which now also carries the "base mode" framing as ONE CANDIDATE profile shape (per the audit), not a settled restriction.
 - see-also: [CXC-CONFIG-BUS], [CXC-TIME-SHIP-INVARIANT], [DD-TIME-PROFILE-SHAPE]
 - part-of: [SPEC:CXC-TIME-SERVICE]
 
@@ -156,7 +156,7 @@ updated: 2026-08-19
 - decision: OPEN — the full shape of the game-supplied time profile ([CXC-TIME-GAME-PROFILE]) and which fields time_service reads versus which fields a time body or the game-world layer reads.
 - status: raised
 - alternatives: a single flat profile time_service reads in full; a profile split by consumer, with a "base mode" field scoped to time_service and per-body offsets/rotation defaults scoped to time bodies and the game-world layer.
-- rationale: not ruled in full — David's ruling (audit C3: "Yes, base mode should be a candidate") confirms the "time_service reads only a base-mode field" shape is a legitimate CANDIDATE for this fork, not that it is settled; [CXC-TIME-BASE] and [CXC-TIME-GAME-PROFILE] no longer assert it as fact. The full profile shape and field-routing question remains OPEN.
+- rationale: not ruled in full — David's ruling (on the audit: "Yes, base mode should be a candidate") confirms the "time_service reads only a base-mode field" shape is a legitimate CANDIDATE for this fork, not that it is settled; [CXC-TIME-BASE] and [CXC-TIME-GAME-PROFILE] no longer assert it as fact. The full profile shape and field-routing question remains OPEN.
 - dsd-source: (a local path, not published)
 - part-of: [SPEC:CXC-TIME-SERVICE]
 
@@ -168,13 +168,13 @@ updated: 2026-08-19
 - rationale: this unification is an ARCHITECT INFERENCE per [DX-INTERPRETATION-IS-AN-INFERENCE], not something David stated. Flagged for the design-input audit rather than resolved here.
 - invalidating-assumption: reopens if a planet needs fields (e.g. an orbital-phase-dependent format) an idle locale never needs, which would break a single shared shape.
 - part-of: [SPEC:CXC-TIME-SERVICE]
-- david-ruling: DECIDED = UNIFIED (David 2026-08-19). A time body is a first-class TIME-OBJECT with its OWN time source; the idle-locale offset (UTC + IANA tz) is the DEGENERATE case, not the model. Confirmed by David's generality test: two ships — Galactica AND Pegasus — must each run on their OWN time base, which the unified object model gives directly (each publishes time/<object> off its own source) and a singleton special-cased time/ship could not. Consequences: bodies are OBJECT-NAMED (time/<object>); SHIP TIME becomes a VIEW resolving to the relevant ship-object (the current console's ship), not a fixed namespace. time_service realizes the idle-locale (offset) source; the game-world layer realizes the object-with-its-own-base source (Galactica, Pegasus, planet rotation) at the SAME seam. This ruling resolves QA run-1 notes 1 (body wire format) and 2 (idle bodies emit nonsense in game mode) as symptoms of the offset-only stopping point. dsd-source-followon: docs/architecture/AUDIT-bus-time-service.md + composeplatform-qa run 2026-08-19.
+- david-ruling: DECIDED = UNIFIED (David 2026-08-19). A time body is a first-class TIME-OBJECT with its OWN time source; the idle-locale offset (UTC + IANA tz) is the DEGENERATE case, not the model. Confirmed by David's generality test: two ships — Galactica AND Pegasus — must each run on their OWN time base, which the unified object model gives directly (each publishes time/<object> off its own source) and a singleton special-cased time/ship could not. Consequences: bodies are OBJECT-NAMED (time/<object>); SHIP TIME becomes a VIEW resolving to the relevant ship-object (the current console's ship), not a fixed namespace. time_service realizes the idle-locale (offset) source; the game-world layer realizes the object-with-its-own-base source (Galactica, Pegasus, planet rotation) at the SAME seam. This ruling resolves two notes from the first QA run, on the body wire format and on idle bodies emitting nonsense in game mode, as symptoms of the offset-only stopping point. dsd-source-followon: the design-input audit (not published) and the QA run of 2026-08-19.
 
 ---
 
-## 7. Audit round 1 — disposition record
+## 7. Audit — disposition record
 
-### [CXC-TIME-AUDIT-R1] Audit round 1 — 5 corrections + 2 questions, all dispositioned
+### [CXC-TIME-AUDIT-R1] Audit — 5 corrections + 2 questions, all dispositioned
 
 
 

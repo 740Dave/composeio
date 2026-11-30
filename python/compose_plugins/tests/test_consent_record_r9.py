@@ -66,7 +66,7 @@ def test_r9_one_line_message_for_decided_by(sep):
 @pytest.mark.parametrize("field", RECORD_TEXT_FIELDS)
 @pytest.mark.parametrize("blank", ["", "  ", "​", "﻿ ⁠", "­"])
 def test_r9_every_text_field_refuses_blank(field, blank):
-    """[r9] the N3 blank rule on every text field."""
+    """[r9] the blank rule on every text field."""
     kw = dict(GOOD)
     kw[field] = blank
     with pytest.raises(ConsentRefused) as ei:

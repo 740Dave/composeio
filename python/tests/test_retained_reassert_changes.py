@@ -1,4 +1,4 @@
-"""Change scenarios for the converted sources (adapted from independent QA probes, round 3).
+"""Change scenarios for the converted sources (adapted from independent QA probes).
 
 [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]. Things the builder's
 test_retained_reassert_sources.py does not exercise:
@@ -321,7 +321,7 @@ def test_the_guard_sees_another_writer_arriving_from_the_broker(monkeypatch, tmp
 
 
 
-# ------------------------------------------------------------------ busy transcript (R3)
+# ------------------------------------------------------------------ busy transcript
 def _run_busy(w, monkeypatch, idle):
     monkeypatch.setattr(transcript_publisher.time, "time", w.clock)
     monkeypatch.setattr(transcript_publisher.TranscriptPublisher, "avatar_event",
