@@ -314,10 +314,10 @@ manifests that state 0.1, 0.2 or 0.3 and refuses a newer MINOR (`"0.4"`) naming 
   raises `OperatorDeclined`. A caller that passed `accepted=False` meaning "no consent was
   asked" must pass `accepted=True`.
 - `install` or `upgrade` with `accepted=False` no longer calls the host's consent gate
-  (rulings r27, R4): the refusal is recorded as a `refused` consent record plus one
+  (`CXC-PC-V03-RULING-REFUSE-BEFORE-GATE`): the refusal is recorded as a `refused` consent record plus one
   `decline` entry and raises `ConsentDenied`. A gate that waits for a person is asked only
   for an accept. `acknowledged_warnings` is checked before the gate, and only for an accept.
-- `Host.policy` is called only for a manifest that states "0.3" (R5).
+- `Host.policy` is called only for a manifest that states "0.3" (`CXC-PC-V03-RULING-POLICY-SCOPE`).
 - The gated consent screen's buttons read "Accept" and "Refuse" (values unchanged).
 - `configure` now appends a lifecycle entry; a refused gate now appends a `decline` entry.
   The 0.2 statement that those write no event is superseded (`[CXC-PC-V03-LIFECYCLE-RECORD-COMPAT]`).
@@ -327,20 +327,20 @@ manifests that state 0.1, 0.2 or 0.3 and refuses a newer MINOR (`"0.4"`) naming 
 - A blank, multi-line or over-long `operator` is refused with `InstallLogRefused` before
   any side effect.
 
-### Changes after independent QA (architect's rulings r27, 2026-11-28)
+### Changes after independent review (2026-11-28)
 
-- **R1 `CXC-PC-V03-RULING-DATA-DELETE-SCOPE`**: `delete_data` also refuses (the whole
+- **`CXC-PC-V03-RULING-DATA-DELETE-SCOPE`**: `delete_data` also refuses (the whole
   uninstall, nothing changed) a data folder that is, contains or lies inside the install
   root, the config store or a state file, or the data folder of any OTHER domain the host
   knows (its record or its install log). A folder that is or contains `<state_root>/data`
   (the parent of every plug-in's default folder) is refused too. The default
   `<state_root>/data/<domain>` always passes.
-- **R3 `CXC-PC-V03-RULING-DATA-DELETE-ORDER`**: the data folder is renamed (in place,
+- **`CXC-PC-V03-RULING-DATA-DELETE-ORDER`**: the data folder is renamed (in place,
   atomically) to `<state_root>/data/.deleting-<domain>-<seq>` before anything else changes;
   the code, config and snapshot follow as for keep; the staging folder is removed last. A
   failed rename aborts with nothing changed; a failed removal leaves a succeeded uninstall
   and an `install_log_findings()` finding of kind `staged-data-left`.
-- **R4 `CXC-PC-V03-RULING-REFUSE-BEFORE-GATE`**: see "Behaviour that differs". Round 3: a
+- **`CXC-PC-V03-RULING-REFUSE-BEFORE-GATE`**: see "Behaviour that differs". A
   library `upgrade` with `accepted=False` always raises `OperatorDeclined`
   ("upgrade of '<domain>' <version> DECLINED by the operator; nothing changed"), gate or no
   gate (it is still a `ConsentDenied`, so a 0.2 caller that catches that keeps working); an
@@ -348,17 +348,17 @@ manifests that state 0.1, 0.2 or 0.3 and refuses a newer MINOR (`"0.4"`) naming 
   `consented_eula_sha256` nor acknowledgements. A decline entry after a refused gated call
   carries `consent_id` = the sha256 of the refused consent line; the no-gate decline carries
   null.
-- **D2**: an empty `acknowledged_warnings` mapping counts as none.
-- **R5 `CXC-PC-V03-RULING-POLICY-SCOPE`**: see above.
-- **R6 `CXC-PC-V03-RULING-TOKENIZER`**: grant-name tokens split at `_`, `-`, `.`, spaces,
+- **Empty acknowledgements**: an empty `acknowledged_warnings` mapping counts as none.
+- **`CXC-PC-V03-RULING-POLICY-SCOPE`**: see above.
+- **`CXC-PC-V03-RULING-TOKENIZER`**: grant-name tokens split at `_`, `-`, `.`, spaces,
   each lower-to-upper boundary and each upper-to-upper-then-lower boundary, THEN are
   lower-cased: `IPAddress` gives `ip`, `address`; `URLBase` gives `url`, `base`.
-- **R7 `CXC-PC-V03-RULING-BUTTON-LABELS`**: "Accept"/"Refuse" and "Upgrade"/"Cancel".
-- **R8 `CXC-PC-V03-RULING-CONFORMANCE-NC9`** (round 3: and the web half, the no-gate upgrade
-  answered with Cancel and Refuse through the web manager: a 303 to the detail page, nothing
-  changed): NC9 also checks that the stored config is
+- **`CXC-PC-V03-RULING-BUTTON-LABELS`**: "Accept"/"Refuse" and "Upgrade"/"Cancel".
+- **`CXC-PC-V03-RULING-CONFORMANCE-NC9`**: NC9 also checks that the stored config is
   byte-identical, the status is `running`, and `consent_basis` and `consent_id` are unchanged
-  (the decline entry carries none; earlier entries are unchanged).
+  (the decline entry carries none; earlier entries are unchanged). It covers the web half too:
+  the no-gate upgrade answered with Cancel and Refuse through the web manager gives a 303 to
+  the detail page, with nothing changed.
 - A web accept with a warning unticked answers 409 with the consent screen again and each
   unticked warning named.
 
