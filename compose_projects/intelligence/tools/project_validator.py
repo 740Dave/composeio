@@ -292,7 +292,7 @@ def render_registry_lts(projects: List[Dict[str, Any]], seeded: bool = True) -> 
         "---",
         "machine-maintained: false",
         "domain: PLT.CUX",
-        "confidentiality: internal-only",
+        "confidentiality: public",
         "artifact-readiness: seed" if seeded else "artifact-readiness: reviewed",
         f"created: {today}",
         "---",
