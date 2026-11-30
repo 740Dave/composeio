@@ -78,7 +78,7 @@ def _record(inst):
     with open(path, "a") as f:
         f.write(_json.dumps({"has": hasattr(inst, "ui_port"), "value": val,
                              "type": type(val).__name__, "pid": _os.getpid(),
-                             "in_start": True}) + "\\n")
+                             "in_start": True, "argv": list(_sys.argv)}) + "\\n")
 
 
 def _serve(inst):
@@ -648,22 +648,27 @@ def test_the_child_passes_the_appended_tokens_to_nothing_else():
 # port_arg, a bad assigned port is refused before enable writes, PluginManager.ui_port
 # =========================================================================== #
 class SpyHost(UiHost):
-    """Counts every call of a host member the library might make besides the ones a test
-    expects (``assign_ui_port`` is counted in ``assigned``)."""
+    """Counts a call of EVERY public member of Host (``assign_ui_port`` is counted in
+    ``assigned`` and left out of ``calls``, which is what a test must see empty)."""
 
     __test__ = False
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
         self.calls = []
+        from compose_plugins.host import Host
+        for name in dir(Host):
+            if name.startswith("_") or name == "assign_ui_port":
+                continue
+            member = getattr(self, name)
+            if callable(member):
+                setattr(self, name, self._wrap(name, member))
 
-    def isolation_level(self, floor):
-        self.calls.append("isolation_level")
-        return super().isolation_level(floor)
-
-    def policy(self, view):
-        self.calls.append("policy")
-        return super().policy(view)
+    def _wrap(self, name, member):
+        def spy(*a, **k):
+            self.calls.append(name)
+            return member(*a, **k)
+        return spy
 
 
 def _spy_stack(tmp_path, level, ports=()):
@@ -810,3 +815,99 @@ def test_CXC_PC_V05_T_UI_PROCESS_P9c_a_plugin_stopped_after_running_in_process_r
     host.calls.clear()
     assert pm.ui_state(D) == "unavailable-inprocess"
     assert host.calls == []
+
+
+# =========================================================================== #
+# Round 3 (rulings U1 to U5)
+# =========================================================================== #
+def test_the_spy_wraps_every_public_host_member(tmp_path):
+    from compose_plugins.host import Host
+    host = SpyHost(tmp_path / "spy", "subprocess")
+    public = [n for n in dir(Host) if not n.startswith("_") and callable(getattr(Host, n))
+              and n != "assign_ui_port"]
+    assert {"isolation_level", "policy", "data_dir", "bus", "publish_status", "extra_panels",
+            "consent_gate"} <= set(public)
+    host.isolation_level("inprocess")
+    host.data_dir("x")
+    host.extra_panels()
+    assert host.calls == ["isolation_level", "data_dir", "extra_panels"]
+
+
+def _lines(root: Path, name: str) -> list:
+    f = Path(root) / name
+    return [json.loads(x) for x in f.read_text().splitlines() if x.strip()] if f.exists() else []
+
+
+@pytest.mark.parametrize("bad", ["8080", 0, None, True])
+def test_CXC_PC_V05_T_UI_PROCESS_U1_a_declined_upgrade_asks_no_port_and_writes_one_decline(
+        tmp_path, probe_env, bad):
+    from compose_plugins.errors import OperatorDeclined
+    p = free_port()
+    host, pm = _stack(tmp_path / "u1", "subprocess", [p, bad])
+    assert install_enable(pm, _make(tmp_path, "src-a")) == "running"
+    v2 = _make(tmp_path, "src-b", version="2.0.0")
+    prompt = pm.prepare_upgrade(v2)
+    asked = list(host.assigned)
+    before = _lines(host.state_root, "installs.jsonl")
+    with pytest.raises(OperatorDeclined, match="DECLINED by the operator; nothing changed"):
+        pm.upgrade(v2, consented_sha256=prompt.manifest_sha256, operator="op", accepted=False)
+    new = _lines(host.state_root, "installs.jsonl")[len(before):]
+    assert [e.get("event") for e in new] == ["decline"], new
+    assert host.assigned == asked, "a declined upgrade asked the host for a port"
+    assert pm.running(D) is not None and pm.ui_port(D) == p and http_status(p) == 200
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_P9d_a_plugin_consented_in_process_but_run_as_subprocess_reads_running(
+        tmp_path, probe_env):
+    # a collider holds the import package in this process, so enable raises the run to subprocess
+    p = free_port()
+    ch, cpm = _stack(tmp_path / "p9d-c", "inprocess")
+    host, pm = _spy_stack(tmp_path / "p9d", "inprocess", [p])
+    do_install(pm, _make(tmp_path, "src"))
+    assert pm.record(D)["consented_runs_as"] == "inprocess"
+    do_install(cpm, _make(tmp_path, "col", ui=None))
+    assert cpm.enable(D, operator="op") == "running"
+    assert pm.enable(D, operator="op") == "running"
+    assert pm.record(D)["runs_as"] == "subprocess"
+    host.calls.clear()
+    assert pm.ui_state(D) == "running"
+    assert pm.ui_port(D) == p and http_status(p) == 200
+    assert host.calls == []
+    pm.disable(D, operator="op")
+    host.calls.clear()
+    assert pm.ui_state(D) == "not-running" and pm.ui_port(D) is None
+    assert host.calls == []
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_U3_an_int_subclass_port_is_refused(tmp_path, probe_env):
+    import enum
+    from compose_plugins.errors import PluginContractRefusal
+
+    class Port(enum.IntEnum):
+        WEB = 8080
+    host, pm = _stack(tmp_path / "u3", "subprocess", [Port.WEB])
+    do_install(pm, _make(tmp_path, "src"))
+    before = tree_bytes(host.state_root)
+    with pytest.raises(PluginContractRefusal, match="assign_ui_port REFUSED"):
+        pm.enable(D, operator="op")
+    assert tree_bytes(host.state_root) == before
+
+
+def test_CXC_PC_V05_T_UI_PROCESS_U4_the_plugin_never_sees_the_port_tokens_in_sys_argv(
+        tmp_path, probe_env):
+    p = free_port()
+    host, pm = _stack(tmp_path / "u4", "subprocess", [p])
+    assert install_enable(pm, _make(tmp_path, "src")) == "running"
+    argv = records(probe_env)[0]["argv"]
+    assert str(p) not in argv and "--port" not in argv, argv
+    assert "--fd" in argv, "the runner's own words are untouched"
+
+
+@pytest.mark.parametrize("words", [["--bogus", "7", "--fd", "3"], ["--port", "8080", "--fd", "3"],
+                                   ["-x"], []])
+def test_CXC_PC_V05_T_UI_PROCESS_U5_an_unknown_leading_option_is_not_taken_as_port_tokens(
+        words):
+    cp = subprocess.run([__import__("sys").executable, "-m", "compose_plugins._child"] + words,
+                        capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    assert cp.returncode == 2, (cp.returncode, cp.stderr)
+    assert "runner option" in cp.stderr

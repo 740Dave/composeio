@@ -26,18 +26,38 @@ from .runner import (CTL_TO_CHILD, HOST_SOURCE, RunnerRefused, apply_to_bus, ctl
 
 HEALTH_POLL_S = 0.2
 
+#: the runner's own command-line options: name -> required
+RUNNER_OPTIONS = {"--fd": True}
+
 
 def main(argv: "list[str] | None" = None) -> int:
-    ap = argparse.ArgumentParser(allow_abbrev=False)
-    ap.add_argument("--fd", type=int, required=True)
-    # the tokens a host appends for a declared ``ui`` are not ours: they are read
-    # once, below, to recover the port, and passed to nothing else
-    # the runner is always launched `--fd N` + the appended tokens: only the first two
-    # words are ours, so a valid port declaration such as "--fd {port}" or "-h {port}" cannot
-    # collide with this parser
+    # the runner's OWN options, by name; each is read once, from the front. Whatever follows
+    # them is the tokens a host appended for a declared ``ui``: read once, below, to recover
+    # the port, and passed to nothing else. A valid port declaration such as "--fd {port}" or
+    # "-h {port}" therefore cannot collide (its words come after the runner's own).
     words = list(sys.argv[1:] if argv is None else argv)
-    args = ap.parse_args(words[:2])
-    appended = words[2:]
+    given: "dict[str, str]" = {}
+    i = 0
+    while i < len(words) and words[i] in RUNNER_OPTIONS and words[i] not in given:
+        if i + 1 >= len(words):
+            print(f"runner option {words[i]} needs a value", file=sys.stderr)
+            return 2
+        given[words[i]] = words[i + 1]
+        i += 2
+    if i == 0 and words and words[0].startswith("-"):
+        print(f"unknown runner option {words[0]!r} (the options are {sorted(RUNNER_OPTIONS)})",
+              file=sys.stderr)
+        return 2
+    missing = [o for o, required in RUNNER_OPTIONS.items() if required and o not in given]
+    if missing:
+        print(f"runner option {missing[0]} is required", file=sys.stderr)
+        return 2
+    try:
+        args = argparse.Namespace(fd=int(given["--fd"]))
+    except ValueError:
+        print(f"runner option --fd {given['--fd']!r} is not an int", file=sys.stderr)
+        return 2
+    appended = words[i:]
     sock = socket.socket(fileno=args.fd)
     rfile = sock.makefile("rb")
     wlock = threading.Lock()
@@ -73,6 +93,8 @@ def main(argv: "list[str] | None" = None) -> int:
     if template is not None:
         try:
             ui_port = recover_ui_port(template, appended)
+            if argv is None:       # the plug-in must not see the port tokens in sys.argv
+                del sys.argv[len(sys.argv) - len(template):]
         except RunnerRefused as exc:
             print(str(exc), file=sys.stderr)
             return 3

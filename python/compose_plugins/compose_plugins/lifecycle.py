@@ -1058,11 +1058,6 @@ class PluginManager:
             m = prompt.manifest
             old = self.installs.get(m.domain)
             was = old["state"]
-            port_ahead = None
-            if was == "enabled" and m.data.get("ui") and \
-                    self.actual_level(m.data, m.domain, consented=prompt.runs_as) == "subprocess":
-                # the relaunch needs a port: a bad one is refused BEFORE the upgrade records
-                port_ahead = self._assigned_ui_port(m.domain)
             eula = prompt.content.eula
             # [CXC-PC-V03-CONSENT-TRIGGERS] rule (1): the gate runs ONCE, for a
             # widening, a changed EULA ([CXC-PC-V02-EULA-RECONSENT]) or a new or
@@ -1070,6 +1065,13 @@ class PluginManager:
             needs_gate = self._upgrade_gate_needed(old, m, prompt.content, prompt.runs_as)
             acks = self._check_acks(prompt, acknowledged_warnings, accepted, "upgrade",
                                     needs_gate)
+            # the operator's decline wins: a declined upgrade asks the host for NO port. The
+            # relaunch's port is asked after the decline branch and before the gate, so a bad
+            # one is refused before the upgrade records anything
+            port_ahead = None
+            if accepted and was == "enabled" and m.data.get("ui") and \
+                    self.actual_level(m.data, m.domain, consented=prompt.runs_as) == "subprocess":
+                port_ahead = self._assigned_ui_port(m.domain)
             record = None
             if needs_gate:
                 record = self._gate(prompt, operator, accepted, acks)  # refused: no change
