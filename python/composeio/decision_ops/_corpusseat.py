@@ -65,7 +65,10 @@ def repo_root(explicit: Optional[str] = None) -> str:
 
 def repo_corpus_roots(root: Optional[str] = None) -> Dict[str, List[dict]]:
     """``{corpus_id: [root-spec, ...]}`` for every corpus derivable from the REPO
-    ALONE — each ``corpora/<id>/`` directory, plus the standalone graphs above.
+    ALONE — each corpus directory under the corpus home, resolved through the
+    PUBLIC-FIRST split described below (frozen copies are replaced by the repo's
+    live ``corpora/<id>/``; a split corpus seats both halves), plus the
+    standalone graphs above.
 
     The root-spec shape is the engine's own (`{path, area[, only_file]}`, the
     `build_merged_partition` contract), so callers hand it straight to the engine.
@@ -87,14 +90,45 @@ def repo_corpus_roots(root: Optional[str] = None) -> Dict[str, List[dict]]:
     #    corpora_without_deployment_env) must be amended to match; the test runs
     #    with FACTLATTICE_* deleted and would otherwise pass over an EMPTY
     #    repo-local set — green while certifying nothing.
-    from ..bootstrap_paths import CORPORA_DIR, DEFECTS_DIR
+    #
+    # ⛔ PUBLIC-FIRST SPLIT (2026-11-27; fixed 2026-12-01). Some corpora now live
+    #    IN the repo (`<REPO_ROOT>/corpora/<name>`, the copy the lts-engine registry
+    #    serves) and their out-of-repo directories are FROZEN, STALE copies. Seating
+    #    every out-of-repo directory served those stale specs to in-process
+    #    consumers. Per corpus name:
+    #      * out-of-repo dir has FROZEN.md AND the repo has corpora/<name>/
+    #        -> seat the REPO copy only;
+    #      * no FROZEN.md AND the repo also has corpora/<name>/ (SPLIT; today only
+    #        intelligence-console) -> seat the repo's public dir PLUS each private
+    #        `.lts` file pinned by `only_file` (the registry's own shape), so the
+    #        private half is never seated whole and the two halves cannot shadow
+    #        each other; a private file whose name exists in the repo copy is
+    #        dropped (the repo copy wins);
+    #      * otherwise (private-only, or the repo copy is absent as in an installed
+    #        package) -> the out-of-repo directory, as before.
+    from ..bootstrap_paths import CORPORA_DIR, DEFECTS_DIR, REPO_ROOT
     out: Dict[str, List[dict]] = {}
     cdir = str(CORPORA_DIR)
+    repo_corpora = os.path.join(str(REPO_ROOT), "corpora")
     if os.path.isdir(cdir):
         for name in sorted(os.listdir(cdir)):
-            if name.startswith(".") or not os.path.isdir(os.path.join(cdir, name)):
+            private = os.path.join(cdir, name)
+            if name.startswith(".") or not os.path.isdir(private):
                 continue
-            out[name] = [{"path": os.path.join(cdir, name), "area": None}]
+            public = os.path.join(repo_corpora, name)
+            if not os.path.isdir(public):
+                out[name] = [{"path": private, "area": None}]
+            elif os.path.isfile(os.path.join(private, "FROZEN.md")):
+                out[name] = [{"path": public, "area": None}]
+            else:
+                specs = [{"path": public, "area": None}]
+                for fname in sorted(os.listdir(private)):
+                    if (fname.endswith(".lts") and not fname.startswith(".")
+                            and os.path.isfile(os.path.join(private, fname))
+                            and not os.path.exists(os.path.join(public, fname))):
+                        specs.append({"path": private, "area": None,
+                                      "only_file": fname})
+                out[name] = specs
     for cid, (rel, area) in _STANDALONE_GRAPHS.items():
         path = os.path.join(str(DEFECTS_DIR.parent), rel)
         if os.path.isfile(path):
