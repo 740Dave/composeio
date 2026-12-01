@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2 (2026-12-01)
+
+### Fixed
+
+- The package README named compose-plugins 0.5.1 for the `plugins` extra. The extra has required
+  `compose-plugins==0.5.2` since 0.1.1; the README now says so. No code change.
+
 ## 0.1.1 (2026-11-30)
 
 ### Fixed
