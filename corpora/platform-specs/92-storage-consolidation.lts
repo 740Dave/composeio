@@ -72,7 +72,7 @@ created: 2026-09-02
 
 ### [CXC-STORE-EVIDENCE-COLOCATION] The two services already share one data root
 
-- observation: on NODERED_HOST, document_store's `docstore.db` plus its `blobs/` directory already live INSIDE bus_storage's `/var/lib/composeio` directory, alongside `assets/`. They are two HTTP faces over one co-located filesystem tree today, not two independently-deployed stores that happen to resemble each other.
+- observation: on <bus-storage-host>, document_store's `docstore.db` plus its `blobs/` directory already live INSIDE bus_storage's `/var/lib/composeio` directory, alongside `assets/`. They are two HTTP faces over one co-located filesystem tree today, not two independently-deployed stores that happen to resemble each other.
 - consequence: the data move at cutover is near-nil — see [CXC-STORE-DATA-ABSORPTION] for the caveat that "near-nil" still requires a fresh verified copy, not a trust-the-existing-tree assumption.
 - part-of: [SPEC:CXC-STORE]
 
@@ -167,8 +167,8 @@ created: 2026-09-02
 
 - absorption: document_store's 46 docs and 26 blobs are absorbed as `bus://` path-addressed blobs.
 - byte-identity-precision: CORRECTED (diamond qa note 4, 2026-09-02) — the migration (`tools/migrate_document_store_to_bus.py`) is BINARY byte-identical for the 26 binary blobs (`blob.read_bytes()` copied straight through `put_bytes`, no re-encoding) and JSON SEMANTICALLY-identical, NOT byte-identical, for the 46 JSON docs — each is re-serialized (`json.dumps(json.loads(row["data"]))`) rather than copied as raw bytes. This is safe because every consumer `json.loads`s the blob straight back to a dict; no consumer depends on JSON byte layout (key order, whitespace). Corrects any prior unqualified "byte-identical" claim about the JSON half of the migration.
-- near-nil-caveat: because the two services already share one data root ([CXC-STORE-EVIDENCE-COLOCATION]), the data MOVE is near-nil — but "near-nil" is not "none": do a FRESH verified copy at cutover rather than trusting the existing tree, per the stale-snapshot caveat already recorded against this same data by [DEC-(a private host name, not published)-HOST-STORAGE-AS-PLUGINS-DAY-ONE-2026-09-02] — its own rationale property notes (a private host name, not published)'s document_store counts may "coincidentally match" a stale WAL snapshot rather than reflect a genuinely current copy.
-- see-also: [DEC-(a private host name, not published)-HOST-STORAGE-AS-PLUGINS-DAY-ONE-2026-09-02]
+- near-nil-caveat: because the two services already share one data root ([CXC-STORE-EVIDENCE-COLOCATION]), the data MOVE is near-nil — but "near-nil" is not "none": do a FRESH verified copy at cutover rather than trusting the existing tree, per the stale-snapshot caveat already recorded against this same data by the private 2026-09-02 host-storage-as-plugins-day-one decision — its own rationale property notes (a private host name, not published)'s document_store counts may "coincidentally match" a stale WAL snapshot rather than reflect a genuinely current copy.
+- see-also: the private 2026-09-02 host-storage-as-plugins-day-one decision
 - part-of: [SPEC:CXC-STORE]
 
 ---
@@ -178,13 +178,13 @@ created: 2026-09-02
 ### [CXC-STORE-SUPERSESSION-NOTE] What this decision supersedes and amends, and why
 
 - supersedes-docstore-bus-query-face: [DEC-DOCSTORE-BUS-QUERY-FACE] decided document_store gets a bus query face, additive to its HTTP API. That decision is MOOT once document_store is killed — there is no HTTP API left for a bus face to be additive TO, and the request/response idiom it established ([CXC-BUS-QUERY-IDIOM]) survives independently as platform vocabulary, per [CXC-BUS-QUERY]'s own framing as "the platform's FIRST request/response idiom... other query services will copy." The idiom is not retired; the decision to build it specifically for document_store's HTTP-additive face is.
-- amends-private-host-plugin-topology: [DEC-(a private host name, not published)-HOST-STORAGE-AS-PLUGINS-DAY-ONE-2026-09-02] decided ComposeServer on COMPOSEIO_MQTT_BROKER hosts bus_storage / document_store / fingerprint_template_store (+ time) as per-tenant plugins. This decision AMENDS that topology: document_store is no longer hosted-as-a-plugin — it is killed. Only bus_storage, fingerprint_template_store, and time remain plugins under that decision's topology.
-- moots-the-plugin-http-face-question: the document_store-plugin HTTP-face question (additive-vs-bus-native) that [DEC-(a private host name, not published)-HOST-STORAGE-AS-PLUGINS-DAY-ONE-2026-09-02] left open is thereby MOOT — there is no document_store plugin left to carry an HTTP face.
+- amends-private-host-plugin-topology: the private 2026-09-02 host-storage-as-plugins-day-one decision decided ComposeServer on COMPOSEIO_MQTT_BROKER hosts bus_storage / document_store / fingerprint_template_store (+ time) as per-tenant plugins. This decision AMENDS that topology: document_store is no longer hosted-as-a-plugin — it is killed. Only bus_storage, fingerprint_template_store, and time remain plugins under that decision's topology.
+- moots-the-plugin-http-face-question: the document_store-plugin HTTP-face question (additive-vs-bus-native) that the private 2026-09-02 host-storage-as-plugins-day-one decision left open is thereby MOOT — there is no document_store plugin left to carry an HTTP face.
 - part-of: [SPEC:CXC-STORE]
 
 ### [CXC-STORE-DOCSTORE-PLUGIN-QUESTION-MOOT] The document_store-plugin HTTP-face question is moot
 
-- moot-because: [DEC-(a private host name, not published)-HOST-STORAGE-AS-PLUGINS-DAY-ONE-2026-09-02] left open whether a hosted document_store plugin's HTTP face should be additive-vs-bus-native. With document_store killed under [DEC-STORAGE-CONSOLIDATE-ONE-FACE], there is no document_store plugin left to carry that question — it is moot, not answered.
+- moot-because: the private 2026-09-02 host-storage-as-plugins-day-one decision left open whether a hosted document_store plugin's HTTP face should be additive-vs-bus-native. With document_store killed under [DEC-STORAGE-CONSOLIDATE-ONE-FACE], there is no document_store plugin left to carry that question — it is moot, not answered.
 - part-of: [SPEC:CXC-STORE]
 
 ---
@@ -193,8 +193,8 @@ created: 2026-09-02
 
 ### [CXC-STORE-PRE-CENSUS] Has a live-traffic census on :8421 confirmed no external consumer before the kill?
 
-- question: EMPTY. A live-traffic census on `:8421`, using the logging-tarpit approach already adopted for the (a private host name, not published) migration ([DEC-(a private host name, not published)-ADOPT-LOGGING-TARPIT] — 410 Gone + log every request), has not yet been run against document_store's port. This must catch any consumer outside [CXC-STORE-CONSUMER-SEAMS] / [CXC-STORE-CONSUMERS] before the kill proceeds.
-- see-also: [DEC-(a private host name, not published)-ADOPT-LOGGING-TARPIT]
+- question: EMPTY. A live-traffic census on `:8421`, using the logging-tarpit approach already adopted for the (a private host name, not published) migration (the private adopt-logging-tarpit decision — 410 Gone + log every request), has not yet been run against document_store's port. This must catch any consumer outside [CXC-STORE-CONSUMER-SEAMS] / [CXC-STORE-CONSUMERS] before the kill proceeds.
+- see-also: the private adopt-logging-tarpit decision
 - part-of: [SPEC:CXC-STORE]
 
 ### [CXC-STORE-PRE-SECRETS] Does the unified store's access model account for secrets already living in assets? — QA finding recorded, flagged for David at cutover

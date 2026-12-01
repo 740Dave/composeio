@@ -26,14 +26,14 @@ artifact-readiness: code-generation
 
 ### [CXC-REPOINT-ASSIGNMENT] The Payoff Is ASSIGNMENT, Not One Migration
 
-- claim: a device that can be repointed is a device that can be ASSIGNED. Design for the steady-state operation (put this board on the maker bus), not for the one-off (move everything off NODERED_HOST).
+- claim: a device that can be repointed is a device that can be ASSIGNED. Design for the steady-state operation (put this board on the maker bus), not for the one-off (move everything off <dev-broker-host>).
 - design-consequence: every mechanism here is named for the steady state. The record is a `binding`, not a `migration_target`. The fact lives at `_device/<id>/bus` (per-device tier, highest precedence) and `_device/broadcast/bus` (global tier, the fleet default) as RETAINED STATE — never a command envelope. The announce answers "which bus" continuously, not "did the migration finish".
 - test: if any node in this spec reads as one-time-only, it is mis-scoped. The migration is a single invocation of a permanent verb.
 - part-of: [SPEC:CXC-REPOINT]
 
 ### [CXC-REPOINT-ECONOMICS] What Is The One-Time Flash, And What Is Free Forever
 
-- one-time: ONE bench session, 8 devices, USB access each. It flashes a build containing the binding module (BOTH tiers), the NVS keys, the commit-confirmed state machine, the button escape hatch, the two-stage rescue floor (`.local` name plus a capability-gated captive-portal AP), the `_device/<id>/bus` announce field, and a COMPILED DEFAULT now naming `compose-bus-rescue.local` ([DEC-(a private host name, not published)-RESCUE-HOSTNAME-AND-CAPTIVE-PORTAL]). This is the same physical session a "just change the constant" migration would need — the boards come off the wall either way.
+- one-time: ONE bench session, 8 devices, USB access each. It flashes a build containing the binding module (BOTH tiers), the NVS keys, the commit-confirmed state machine, the button escape hatch, the two-stage rescue floor (`.local` name plus a capability-gated captive-portal AP), the `_device/<id>/bus` announce field, and a COMPILED DEFAULT now naming `compose-bus-rescue.local` (the private rescue-hostname-and-captive-portal decision). This is the same physical session a "just change the constant" migration would need — the boards come off the wall either way.
 - not-bought: OTA firmware update. This spec deliberately does not attempt it. A firmware change still needs USB — but a firmware change is now rare, because the address is no longer a firmware fact.
 - honest-cost: the build gets one NVS namespace's worth of keys (~18 strings across two tiers, ~550 B), one esp_timer, two extra subscriptions, one extra periodic publication, and roughly 550 lines of C++ — most of it modelled directly on `bus_transport_select.cpp` and `config_source.cpp`, plus a genuinely new SoftAP + captive-portal surface on the boards that carry it. Nothing in the binding/precedence/commit-confirmed machinery is novel to this codebase; the captive portal is the one piece that is.
 - part-of: [SPEC:CXC-REPOINT]
@@ -101,7 +101,7 @@ artifact-readiness: code-generation
 
 ### [CXC-REPOINT-REVERT] The Timer Fires, The Device Goes Home And SAYS WHY
 
-- default-window: 120 seconds ([DEC-(a private host name, not published)-COMMIT-CONFIRM-WINDOW-120S] — David's ruling, a deliberate deviation from this spec's original 90 s recommendation). Basis — measured boot-from-cached-scene is 607 ms and boot-over-the-bus is 1,630 ms ([CXC-CONFIG-BUS-MEASURED]); WiFi association plus DHCP plus DNS on this fleet is single-digit seconds. 120 s is roughly 74x headroom over the measured boot-over-bus path, and the asymmetry deliberately favours generosity — a false revert costs a cheap bounce, a false confirm costs a truck roll.
+- default-window: 120 seconds (the private commit-confirm-window-120s decision — David's ruling, a deliberate deviation from this spec's original 90 s recommendation). Basis — measured boot-from-cached-scene is 607 ms and boot-over-the-bus is 1,630 ms ([CXC-CONFIG-BUS-MEASURED]); WiFi association plus DHCP plus DNS on this fleet is single-digit seconds. 120 s is roughly 74x headroom over the measured boot-over-bus path, and the asymmetry deliberately favours generosity — a false revert costs a cheap bounce, a false confirm costs a truck roll.
 - overridable: `confirm=<seconds>` in the payload, CLAMPED to [30, 600]. Out-of-range is CLAMPED AND REPORTED, never silently accepted — an operator who typed `confirm=5` gets 30 and is told so, because the alternative is a fleet that reverts before DHCP finishes and reads as a broken feature.
 - on-timeout: swap the active tier's `* <- p*`, `state <- confirmed`, `reverts++`, commit, restart.
 - the-reason-string-is-the-deliverable: after reverting, the device publishes on the OLD bus `_device/<id>/status` = `bus REVERTED from <name>: <reason>` where reason is one of `no-wifi`, `no-dns`, `store-unreachable`, `store-http-<code>`, `broker-no-connack`, `broker-no-echo`, `timeout`. ⛔ A revert without a reason is a device that mysteriously did not move, and the operator's next action is to re-publish the identical value. The reason is what makes the second attempt different from the first.
@@ -188,7 +188,7 @@ artifact-readiness: code-generation
 
 - rule: `wifi_config.h`'s three `#define`s REMAIN and become the permanent floor of the (now six-step) precedence chain — the answer of last resort below BOTH NVS tiers.
 - why-this-is-a-positive-choice: it is the one address that cannot be corrupted by a bus message, a bad NVS write or a flash erase, because changing it requires the thing that is always available — physical access and a rebuild. Every other layer is remotely mutable; this one is not, and a recovery path must not share a failure mode with the thing it recovers from.
-- which-address-it-should-hold: `compose-bus-rescue.local` — a HOSTNAME, not an IP ([DEC-(a private host name, not published)-RESCUE-HOSTNAME-AND-CAPTIVE-PORTAL], overruling this spec's original recommendation to keep the raw IP `<dev-broker-host>` and commit it into a tracked header). A compiled default resolving to a NAME rather than a literal address is new load-bearing surface this spec did not previously carry — see [CXC-REPOINT-MDNS] for why that resolution path is now a PRE-INTEGRATION QUESTION rather than an optional experiment, and [CXC-REPOINT-CAPTIVE-PORTAL] for the second-stage fallback when it fails.
+- which-address-it-should-hold: `compose-bus-rescue.local` — a HOSTNAME, not an IP (the private rescue-hostname-and-captive-portal decision, overruling this spec's original recommendation to keep the raw IP `<dev-broker-host>` and commit it into a tracked header). A compiled default resolving to a NAME rather than a literal address is new load-bearing surface this spec did not previously carry — see [CXC-REPOINT-MDNS] for why that resolution path is now a PRE-INTEGRATION QUESTION rather than an optional experiment, and [CXC-REPOINT-CAPTIVE-PORTAL] for the second-stage fallback when it fails.
 - two-stage-not-one: the compiled floor is no longer a single value; it is a TWO-STAGE fallback in its own right — resolve the name, and if resolution fails, raise the captive-portal AP ([CXC-REPOINT-CAPTIVE-PORTAL]). Only a board incapable of vending a SoftAP (announced via a capability flag) stops at "the name failed to resolve, reflash it."
 - consequence-for-the-gitignored-header: `cyd/include/wifi_config.h` is gitignored, so the fleet's real rescue address lives in one untracked file on one Mac. That was a moderate risk when the value was merely correct; it is a risk now that the file carries a NAME whose resolvability nobody has bench-verified. See [DD-REPOINT-RESCUE-ADDRESS].
 - part-of: [SPEC:CXC-REPOINT]
@@ -208,7 +208,7 @@ artifact-readiness: code-generation
 - mechanism: hold the board's BOOT / GPIO0 button at reset for more than 3 seconds. The device ERASES ONLY the PER-DEVICE tier (`bus.d.*`) from NVS, forces the compiled default — bypassing BOTH NVS tiers — for THAT BOOT ONLY, and announces `bus=compiled (NVS CLEARED BY BUTTON)`. The GLOBAL tier is left untouched; see [CXC-REPOINT-PRECEDENCE]'s button-clears-per-device-only rule and [DD-REPOINT-BUTTON-VS-GLOBAL] for the case this leaves open.
 - why-it-is-mandatory: there is NO OTA anywhere in this firmware — verified. Without this, the recovery procedure for a device pointing at nothing is "find it, unmount it, cable it, reflash it". With it, the recovery procedure is "hold a button". The mechanism costs a GPIO read at boot and it is the difference between a bad address being an inconvenience and being a truck roll.
 - feedback-is-required: the erase MUST be visible without a serial cable — the panel shows a full-screen `BUS CONFIG CLEARED` for 2 seconds before continuing to boot. ⛔ A silent erase is indistinguishable from a button that did nothing, and the operator's next action after an ambiguous button press is to hold it longer on a device that already worked.
-- per-board: the GPIO is a `board_profile.h` field. A board with no usable button declares the field absent, its answer to this case is honestly "reflash", and that fact is announced (`flags` bit 0, [CXC-REPOINT-ANNOUNCE]) so the fleet report says WHICH devices lack an escape hatch rather than implying all have one — [DEC-(a private host name, not published)-ESCAPE-HATCH-WHERE-GPIO-DECLARED], now ratified in the same shape this spec originally proposed.
+- per-board: the GPIO is a `board_profile.h` field. A board with no usable button declares the field absent, its answer to this case is honestly "reflash", and that fact is announced (`flags` bit 0, [CXC-REPOINT-ANNOUNCE]) so the fleet report says WHICH devices lack an escape hatch rather than implying all have one — the private escape-hatch-where-gpio-declared decision, now ratified in the same shape this spec originally proposed.
 - guard: 3 seconds, not a tap. The BOOT button is also the download-mode strap; a short press at reset must retain its existing meaning.
 - part-of: [SPEC:CXC-REPOINT]
 
@@ -217,8 +217,8 @@ artifact-readiness: code-generation
 - the-claim-in-circulation: "mDNS was deliberately removed (`wifi.cpp:20`), so a device cannot resolve `COMPOSEIO_MQTT_BROKER`."
 - the-distinction-that-was-missed: ⚠ what was removed is the mDNS RESPONDER — the component that ADVERTISES `cyd.local`, absent from the ESP-IDF v5.x bundle. The RESOLVER is a separate facility living in lwIP, and `CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES=y` is present in `sdkconfig.cyd`, `sdkconfig.qualia_display`, `sdkconfig.hosyond_s3` and `sdkconfig.waveshare_c6` — all four WiFi boards. That symbol makes lwIP send one-shot multicast queries for `*.local` names through `getaddrinfo`, which is the path `esp_http_client` and `esp-mqtt` both take.
 - confidence: 0.5
-- evidence-grade: INFERRED FROM CONFIG, NOT MEASURED ON HARDWARE. This was previously an OPTIONAL experiment for the ordinary binding. [DEC-(a private host name, not published)-RESCUE-HOSTNAME-AND-CAPTIVE-PORTAL] makes it the RESOLUTION PATH FOR THE COMPILED FLOOR ITSELF — the answer of last resort now depends on the thing this node has never measured on real silicon. This is a PRE-INTEGRATION QUESTION per [DX-SPEC-CARRIES-ITS-EVIDENCE] and MUST be answered before the bench flash, not after.
-- the-cheap-experiment: on ONE board, set the per-device binding to `store=http://NODERED_HOST:8420` and publish. Confirmation either happens or the device reverts with reason `no-dns` within 120 seconds. ⭐ The commit-confirmed machinery makes this experiment FREE and SELF-CLEANING — that is a second-order payoff of the design worth noticing.
+- evidence-grade: INFERRED FROM CONFIG, NOT MEASURED ON HARDWARE. This was previously an OPTIONAL experiment for the ordinary binding. The private rescue-hostname-and-captive-portal decision makes it the RESOLUTION PATH FOR THE COMPILED FLOOR ITSELF — the answer of last resort now depends on the thing this node has never measured on real silicon. This is a PRE-INTEGRATION QUESTION per [DX-SPEC-CARRIES-ITS-EVIDENCE] and MUST be answered before the bench flash, not after.
+- the-cheap-experiment: on ONE board, set the per-device binding to `store=http://<bus-storage-host>:8420` and publish. Confirmation either happens or the device reverts with reason `no-dns` within 120 seconds. ⭐ The commit-confirmed machinery makes this experiment FREE and SELF-CLEANING — that is a second-order payoff of the design worth noticing.
 - negative-control: the same board pointed at `http://definitely-not-a-host.local:8420` MUST revert with `no-dns`. If it reverts with `store-unreachable` instead, the resolver is returning something for a name that does not exist and the whole result is void.
 - rescue-boot-timeout: PROPOSED default — if `.local` resolution has not succeeded within 10 seconds of a compiled-floor boot, treat it as failed and raise the captive portal (on boards capable of it) rather than retrying indefinitely. This value is NOT bench-verified; flag it as tunable pending the hardware measurement above.
 - if-it-works: the ratified rescue design accepts the risk this node used to warn against — `compose-bus-rescue.local` IS the compiled default now. The captive-portal AP ([CXC-REPOINT-CAPTIVE-PORTAL]) exists specifically as the fallback for the case a name-based rescue floor cannot resolve with zero infrastructure.
@@ -227,13 +227,13 @@ artifact-readiness: code-generation
 ### [CXC-REPOINT-CAPTIVE-PORTAL] The WLED-Style Rescue: SoftAP + Manual Entry, Capability-Gated
 
 - trigger: raised ONLY when the compiled floor is reached (every NVS tier exhausted or unconfirmed) AND `compose-bus-rescue.local` fails to resolve within the rescue-boot-timeout ([CXC-REPOINT-MDNS]).
-- capability-gate: ONLY on a board whose `board_profile.h` declares the budget to vend a SoftAP (a new capability field, parallel to the escape-hatch GPIO field). A board that cannot (e.g. a CH32V003-class part, or any board without the flash/RAM budget for an HTTP server) does NOT attempt it and stops at the compiled default's un-resolved state — its honest answer is "reflash it", announced via a capability flag exactly like the escape-hatch flag — [DEC-(a private host name, not published)-RESCUE-HOSTNAME-AND-CAPTIVE-PORTAL].
+- capability-gate: ONLY on a board whose `board_profile.h` declares the budget to vend a SoftAP (a new capability field, parallel to the escape-hatch GPIO field). A board that cannot (e.g. a CH32V003-class part, or any board without the flash/RAM budget for an HTTP server) does NOT attempt it and stops at the compiled default's un-resolved state — its honest answer is "reflash it", announced via a capability flag exactly like the escape-hatch flag — the private rescue-hostname-and-captive-portal decision.
 - ssid: `composebus-recovery-NNNNN`, the WLED convention. PROPOSED: `NNNNN` = the last 5 hex digits of the device's STA MAC, for fleet-wide SSID uniqueness without a registry. PRE-INTEGRATION QUESTION: confirm whether this codebase already has a canonical short-id derivation to reuse instead (in the `build_fingerprints.json` style) rather than inventing a second one.
 - portal-contract: the AP serves a captive webpage (DNS-hijack redirect, the standard captive-portal pattern) with a form for the new ComposeBus binding (`name`/`mqtt`/`store`/`docs`, the SAME record shape as [CXC-REPOINT-BINDING]) AND WiFi `ssid`/`password`. Submission validates each field with the SAME rules as [CXC-REPOINT-PAYLOAD] (URI shape, host present, size ceiling) — a malformed submission is REFUSED with a visible on-page error and NOTHING IS WRITTEN, the same fail-closed posture as every other write path in this spec.
 - on-submit: writes the WiFi credentials to wherever this firmware already persists them at initial provisioning — PRE-INTEGRATION QUESTION: this spec assumes such a path exists and does not invent a second WiFi-credential store; confirm before build — and writes the submitted binding directly to the PER-DEVICE tier as CONFIRMED, not trialled: a human just typed it in on THIS board over a link only this board can see, so there is no round trip left to prove; the physical presence IS the round trip. Then restarts.
 - exit-without-submission: PROPOSED — the AP has its own timeout (5 minutes, unverified) after which it drops back to attempting `compose-bus-rescue.local` on a cadence, rather than holding the AP open forever and leaving the device permanently off the bus it is trying to rescue itself onto.
 - census-visibility: ⛔ while the AP is up, the device is NOT on ComposeBus — it has no uplink, so it CANNOT publish `_device/<id>/bus` during this state. `composeio fleet`'s existing absence-is-the-fault-report behaviour ([CXC-REPOINT-AC-CENSUS]) already covers this correctly: a device in captive-portal rescue reports as ABSENT, not as a new announce state. Do not add a `state=softap` value to [CXC-REPOINT-ANNOUNCE] — there is no channel to carry it while it would be true.
-- evidence-slot: EMPTY — this entire node is UNBUILT and UNMEASURED. [DEC-(a private host name, not published)-RESCUE-HOSTNAME-AND-CAPTIVE-PORTAL] records this as its own accepted open risk. See [CXC-REPOINT-AC-CAPTIVE-PORTAL].
+- evidence-slot: EMPTY — this entire node is UNBUILT and UNMEASURED. The private rescue-hostname-and-captive-portal decision records this as its own accepted open risk. See [CXC-REPOINT-AC-CAPTIVE-PORTAL].
 - part-of: [SPEC:CXC-REPOINT]
 
 ---
@@ -277,14 +277,14 @@ artifact-readiness: code-generation
 
 - binding: `MQTT_BROKER=<dev-broker-host>` in `deploy/can_mqtt_bridge/composeio-can-bridge.env:19`.
 - the-constraint: ⛔ that file's own header states THE REPO IS THE SOURCE OF TRUTH — edits made on the host are overwritten by the next deploy. So a repoint is a REPO EDIT plus a redeploy, and the two-tier NVS binding system in this spec must never write it. Do not give this class a runtime repoint; it would create a value that the next deploy silently reverts, which is a worse failure than not having the feature.
-- repoint-action: `MQTT_BROKER=${COMPOSEIO_MQTT_BROKER:(a private host name, not published)}` is NOT available — systemd `EnvironmentFile` does no shell expansion (the file says so). So the repo edit is the mechanism, and the requirement on this class is only that it ANNOUNCE.
+- repoint-action: `MQTT_BROKER=${COMPOSEIO_MQTT_BROKER:-<dev-broker-host>}` is NOT available — systemd `EnvironmentFile` does no shell expansion (the file says so). So the repo edit is the mechanism, and the requirement on this class is only that it ANNOUNCE.
 - announce: publish `_bridge/<id>/bus` with the SAME u32 layout, on the existing `CAN_BRIDGE_STATUS_S` cadence beside `_bridge/<id>/forwarding`. `source` = 1 (compiled/file).
 - confirm: the bridge's own `_bridge/<id>/forwarding` appearing on the NEW broker within one `CAN_BRIDGE_STATUS_S` period. Negative control: stop the unit and verify the publication STOPS — a periodic publication whose absence is not checked is a heartbeat nobody takes.
 - part-of: [SPEC:CXC-REPOINT]
 
 ### [CXC-REPOINT-CLASS-KIOSK] rpi5 Carousel Kiosk — And The Trap Is The LAUNCHER, Not The Address
 
-- binding: `kiosk.py --broker NODERED_HOST` in `~/.config/wayfire.ini:68` — already a NAME, so a DNS or `/etc/hosts` change repoints it with no edit at all.
+- binding: `kiosk.py --broker <dev-broker-host>` in `~/.config/wayfire.ini:68` — already a NAME, so a DNS or `/etc/hosts` change repoints it with no edit at all.
 - repoint-action: edit the line, or repoint the name. Add the `_device/carousel/bus` announce.
 - the-real-hazard: ⛔ the kiosk launches from a `wayfire.ini` autostart line, not a systemd unit. Restarting the process by hand PROVES the new command works and DOES NOT PROVE wayfire will launch it that way at login. Only a reboot tests the line that was actually edited. The same shape applies to `can0.service` (`Type=oneshot` / `RemainAfterExit=yes`).
 - so: the acceptance gate for this class is a COLD BOOT, and a pre-reboot check that passes is not evidence.
@@ -292,17 +292,17 @@ artifact-readiness: code-generation
 
 ### [CXC-REPOINT-CLASS-CONSOLE] Intelligence Console — Env, Plus One Announce
 
-- binding: env, via `services/service_hub/hub.py:700` and `:705`, both defaulting to `NODERED_HOST` — a name.
+- binding: env, via `services/service_hub/hub.py:700` and `:705`, both defaulting to `<dev-broker-host>` — a name.
 - repoint-action: set `COMPOSEIO_MQTT_BROKER`. No code edit for the address itself.
 - add: the console publishes `_app/console/bus` with the same u32 layout, so the console appears in the same census as the devices. ⛔ Without it the console is the one participant that can be on the wrong bus while displaying a fleet report about the right one — the observer omitted from its own observation.
 - part-of: [SPEC:CXC-REPOINT]
 
 ### [CXC-REPOINT-CLASS-PYTHON] The Python/MCP Tier — STORAGE Is Solved, The BROKER Is NOT
 
-- storage: SOLVED, and better than "env-overridable". `python/composeio/resolve.py:22-23` defaults to a NAME (`http://NODERED_HOST:8420` / `:8421`) and every `bus://` and `doc://` reference in the tier resolves through it. A DNS change moves the whole tier with no code edit.
-- broker: ⛔ NOT solved, and this is a finding. `python/composeio/app.py:705` and `python/composeio/transport_registry.py:141` both default to `broker="localhost"` — not `NODERED_HOST`, not an env var. `fleet.py:112` does read `COMPOSEIO_MQTT_BROKER`, but `ComposeApp` does not.
-- consequence-already-being-paid: ⭐ this IS the documented "dead bridge on default launch" hazard. Composer must be launched with `COMPOSEUX_MQTT_BROKER=NODERED_HOST` because ConnectionModule defaults to `localhost`, and every session's driving instructions carry that workaround. It has been read as a Composer quirk; it is a two-line default in the shared tier.
-- repoint-action: `app.py:705` and `transport_registry.py:141` default to `fleet.DEFAULT_BROKER` (which is already `os.environ.get("COMPOSEIO_MQTT_BROKER", "NODERED_HOST")`). One import, two lines.
+- storage: SOLVED, and better than "env-overridable". `python/composeio/resolve.py:22-23` defaults to a NAME (`http://<bus-storage-host>:8420` / `http://<document-store-host>:8421`) and every `bus://` and `doc://` reference in the tier resolves through it. A DNS change moves the whole tier with no code edit.
+- broker: ⛔ NOT solved, and this is a finding. `python/composeio/app.py:705` and `python/composeio/transport_registry.py:141` both default to `broker="localhost"` — not `<dev-broker-host>`, not an env var. `fleet.py:112` does read `COMPOSEIO_MQTT_BROKER`, but `ComposeApp` does not.
+- consequence-already-being-paid: ⭐ this IS the documented "dead bridge on default launch" hazard. Composer must be launched with `COMPOSEUX_MQTT_BROKER=<dev-broker-host>` because ConnectionModule defaults to `localhost`, and every session's driving instructions carry that workaround. It has been read as a Composer quirk; it is a two-line default in the shared tier.
+- repoint-action: `app.py:705` and `transport_registry.py:141` default to `fleet.DEFAULT_BROKER` (which is already `os.environ.get("COMPOSEIO_MQTT_BROKER", "<dev-broker-host>")`). One import, two lines.
 - what-that-fixes-beyond-this-spec: the dead-bridge hazard disappears fleet-wide, and the Python tier gains the SAME repoint mechanism as the storage tier — one env var, no code edit, forever.
 - five-hardcoded-literals-remain: `DEFAULT_MQTT = "mqtt://<dev-broker-host>:1883"` in `beepout_review.py:89`, `dsd_review.py:61`, `hookup_review.py:175`, `mcp_server.py:217` and `:292`. Same treatment, same line count.
 - part-of: [SPEC:CXC-REPOINT]
@@ -413,7 +413,7 @@ artifact-readiness: code-generation
 - negative-control: submit a malformed value (bad URI, oversized field). The page must show a visible error and NVS MUST be unchanged — verify by power-cycling and confirming the device is still in AP mode, not confirmed on garbage.
 - capability-gate-control: on a board WITHOUT the capability flag, confirm the AP is never raised at all, and the board's `flags` bit 1 reads set (no captive-portal capability) in [CXC-REPOINT-ANNOUNCE].
 - glass: a human actually completes the join flow on a phone or laptop, exactly as the WLED precedent this design cites is normally operated. A machine-only pass here would not prove the actual rescue path a stranded operator will use.
-- evidence-slot: EMPTY — entirely unbuilt. This is the highest-uncertainty node in this spec; [DEC-(a private host name, not published)-RESCUE-HOSTNAME-AND-CAPTIVE-PORTAL] names it as an accepted open risk, not a settled mechanism.
+- evidence-slot: EMPTY — entirely unbuilt. This is the highest-uncertainty node in this spec; the private rescue-hostname-and-captive-portal decision names it as an accepted open risk, not a settled mechanism.
 - part-of: [SPEC:CXC-REPOINT]
 
 ---
@@ -422,7 +422,7 @@ artifact-readiness: code-generation
 
 ### [DD-REPOINT-CONFIRM-WINDOW] RESOLVED — The Default Confirm Window Is 120 Seconds
 
-- decision: RESOLVED — [DEC-(a private host name, not published)-COMMIT-CONFIRM-WINDOW-120S] — 120 seconds, clamped [30, 600]. A deliberate deviation from this spec's original 90-second recommendation, carried directly into [CXC-REPOINT-REVERT].
+- decision: RESOLVED — the private commit-confirm-window-120s decision — 120 seconds, clamped [30, 600]. A deliberate deviation from this spec's original 90-second recommendation, carried directly into [CXC-REPOINT-REVERT].
 - lifecycle-position: decided
 - status: decided
 - rationale: measured boot-over-bus is 1,630 ms; 120 s is ~74x headroom, and the asymmetry favours generosity — a false revert costs a bounce, a false confirm costs a truck roll.
@@ -432,11 +432,11 @@ artifact-readiness: code-generation
 
 ### [DD-REPOINT-RESCUE-ADDRESS] RESOLVED — Overruled: The Rescue Floor Is A Name, Plus A Captive-Portal Fallback
 
-- decision: RESOLVED — [DEC-(a private host name, not published)-RESCUE-HOSTNAME-AND-CAPTIVE-PORTAL] — `compose-bus-rescue.local` baked in as the compiled default, falling back to a WLED-style SoftAP captive portal for manual entry when the name fails to resolve. This OVERRULES this spec's original proposal below.
+- decision: RESOLVED — the private rescue-hostname-and-captive-portal decision — `compose-bus-rescue.local` baked in as the compiled default, falling back to a WLED-style SoftAP captive portal for manual entry when the name fails to resolve. This OVERRULES this spec's original proposal below.
 - lifecycle-position: decided
 - status: decided
 - rationale: David overruled this spec's own recommendation (below) directly; the ruling stands on his verbatim reasoning, not this spec's — see `davids-ruling-verbatim`.
-- what-was-proposed-and-rejected: keep `<dev-broker-host>` as the compiled default, AND commit the real values — either track the header, or generate it at build time from a tracked, secrets-free `bus_defaults.h` with only WiFi credentials remaining gitignored. Rationale at the time: the migration plan's Ruling 2 keeps NODERED_HOST at that address permanently, and the addresses are not secrets — they already appear on every scene YAML comment line in the repo.
+- what-was-proposed-and-rejected: keep `<dev-broker-host>` as the compiled default, AND commit the real values — either track the header, or generate it at build time from a tracked, secrets-free `bus_defaults.h` with only WiFi credentials remaining gitignored. Rationale at the time: the migration plan's Ruling 2 keeps <dev-broker-host> at that address permanently, and the addresses are not secrets — they already appear on every scene YAML comment line in the repo.
 - davids-ruling-verbatim: "compose-bus-rescue.local baked in, if that fails to resolve, publish a wifi network 'composebus-recovery-NNNNN' that publishes a webpage that allows manual entry and saving of the new composebus IP addr and wifi SSID/PWD. This is the WLED model for joining a wifi network." (2026-08-18)
 - open-risk-carried-forward: the `.local` rescue-resolution path is UNMEASURED on this silicon — [CXC-REPOINT-MDNS] and [CXC-REPOINT-AC-RESCUE-MDNS] make this the load-bearing pre-integration question for the whole rescue floor. The captive portal itself is ALSO wholly unbuilt — [CXC-REPOINT-CAPTIVE-PORTAL]'s evidence slot is EMPTY.
 - new-build-surface: an mDNS/.local resolver path plus a SoftAP + captive HTTP server with an NVS-persisted credential/broker form — engineering fact, not a re-argument.
@@ -446,7 +446,7 @@ artifact-readiness: code-generation
 
 ### [DD-REPOINT-BUTTON-SCOPE] RESOLVED — Escape Hatch Wherever `board_profile.h` Declares A GPIO
 
-- decision: RESOLVED — [DEC-(a private host name, not published)-ESCAPE-HATCH-WHERE-GPIO-DECLARED] — matches this spec's original proposal essentially verbatim: implement wherever a GPIO is declared in `board_profile.h`, and announce its absence via `flags` bit 0.
+- decision: RESOLVED — the private escape-hatch-where-gpio-declared decision — matches this spec's original proposal essentially verbatim: implement wherever a GPIO is declared in `board_profile.h`, and announce its absence via `flags` bit 0.
 - lifecycle-position: decided
 - status: decided
 - rationale: an honestly-reported gap is better than a delayed capability, and the flag turns a board audit into a query. Blocking the build on a full audit first delays a capability in order to remove an uncertainty the flag already reports.
