@@ -494,6 +494,28 @@ artifact-readiness: system-design
 - workspace: composeio
 - project-name: composeio
 
+### [CXC-RM-TIME-SOURCES] Planned — Named Time Sources (a bus contract; first consumer: the SVG motion block)
+- goal: A bus contract for NAMED TIME SOURCES. A time source is a bus namespace `time/<name>` holding RETAINED settings: the time it was set to, the real time at which that setting took effect, and a rate such as 1, 2 or -1. Every display computes the current time from them. A rate change re-anchors, so the time continues without a jump. Any widget or generator binds to a named source and, with none named, uses the real bus clock `_bus/time`. Source: DSD-C D3 (the contract as chosen) and DSD-D D3 (it gets its own roadmap item, with the SVG widget as its first user), both defined in [CXC-SVGM-OPERATOR-ANSWERS].
+- why: the operator wants a time that a bus message can set to any time, run at 2x the normal rate, or run backwards (line 54141 of the design discussion), and he wants several sources side by side: the BSG game has "ship time on the galactica ... different than the time in the city of caprica" (line 54165). Any display or game application can use the contract; it is not specific to SVG.
+- first-consumer: [SPEC:CXC-SVGM] (`97-composeux-svg-motion-block.lts`). It keeps only how a widget binds to a source, in [CXC-SVGM-REQ-TIME-BINDING] and [CXC-SVGM-FN-TIME-BINDING].
+- names-and-formula: the setting names `origin` (the time it was set to) and `anchor` (the real time at which that took effect), and the rate, are the spec writer's names [A]: DSD-C D3 names no keys. Current time = origin + rate x (now - anchor), where now is bus time [A]. A rate change publishes a new anchor and a new origin equal to the current time at that instant, in ONE message with all three settings [A].
+- contract-tests: moved from spec 97 revision 0.2, evidence EMPTY: at rate 1 the computed time advances 90 s over 90 s of bus time, at rate 2 it advances 180 s, at rate -1 it falls 90 s; a change from rate 1 to rate 2 at bus time t leaves the computed time at t unchanged and doubles its speed afterwards; a display started later computes the current time within a stated tolerance of one that was running; a consumer with no source named follows `_bus/time`.
+- scope-out: who publishes a source (the operator asked whether the ship time is modelled in a bus application of the ship, line 54184, and then deferred the game, line 54206); clock synchronisation between displays (the sync limit of [CXC-SVGM-GOALS]); bus authentication. The compressed game time scale and the ship's bus application are examples from the DSD-C D3 label and the operator's question, not specified here.
+- open-question: the wire encoding: the units, the keys, one message or three namespaces, and whether the rate may be 0 (the formula gives a frozen time) [A].
+- open-question: resolution between the 1 Hz ticks of `_bus/time` ([BLOCK-BUS-TIME]), and which local clock a display uses between ticks.
+- open-question: a source that is missing, malformed or expired: fall back to `_bus/time`, hold the last time, or show the T = 0 state ([CXC-SVGM-Q-TIME-ABSENT] asks it on the widget side).
+- open-question: overlap with the time service of spec 79, which already names `time/base` and a `time/<body>` family ([CXC-TIME-SERVICE-INTENT], [CXC-TIME-BASE], [CXC-TIME-BODY], [DD-TIME-WIRE-FORMAT]): whether a named source is a time body, needs another namespace root, or is a time body whose payload gains a rate ([CXC-SVGM-Q-TIME-BODY-OVERLAP]).
+- open-question: the retained settings must be re-sent before the retained expiry ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]); whether a rate-0 or long-stable source needs a declared refresh cadence.
+- spec: none yet. A spec for the contract is this item's first deliverable; until then the statements above and the binding in spec 97 are all that exist.
+- status: planned (created by spec 97 revision 0.3 on DSD-D D3).
+- part-of: [PROJECT:CXC-ROADMAP]
+- part-of: [CIO-ROADMAP]
+- stage: concept
+- stage-source: set by the spec writer of spec 97 revision 0.3 on the architect's instruction that the status is planned, mapped to concept, which is not an evidence stage; the item has a chosen contract (DSD-C D3, DSD-D D3) and no spec
+- workspace: composeio
+- project-name: composeio
+- see-also: [SPEC:CXC-SVGM], [CXC-RM-SVG], [CXC-RM-BEHAVIORS], [SPEC:CXC-TIME-SERVICE]
+
 ---
 
 ## 6. Critical Path & Sequencing
@@ -548,6 +570,9 @@ artifact-readiness: system-design
 [CXC-RM-M5] DEPENDS_ON [CXC-RM-M1]
 [PROJECT:CXC-ROADMAP] IMPLEMENTS [SPEC:CXC-RENDER]
 [CXC-RM-M4] RELATED_TO [CXC-CORPUS-UX]
+[CXC-RM-TIME-SOURCES] RELATED_TO [SPEC:CXC-SVGM]
+[CXC-RM-TIME-SOURCES] RELATED_TO [CXC-RM-SVG]
+[CXC-RM-TIME-SOURCES] RELATED_TO [SPEC:CXC-TIME-SERVICE]
 
 ---
 

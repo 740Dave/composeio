@@ -1,7 +1,7 @@
 ---
-scope: "The animated SVG widget as ONE general ComposeUX block with three motion sources (the SMIL timeline, bus bindings on SVG element attributes, and declarative generators), plus choice groups, roles and anchors for variant swapping, a priority list that decides who controls a part, extensible cut and crossfade transitions, named time sources, and stroke, dash and outline-drawing animation, all lowering to the Canvas contract. REVISION 0.2 of the first draft: goals, requirements, functionality, a seven-segment requirements check, two worked acceptance examples, a scope account against two roadmap items, open questions, and empty evidence slots."
+scope: "The animated SVG widget as ONE general ComposeUX block with three motion sources (the SMIL timeline, bus bindings on SVG element attributes, and declarative generators), plus choice groups, roles and anchors for variant swapping, a priority list that decides who controls a part, extensible cut and crossfade transitions, how a widget binds to a named time source, and stroke, dash and outline-drawing animation, all lowering to the Canvas contract. REVISION 0.3 of the first draft: goals, requirements, functionality, a seven-segment requirements check, two worked acceptance examples (the operator's own two designs), a scope account against the roadmap, open questions, and empty evidence slots."
 audience: "Render-engine developers, widget authors, the architect ratifying the spec, a cold auditor comparing it to the operator's own words"
-boundary: "IN: what the block must do (goals), the testable properties any implementation must hold (requirements), and the declared surface (functionality), expressed in the EXISTING bindings and behaviors vocabulary wherever one exists; the stroke, dash and outline-drawing needs of the motivating artwork and of light panels; the CONTRACT of a named time source. OUT: the SMIL subset itself ([CXC-SVG-SMIL], referenced, not restated); any deployment of the block (a launcher tile, a full-screen view, a kiosk carousel); who publishes a time source; clock synchronisation between displays; bus authentication; and any named private artwork."
+boundary: "IN: what the block must do (goals), the testable properties any implementation must hold (requirements), and the declared surface (functionality), expressed in the EXISTING bindings and behaviors vocabulary wherever one exists; the stroke, dash and outline-drawing needs of the motivating artwork and of light panels; how a widget BINDS to a named time source. OUT: the contract of a named time source itself (it is the roadmap item [CXC-RM-TIME-SOURCES]); the SMIL subset itself ([CXC-SVG-SMIL], referenced, not restated); any deployment of the block (a launcher tile, a full-screen view, a kiosk carousel); who publishes a time source; clock synchronisation between displays; bus authentication; and any named private artwork."
 not-this: "Not a second behavior vocabulary: every term is an existing [SPEC:CXC-BIND] or [SPEC:CXC-DSL] term unless a node says it is NEW and why. Not a decision document: open questions stay QUESTIONS and each carries an EMPTY answer slot. Not built: nothing here is implemented, and every evidence slot reads EMPTY."
 depends-on: [18-composeux-svg.lts, 16-composeux-bindings-behaviors.lts, 22-composeux-expression-dsl.lts, 12-composeux-render-engine.lts]
 domain: plt.cux
@@ -10,49 +10,71 @@ artifact-readiness: system-design
 ---
 # ComposeUX SVG Motion Block [SPEC:CXC-SVGM]
 
-> One `svg` widget, three motion sources, one Canvas contract. The SMIL timeline ([CXC-SVG-SMIL]) is already specified; this spec adds bus-bound element attributes and generators, plus the choice groups, roles and anchors that let a part of the artwork swap between variants, a priority list that says who controls a part, cut and crossfade transitions with their own extension point, named time sources, and the stroke, dash and outline-drawing animation the motivating artwork needs. It EXTENDS [CXC-RM-SVG] and [CXC-RM-BEHAVIORS]; it does not replace either.
+> One `svg` widget, three motion sources, one Canvas contract. The SMIL timeline ([CXC-SVG-SMIL]) is already specified; this spec adds bus-bound element attributes and generators, plus the choice groups, roles and anchors that let a part of the artwork swap between variants, a priority list that says who controls a part, cut and crossfade transitions with their own extension point, a binding to named time sources, and the stroke, dash and outline-drawing animation the motivating artwork needs. It EXTENDS [CXC-RM-SVG] and [CXC-RM-BEHAVIORS]; it does not replace either.
 
 ---
 
 ## 0. Provenance and reading rules
 
-### [CXC-SVGM-OPERATOR-WORDS] The operator's own words (the only source of intent)
+### [CXC-SVGM-OPERATOR-WORDS] The operator's own words (the register of intent)
 
 - status: quoted
-- rule: this node is the sole place intent is quoted from the transcript and from DSD comments. Everything else in this spec either cites it, cites a recorded DSD answer ([CXC-SVGM-OPERATOR-ANSWERS]), or is marked [A]. Quotes are verbatim except for the redaction and the cut recorded under `redaction` and `cut`. Line numbers are the `index` field of the extracted statement list; they are treated as the transcript line [A].
+- rule: this node is the register of the operator's own words: each statement of his that this spec relies on, quoted whole, and each comment he wrote in a DSD answer. Another node may quote a fragment of these words or of a chosen DSD answer; such a fragment is verbatim, spelling included, and carries its source line or answer label. Quotes are verbatim except for the redaction and the cut recorded under `redaction` and `cut`. Line numbers are the `index` field of the extracted statement list; they are treated as the transcript line [A]. A statement the operator typed while a reply was running was first queued and then delivered; the line cited is the delivered, human-origin record (line 54151 for the statement queued at line 54145).
+- sic: the operator's "biding" (line 51108) and "them moment" (line 54206) are quoted as typed.
 - operator-said: **The operator said** (line 51015): "Oh, this is interesting - this type of animation is something that I could see wanting to have support for in our Skia rendering layer.  Is that what you're adding, so that we can re-implement the full animation experience as a ComposeUX widget?"
 - operator-said: **The operator said** (line 51108): "This animation widget is definitely specific to this logo, but the concept is actually extensible and pretty generic.  In fact, I'm 100% sure we're going to use a SVG animation widget in the BSG game - even something as simple as a simulated 7 segment display for time could be animated in this way - if you connect the bus_time to a widget biding, for example.  Or create a greeble pattern for a matrix of lights and have them randomly turn on/off using random colors for each on state - this could be used to create the kind of high-color computer panels that were used in Star Trek: TOS."
 - operator-said: **The operator said** (line 51145): "Yes, I recall the seven segment widget, but this is a more abstract and reusable way of implementing it; comparing this model to that widget is a good way of validating requirements.  How would you use/extend this kind of generic block to *fully* implement the dynamism of the current animation?  Add a binding that allows programmatic control or setting of the fill colors/animation?"
 - operator-said: **The operator said** (line 51198): "One thing to keep in mind - I fully intend to create different typeface treatments of the "[wordmark part]" portion of the SVG (but keep the "[emblem part]" element unmodified).  The code would then switch randomly between different SVG objects for "[wordmark part]" at different sizes.  I'd imagine the best way to do this is for each [wordmark part] to be in a different layer?  This is also very relevant for the widget design itself, as on/off can be tied to layer and/or element visibility, with an optional rule that says at least one "[wordmark part]" element must be visible."
 - operator-said: **The operator said** (line 51481): "Is it worth pulling in all of CXC-RM-SVG and CXC-RM-BEHAVIORS?  My gut instinct says yes."
+- operator-said: **The operator said** (line 54126, a QUESTION): "Your proposal seems to be a blend of the best of all worlds, and somewhat different from the original item - am I interpreting this correctly?"
+- operator-said: **The operator said** (line 54141): "Imagine two UX examples: 1) a clock with no hour numbers, only minute ticks, and each is in an on/off layer emulating a LED in a svg file.  As the time advances, more and more of the minute ticks are "enabled". A bus message can set the clock to any random time, or tell it to count time at 2x the normal actual time rate, or count time backwards (as if in a time warp).  b) A sci-fi control panel with a grid of 12x24 on/off elements, each simulating a LED.  Each of the individual elements is tied to a bus signal that will enable overlay artwork that appears to be a lit button, and each artwork element is bound to a random color generator.  Test these designs for implementability against your proposal; if you don't think these examples stretch the bounds of the design, invent ones that do, please."
+- operator-said: **The operator said** (line 54151): "It's more helpful for me to understand what *breaks* the design you've proposed."
+- operator-said: **The operator said** (line 54165): "So there is a concept in the BSG game about different time sources, e.g ship time on the galactica might be different than the time in the city of caprica.  Re your #3, this is a real issue, but FWIW, there's so little latency in general on the bus that as long as a bus emitter is being efficient in its messaging, actual measured latency is minimial across ESP32 driven displays on the low-end to RPI or MacOS displays or a 7 segment display.  Not perfect, but pretty darn good for the relative neweness of the model itself.  4. Understood.  Understood/agreed that smallest boards can't handle 1,728 slots - that'd have to be multiple C32V003s, if we insisted on implementing via that chipset. Don't try to fix #4, broker security is not a challenge I'm ready to tackle anytime soon."
+- operator-said: **The operator said** (line 54184): "The ship time might have been modeled inside a bus app for the galactica itself?  Not sure if we got that far, but the bus app was going to contain the damage / damage control model for galactica, as well as location of the ship, inventory, location of key personnel within the ship, etc."
+- operator-said: **The operator said** (line 54206): "Ah, I can't wait to return to the BSG game, but let's leave it be for them moment.  I think you have enough to close out this design session for this particular issue.  Close the session, please and proceed with the defined process."
 - operator-said: **The operator said** (DSD-A D1 comment, no transcript line): "Would rather wait until the entire dynamic code can be re-implemented in our Skia layer with a SVG_widget. ..."
 - operator-said: **The operator said** (DSD-B D1 comment, no transcript line): "Randomness can come from an internal seed value or be optionally bound to an external source of entropy that may implement a different meaning of "randomness""
 - operator-said: **The operator said** (DSD-B D2 comment, no transcript line): "What we're essentially talking about are frames in an animation that can be on or off dynamically/randomly.  So while there are many types of possible ways of cutting between two frames, like the many many options in iMovie, we can start with a simple hard cut and crossfading over n interval in milliseconds.  It would be ideal if the type of cut had it's own API for extensibility to other types of cuts, e.g. a Kurosawa-style wipe."
 - operator-said: **The operator said** (DSD-B D5 comment, no transcript line): "Let's discuss this in console and then you can file a new DSD for this item to memorialize our design decisions."
+- operator-said: **The operator said** (DSD-D D1 comment, no transcript line): "We do not need to actually build the clock example.  But the behavior in A would be the correct choice if we built it.  If building it is a good test case, you can do so."
 - redaction: in the line 51198 quote, the artwork's own part names were replaced by "[wordmark part]" and "[emblem part]" because the artwork is private and this repository is public. Nothing else was altered. The DSD-A D1 answer was given to the question whether the animation may become a fixed loop without its outline-drawing flourish, and its chosen option was "Neither / None — explain".
 - cut: the DSD-A D1 comment has a second sentence, an operational instruction about a device connection. It is outside this spec and is omitted; the ellipsis in the quote above marks the cut. Nothing else was cut.
 - out-of-scope-answer: DSD-A D2 chose how the animation appears in a launcher carousel. That is a deployment of the block, not part of it, and is out of scope here.
 - part-of: [SPEC:CXC-SVGM]
 
-### [CXC-SVGM-OPERATOR-ANSWERS] The operator's DSD answers that this revision folds in
+### [CXC-SVGM-OPERATOR-ANSWERS] The operator's DSD answers that this spec folds in
 
-- rule: DSD-B is the operator's first DSD answer of 2026-12-01 (five decisions D1 to D5, on readings of his words that the first draft had to pick). DSD-C is his second DSD answer of 2026-12-01 (four decisions D1 to D4, on who controls an animated part and on named time sources); all four were accepted as worded. DSD-A is his earlier DSD answer, on the logo in a launcher carousel. The chosen option text is the requirement; it is reproduced here and cited by label (DSD-B D2, DSD-C D1) everywhere else.
+- rule: DSD-B (five decisions D1 to D5), DSD-C (four decisions D1 to D4) and DSD-D (three decisions D1 to D3) are the operator's DSD answers on readings of his words that earlier drafts had to pick. Each was recorded on 2026-11-30 (the local date of the record; the answers were submitted on 2026-12-01 UTC). DSD-B D1, D3 and D4, all of DSD-C, and DSD-D D2 and D3 were accepted as worded; DSD-B D2 and D5 and DSD-D D1 were answered "Neither / None" with a comment of his. DSD-A is his earlier DSD answer, on the logo in a launcher carousel. The chosen option text is the requirement; it is reproduced here and cited by label (DSD-B D2, DSD-C D1, DSD-D D3) everywhere else.
 - dsd-b-d1-chosen: Different on every launch: with no seed set, the widget draws a fresh seed at start and logs it, so any run can be replayed; tests always set a seed. (His comment is in [CXC-SVGM-OPERATOR-WORDS].)
 - dsd-b-d2-chosen: Neither / None — explain. (His comment, in [CXC-SVGM-OPERATOR-WORDS], replaces the animated size change with a hard cut and a crossfade over n ms, and asks for an API for the type of cut.)
 - dsd-b-d3-chosen: Off means hidden: an off light is not drawn (its visibility is off), as you suggested; the panel artwork shows any unlit-lamp look underneath.
 - dsd-b-d4-chosen: Specify here everything the logo and panels need, including dashed lines and stroke animation; every other open roadmap item stays listed with its status.
 - dsd-b-d5-chosen: Neither / None — explain. (His comment, in [CXC-SVGM-OPERATOR-WORDS], deferred the decision to a second DSD; DSD-C D1 and D2 are that decision.)
-- dsd-c-d1-chosen: Two cases: an animation that varies a value keeps today's rule (a bus value becomes the base it varies around); for a generated value, the sources of each part form a priority list, with the generator at the bottom, so a bus write takes the part over until it is cleared or its lifetime ends, and control then returns to the generator mid-sequence; the normal control path is the generator's own settings (seed, rate, palette, calm, playing), with per-part writes kept for deliberate overrides.
-- dsd-c-d2-chosen: Adopt all of them: the priority list is kept per part AND per attribute (visibility and colour can have different sources); a generator can be triggered by a rate or by a change in another value, and a change-triggered random choice is computed from the seed, the element index and the triggering message's timestamp, so every display picks the same colour; a large grid uses one value per element or a message that changes one entry, never a whole-array rewrite by several writers; transitions (cut or crossfade) apply to every change whatever its source, always run on real time, and a new change restarts a running fade from what is currently shown; retained seeds and overrides are re-sent before the bus's retained-value expiry, and an override's lifetime is timed against bus time; priority resolution may run on the display itself or, for boards too small to hold it, on an upstream resolver that publishes the winning values.
-- dsd-c-d3-chosen: A time source is a bus namespace time/<name> holding retained settings (the time it was set to, the real time at which that took effect, and a rate such as 1, 2 or -1); every display computes the current time from them; a rate change re-anchors so the time continues without a jump; any widget or generator binds to a named source, defaulting to the real bus clock _bus/time; spec 97 defines only this contract, and who publishes a source (for example a future Galactica bus app publishing ship time, or the BSG game's compressed time scale) is outside spec 97.
-- dsd-c-d4-chosen: State three limits: displays agree closely but not exactly, based on your measurement that bus latency is small across ESP32, Pi, macOS and seven-segment displays when publishers send efficiently, so no clock-sync work is done now; the bus has no authentication, so any peer can write an override, which you have accepted for now (each writer's priority is still assigned by the widget's own declaration, not by the message); a generator bound to an external entropy source cannot be replayed and cannot keep two displays identical.
+- dsd-c-d1-chosen: Two cases: an animation that varies a value keeps today's rule (a bus value becomes the base it varies around); for a generated value, the sources of each part form a priority list, with the generator at the bottom, so a bus write takes the part over until it is cleared or its lifetime ends, and control then returns to the generator mid-sequence; the normal control path is the generator's own settings (seed, rate, palette, calm, playing), with per-part writes kept for deliberate overrides
+- dsd-c-d2-chosen: Adopt all of them: the priority list is kept per part AND per attribute (visibility and colour can have different sources); a generator can be triggered by a rate or by a change in another value, and a change-triggered random choice is computed from the seed, the element index and the triggering message's timestamp, so every display picks the same colour; a large grid uses one value per element or a message that changes one entry, never a whole-array rewrite by several writers; transitions (cut or crossfade) apply to every change whatever its source, always run on real time, and a new change restarts a running fade from what is currently shown; retained seeds and overrides are re-sent before the bus's retained-value expiry, and an override's lifetime is timed against bus time; priority resolution may run on the display itself or, for boards too small to hold it, on an upstream resolver that publishes the winning values
+- dsd-c-d3-chosen: A time source is a bus namespace time/<name> holding retained settings (the time it was set to, the real time at which that took effect, and a rate such as 1, 2 or -1); every display computes the current time from them; a rate change re-anchors so the time continues without a jump; any widget or generator binds to a named source, defaulting to the real bus clock _bus/time; spec 97 defines only this contract, and who publishes a source (for example a future Galactica bus app publishing ship time, or the BSG game's compressed time scale) is outside spec 97
+- dsd-c-d3-note: DSD-D D3 moved this contract out of spec 97 into the roadmap item [CXC-RM-TIME-SOURCES]. The text above is kept as he chose it; spec 97 now keeps only how a widget binds to a source ([CXC-SVGM-REQ-TIME-BINDING]).
+- dsd-c-d4-chosen: State three limits: displays agree closely but not exactly, based on your measurement that bus latency is small across ESP32, Pi, macOS and seven-segment displays when publishers send efficiently, so no clock-sync work is done now; the bus has no authentication, so any peer can write an override, which you have accepted for now (each writer's priority is still assigned by the widget's own declaration, not by the message); a generator bound to an external entropy source cannot be replayed and cannot keep two displays identical
+- dsd-d-d1-chosen: Neither / None — explain. (His comment, in [CXC-SVGM-OPERATOR-WORDS]: the clock example need not be built; the behaviour of option A would be the correct choice if it were built; building it as a test case is permitted.) Option A, as the question put it: 60 minute-of-the-hour ticks; tick N is lit once the minute reaches N; all ticks are dark at the top of the hour; ticks go dark one by one when time runs backwards.
+- dsd-d-d2-chosen: The override wins: the rule constrains only what the generator does, and a deliberate bus override is obeyed even if it leaves nothing visible, with a warning logged
+- dsd-d-d3-chosen: Give named time sources their own roadmap item as a bus contract, with the SVG widget as its first user; spec 97 keeps only how a widget binds to one
 - part-of: [SPEC:CXC-SVGM]
-- see-also: [CXC-SVGM-OPERATOR-WORDS]
+- see-also: [CXC-SVGM-OPERATOR-WORDS], [CXC-SVGM-ARCHITECT-CALLS]
+
+### [CXC-SVGM-ARCHITECT-CALLS] The architect's own calls of revision 0.3 (each marked [A])
+
+- rule: these settle questions the second audit of revision 0.2 raised and the operator has not been asked. Each is an inference or a proposal [A], not a decision, and none is promoted to one ([DX-INTERPRETATION-IS-AN-INFERENCE]). The operator can reverse any of them.
+- call-rate: [A] "rate" among the generator's settings (DSD-C D1, "seed, rate, palette, calm, playing") means the generator's EVENT rate, how often it changes things. A separate control, `speed`, sets how fast the generator's time runs. Reason: DSD-C D2 uses "rate" for the trigger ("a generator can be triggered by a rate"). Lands in: [CXC-SVGM-REQ-PARAMS], [CXC-SVGM-FN-PARAMS], [CXC-SVGM-FN-TRIGGERS].
+- call-input-list: [A] the generator's input list of [CXC-SVGM-REQ-GENERATOR] is the version-one contract. It may be extended later without changing the meaning of an input already in it.
+- call-change-timestamp: [A] a change-triggered random draw uses the timestamp of the ORIGINAL state change, which the publisher must carry unchanged when it re-sends a retained value. It never uses the envelope timestamp of a re-send. Reason: [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON] gives a re-send a fresh envelope timestamp, so a draw from it would differ on a late display, against the outcome of DSD-C D2 that every display picks the same colour. Lands in: [CXC-SVGM-REQ-TRIGGERS], [CXC-SVGM-FN-TRIGGERS], [CXC-SVGM-Q-LATE-JOIN-DRAW], [CXC-SVGM-Q-MESSAGE-TIMESTAMP].
+- part-of: [SPEC:CXC-SVGM]
+- see-also: [CXC-SVGM-OPERATOR-ANSWERS]
 
 ### [CXC-SVGM-CONVENTIONS] How to read this spec
 
-- marker-a: [A] marks a clause that does not come from the operator's words or from a recorded DSD answer. It covers BOTH an inference by this spec's author AND a proposal the architect made in the 2026-11-30 session (its "decomposition") that the operator did not ratify. Every clause sourced only to the architect's decomposition carries [A]; none is promoted to a decision ([DX-INTERPRETATION-IS-AN-INFERENCE]). A clause with no [A] cites a quoted line or a DSD answer.
-- marker-citation: a `source:` line names the quoted line (line 51198), the DSD answer (DSD-B D2, DSD-C D1, defined in [CXC-SVGM-OPERATOR-ANSWERS]), or [A]. Where a quoted line is a QUESTION that the spec treats as a goal, the source line says so.
+- marker-a: [A] marks a clause that does not come from the operator's words or from a recorded DSD answer. It covers an inference by this spec's author, a proposal the architect made in the 2026-11-30 session (its "decomposition") that the operator did not ratify, and a call the architect made in revision 0.3 ([CXC-SVGM-ARCHITECT-CALLS]). None is promoted to a decision ([DX-INTERPRETATION-IS-AN-INFERENCE]).
+- marker-rule: a clause with no [A] MUST cite a quoted line or a DSD answer, in its own text or in the `source:` line of its node. Revision 0.3 swept for clauses that broke this rule and sourced or marked each one it found. The sweep is not a proof; a clause found with neither a source nor a mark is a defect to be reported.
+- marker-citation: a `source:` line names the quoted line (line 51198), the DSD answer (DSD-B D2, DSD-C D1, DSD-D D3, defined in [CXC-SVGM-OPERATOR-ANSWERS]), or [A]. Where a quoted line is a QUESTION that the spec treats as a goal, the source line says so.
 - marker-question: a node whose id starts `CXC-SVGM-Q-` is an open QUESTION. The spec does not answer it; it lists what the answer changes, and its `answer:` slot reads EMPTY until the operator or architect fills it.
 - marker-empty: `EMPTY` means the answer or the evidence has not been produced ([DX-SPEC-CARRIES-ITS-EVIDENCE]).
 - marker-new-id: an id a clause proposes but this spec does not define is written `[NEW:<ID>]` in prose only, never as a reference.
@@ -63,20 +85,22 @@ artifact-readiness: system-design
 ### [CXC-SVGM-PLACEMENT] Why a new numbered spec, linked to spec 18  [PLACEMENT UNRATIFIED]
 
 - decision-needed: placement is not ruled ([CXC-VISION-PLACEMENT]).
-- reason: this spec is about three times the size of the 30 KB spec 18. Spec 18 is the SVG parser and its SMIL subset; this block adds a second and third motion source, a generator model, a control model, time sources and a requirements check, none of which the parser contract depends on. Inserting it after section 4 would bury the SMIL subset the parser tests read.
+- reason: this spec is more than three times the size of the 30 KB spec 18 (measured at revision 0.3). Spec 18 is the SVG parser and its SMIL subset; this block adds a second and third motion source, a generator model, a control model, a time-source binding and a requirements check, none of which the parser contract depends on. Inserting it after section 4 would bury the SMIL subset the parser tests read.
 - link: spec 18 gains one short pointer section after section 4 ([CXC-SVG-MOTION-POINTER]); this spec depends on spec 18 in its frontmatter and by edge.
 - filename: 97 is the first number free in the directory [A]. The directory carries known number collisions, so the number is a placeholder.
 - part-of: [SPEC:CXC-SVGM]
 
-### [CXC-SVGM-REVISION] What revision 0.2 changed, and why
+### [CXC-SVGM-REVISION] What revision 0.3 changed, and why
 
-- revision: 0.2 folds in an audit of the first draft (verdict: minor revision) and the operator's two DSD answers of 2026-12-01. Nothing here is built.
-- corrected-missing: the choice rule is OPTIONAL with an explicit no-rule default ([CXC-SVGM-REQ-CHOICE], [CXC-SVGM-FN-CHOICE], line 51198); the game is named as a committed consumer ([CXC-SVGM-GOALS], line 51108); the DSD-A D1 comment cut is marked ([CXC-SVGM-OPERATOR-WORDS]).
-- corrected-altered: greeble on/off is visibility, not a paint ([CXC-SVGM-REQ-VISIBILITY-OFF], DSD-B D3); seven-segment parity is no longer a requirement of the block, the comparison yields requirements ([CXC-SVGM-SEVENSEG-REQS]); the "programmatic control" question is marked as a question taken as a goal in every requirement that builds on it; the fixed-loop non-goal is narrowed to the motivating logo's deployment ([CXC-SVGM-GOALS]); DSD-A D1 is no longer a source of determinism; the variant example uses `at-least: 1`.
-- corrected-invented: every clause sourced only to the architect's decomposition carries [A] ([CXC-SVGM-CONVENTIONS]); the precedence reversal is now decided by DSD-C D1 and carries that source ([CXC-SVGM-REQ-PRIORITY]); the states-and-transitions row of the scope account is attributed to its real source ([CXC-SVGM-SCOPE-ACCOUNT]).
-- corrected-claims: the completeness claims of the provenance node, the scope account and the greeble example are made true or removed; the seven-segment example's arithmetic is corrected; the facts omission (the existing widget's `clock_format`) is filled.
-- answered: seed per launch (DSD-B D1), cut and crossfade in place of an animated size change (DSD-B D2), off is hidden (DSD-B D3), scope of the roadmap items (DSD-B D4), control of a part, refinements and time sources and limits (DSD-C D1 to D4).
-- new-sections: transitions, time sources, the priority list, stroke and dash animation, two acceptance examples, the pre-integration list.
+- revision: 0.3 folds in the second audit of revision 0.2 (verdict: needs revision) and the operator's third DSD answer, DSD-D. Revision 0.2 had folded in an audit of the first draft and DSD-B and DSD-C. Nothing here is built.
+- corrected-missing: the operator's own words from the second half of the design discussion (lines 54126 to 54206) are quoted whole in [CXC-SVGM-OPERATOR-WORDS] and cited by line in the goals, both acceptance examples, [CXC-SVGM-REQ-TIME-BINDING] and the limits. His example of two time sources side by side (ship time and city time, line 54165) is a goal and a test row.
+- corrected-altered: acceptance example (a) is the operator's minute-tick LED clock, not a seven-segment clock ([CXC-SVGM-EXAMPLE-LED-CLOCK]); the seven-segment clock stays only in section 4. Both test designs and the set / 2x / backwards goal are attributed to line 54141. An example that came from a DSD label is no longer given as his words. The outcome he selected in DSD-C D2, that every display picks the same colour, is the requirement and now includes a display that joins late ([CXC-SVGM-REQ-TRIGGERS]). Quotes of him are verbatim; the setting names `origin` and `anchor` are marked [A]; the date of the DSD answers is the date of the record.
+- corrected-invented: the three-source split, the greeble example's short gap and exclusion rule, and the choice-rule-against-override clause are marked [A] or sourced (the last now by DSD-D D2).
+- answered: DSD-D D1 (the clock is optional to build; behaviour A is correct if it is built), DSD-D D2 (a bus override wins over a choice rule, with a warning), DSD-D D3 (the time-source contract has its own roadmap item). The architect's calls, each [A]: "rate" is the event rate and `speed` is separate; the generator's input list is the version-one contract; a change-triggered draw uses the original change's timestamp ([CXC-SVGM-ARCHITECT-CALLS]).
+- moved: the contract of a named time source moved to the roadmap item [CXC-RM-TIME-SOURCES]. Spec 97 keeps how a widget binds to a source. Its wire-encoding question moved with it.
+- corrected-claims: the register's, the conventions' and the pre-integration list's completeness claims are made true or turned into rules (the list now names every open question); the vocabulary map gained the rows it lacked; the size claim is measured.
+- corrected-layers: the three limits are no longer a requirement but non-goals and limits in [CXC-SVGM-GOALS]; the priority-list goal moved to the requirements, where it already was; a requirement no longer asserts what its own open question leaves open ([CXC-SVGM-REQ-RETAINED]); the late-join check states a tolerance; every bindable generator setting has a test; the state-not-frames requirement has an implementing function; the degrade requirement has a compliance row.
+- not-applied: the audit's optional cuts (anchors, upstream-resolver placement, evaluation at any T, cross-tier random vectors, seven-segment parity slots, role survival across a swap) are NOT applied in 0.3. Each stays marked [A] and awaits the architect's call.
 - part-of: [SPEC:CXC-SVGM]
 
 ---
@@ -89,7 +113,7 @@ artifact-readiness: system-design
 - goal: the block has committed consumers beyond the logo: the BSG game will use an SVG animation widget. Source: line 51108 ("100% sure we're going to use a SVG animation widget in the BSG game"). This bears on tier questions such as [CXC-SVGM-Q-EMBEDDED].
 - goal: it is implemented in the Skia rendering layer as a ComposeUX widget. Source: line 51015, and DSD-A D1 comment.
 - goal: the whole dynamic behaviour is reproduced, not a fixed loop of it. Source: DSD-A D1 comment ("wait until the entire dynamic code can be re-implemented") and line 51145 ("*fully* implement the dynamism").
-- goal: a simulated seven-segment time display is expressible with it, driven by the bus time or by a named time source. Source: line 51108; the named source is DSD-C D3.
+- goal: a simulated seven-segment time display is expressible with it, driven by the bus time. Source: line 51108 ("a simulated 7 segment display for time").
 - goal: a greeble light panel is expressible with it, a matrix of lights switching on and off at random in random colours for each on state, with on and off meaning shown and hidden. Source: line 51108 and DSD-B D3.
 - goal: programmatic control or setting of the fill colours and the animation is possible, as a binding. Source: line 51145, which the operator asks as a QUESTION; this spec treats it as a goal [A].
 - goal: the existing seven-segment widget is the yardstick: comparing the block to it finds requirements. Source: line 51145 ("a good way of validating requirements").
@@ -97,14 +121,22 @@ artifact-readiness: system-design
 - goal: variants are frames that turn on and off; switching between frames is a hard cut or a crossfade over n ms, and the kind of cut has its own API so new kinds can be added. Source: DSD-B D2 comment.
 - goal: choice-group visibility is a general widget feature, usable beyond the motivating artwork. Source: line 51198 ("very relevant for the widget design itself").
 - goal: randomness may come from an internal seed or be bound to an external source of entropy. Source: DSD-B D1 comment.
-- goal: control of an animated part is decided by a priority list with the generator at the bottom, and the normal control path is the generator's own settings. Source: DSD-C D1.
-- goal: a display can run on a named time source that can be set, run faster and run backwards, with the real bus clock as the default. Source: DSD-C D3. The two test designs ([CXC-SVGM-EXAMPLE-LED-CLOCK], [CXC-SVGM-EXAMPLE-LIGHT-PANEL]) are the architect's [A].
+- goal: a display can run on a time source other than the real clock, and a bus message can set that time to any time, make it run at 2x the normal rate, or make it run backwards. Source: line 54141 ("A bus message can set the clock to any random time, or tell it to count time at 2x the normal actual time rate, or count time backwards (as if in a time warp).").
+- goal: more than one time source can exist at once, each with its own time, on one display. Source: line 54165 ("ship time on the galactica might be different than the time in the city of caprica").
+- goal: a widget or generator binds to a named time source, and with none named it uses the real bus clock. Source: DSD-C D3 (the selected form). The contract of the source itself is the roadmap item [CXC-RM-TIME-SOURCES] (DSD-D D3); this spec holds only the binding ([CXC-SVGM-REQ-TIME-BINDING]).
+- goal: the operator's two test designs, a minute-tick LED clock and a 12 x 24 light panel, are expressible with the block, and the spec is tested against them for implementability. Source: line 54141 ("Imagine two UX examples" ... "Test these designs for implementability against your proposal; if you don't think these examples stretch the bounds of the design, invent ones that do, please."). Building the clock is optional: DSD-D D1. The designs are [CXC-SVGM-EXAMPLE-LED-CLOCK] and [CXC-SVGM-EXAMPLE-LIGHT-PANEL].
+- goal: the spec says what BREAKS the design, not only what passes: the limits below and the open questions of section 6. Source: line 54151 ("It's more helpful for me to understand what *breaks* the design you've proposed.").
 - goal: this spec specifies everything the motivating logo and light panels need, including dashed lines and stroke animation ([CXC-SVGM-NEEDS-MAP]); every other open item of [CXC-RM-SVG] and [CXC-RM-BEHAVIORS] stays listed with its status. Source: DSD-B D4, and line 51481 ("My gut instinct says yes").
 - non-goal: deploying the motivating logo as a fixed loop before the generative version exists. Source: DSD-A D1. Support for the SMIL timeline, itself a recorded loop and motion source 1, is not affected.
 - non-goal: any deployment, such as a launcher tile or a full-screen view (out of scope, see [CXC-SVGM-OPERATOR-WORDS]).
-- non-goal: publishing a time source; clock synchronisation between displays; bus authentication. Source: DSD-C D3 and D4 ([CXC-SVGM-REQ-LIMITS]).
+- non-goal: the contract of a named time source, and who publishes one. Source: DSD-D D3 (the contract is [CXC-RM-TIME-SOURCES]); DSD-C D3 (who publishes is outside this spec). The operator asked whether the ship time is modelled in a bus application of the ship (line 54184, "The ship time might have been modeled inside a bus app for the galactica itself?") and then deferred the game (line 54206, "but let's leave it be for them moment").
+- non-goal: clock synchronisation between displays and bus authentication. Source: the two limits below.
+- limit-sync: displays agree closely but not exactly. No clock-synchronisation work is done now. Basis: the operator's own measurement that bus latency is small across ESP32, Pi, macOS and seven-segment displays when publishers send efficiently. Source: DSD-C D4; line 54165 ("actual measured latency is minimial across ESP32 driven displays"). No test of this spec assumes two displays are exactly in step; a test that compares two displays states a tolerance [A].
+- limit-authentication: the bus has no authentication, so any peer can write an override. The operator has accepted this for now. Each writer's priority is still assigned by the widget's own declaration, not by the message; that half is a requirement and is tested in [CXC-SVGM-REQ-PRIORITY]. Source: DSD-C D4; line 54165 ("Don't try to fix #4, broker security is not a challenge I'm ready to tackle anytime soon.").
+- limit-entropy: a generator bound to an external entropy source cannot be replayed and cannot keep two displays identical. Source: DSD-C D4. Its test is in [CXC-SVGM-REQ-ENTROPY].
+- limit-smallest-boards: the smallest boards cannot hold the priority resolution of a full panel. Source: line 54165 ("smallest boards can't handle 1,728 slots"). The upstream resolver of [CXC-SVGM-REQ-RESOLVER-PLACE] is the selected route (DSD-C D2).
 - part-of: [SPEC:CXC-SVGM]
-- see-also: [CXC-RM-SVG], [CXC-RM-BEHAVIORS]
+- see-also: [CXC-RM-SVG], [CXC-RM-BEHAVIORS], [CXC-RM-TIME-SOURCES]
 
 ---
 
@@ -116,14 +148,14 @@ The requirements are testable properties of any implementation. Each names its t
 
 - requirement: the `svg` widget MUST accept all three motion sources (the SMIL timeline, bus-bound element attributes, generators) in one document, and MUST lower every one of them to the Canvas contract ([CXC-R-DRAW-CONTRACT]). No source may call a backend directly ([DX-NARROW-WAIST]).
 - test: a document using all three at once draws on Skia and on a backend that degrades one primitive, and the frontend emits the same Canvas calls to both.
-- source: line 51015; [A] for the exact test.
+- source: [A]. The split into three motion sources (the SMIL timeline, bus-bound element attributes, generators) is the architect's design of 2026-11-30. Line 51015 ("Is that what you're adding, so that we can re-implement the full animation experience as a ComposeUX widget?") is a QUESTION; it supports only the wish for one widget that carries the whole animation, which this spec treats as a goal [A]. The exact test is [A].
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-REQ-STATE-NOT-FRAMES] State on the bus, time in the widget
 
 - requirement: the bus carries STATE only (a seed, an override, a time source's settings, a colour); frames, interpolated values and generator events never travel on it ([DX-STATE-ON-BUS], [CXC-BIND-PRINCIPLE]). A new fact needs no new reaction code: it is bound, not handled ([DX-A-NEW-FACT-IS-STATE-NEVER-A-HANDLER]).
 - test: counting messages on the bus during one minute of a running generator gives zero messages caused by the generator.
-- source: [A] (the principle is settled in the corpus; the operator's "connect the bus_time to a widget binding" in line 51108 is consistent with it).
+- source: [A] (the principle is settled in the corpus; the operator's "connect the bus_time to a widget biding" [sic] in line 51108 is consistent with it).
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-REQ-NO-SECOND-VOCABULARY] No second behavior vocabulary
@@ -172,23 +204,27 @@ The requirements are testable properties of any implementation. Each names its t
 
 ### [CXC-SVGM-REQ-GENERATOR] A declared generator
 
-- requirement: a generator is DECLARED data with these inputs: targets, the attribute it drives, a value set (a paint set, or on and off for visibility, or the members of a choice group), a trigger ([CXC-SVGM-REQ-TRIGGERS]), a minimum gap, a transition ([CXC-SVGM-REQ-TRANSITIONS]), exclusions, flourish probabilities, and a seed or an entropy source ([CXC-SVGM-REQ-SEED], [CXC-SVGM-REQ-ENTROPY]). It contains no code ([CXC-BIND-BOUNDARY]). The list is the architect's proposal for the generator's contract; the operator was not asked whether it is the right list. [A]
+- requirement: a generator is DECLARED data with these inputs: targets, the attribute it drives, a value set (a paint set, or on and off for visibility, or the members of a choice group), a trigger ([CXC-SVGM-REQ-TRIGGERS]), a minimum gap, a transition ([CXC-SVGM-REQ-TRANSITIONS]), exclusions, flourish probabilities, and a seed or an entropy source ([CXC-SVGM-REQ-SEED], [CXC-SVGM-REQ-ENTROPY]). It contains no code ([CXC-BIND-BOUNDARY]). The list is the version-one contract of the generator and may be extended later without changing the meaning of an input already in it; this is the architect's call ([CXC-SVGM-ARCHITECT-CALLS]), and the operator was not asked whether it is the right list. [A]
 - test: a generator declared with every input produces events that respect the minimum gap, the exclusions and the value set, over a long run of T values.
 - source: [A] (the architect's decomposition of 2026-11-30, which lists these inputs). The operator's own words give the greeble case (line 51108), in which targets turn on and off at random in random colours, and the variants case (line 51198).
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-REQ-TRIGGERS] A generator runs on a rate or on a change, and a change-triggered choice is the same on every display
 
-- requirement: a generator MUST be triggerable by a RATE (events at a configured rate) or by a CHANGE in another bus value. A change-triggered random choice MUST be computed from (seed, element index, the triggering message's timestamp) and from nothing else that varies between displays, so every display that receives the message picks the same value for the same element.
-- test: two display instances with the same seed receive the same change message, carrying one timestamp, and choose identical values for every element; the same message re-stamped with a different timestamp gives a different choice for at least one element; a different seed gives a different choice; an unchanged republication triggers nothing.
-- source: DSD-C D2. The element-index definition (row-major order over the declared target set) is [A].
+- requirement: a generator MUST be triggerable by a RATE (events at a configured event rate) or by a CHANGE in another bus value.
+- requirement: a change-triggered random choice MUST be computed from (seed, element index, the timestamp of the ORIGINAL state change) and from nothing else that varies between displays. Reading "the triggering message's timestamp" as the original change's timestamp is [A].
+- requirement: every display that shows the cell MUST show the same value for the same element, including a display that joins late within the retained horizon ([CXC-SVGM-REQ-RETAINED]).
+- requirement: a publisher that re-sends a retained value MUST carry the original change's timestamp unchanged in the re-send. A draw MUST NOT use the envelope timestamp of a re-send, which is fresh ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]). [A]
+- test: two display instances with the same seed receive the same change message, carrying one original-change timestamp, and choose identical values for every element; the same change carrying a different original-change timestamp gives a different choice for at least one element; a different seed gives a different choice; an unchanged republication triggers nothing; a third instance started after the change, from the retained re-send (its envelope timestamp differs, its original-change timestamp is carried unchanged), chooses the same values as the first two; a display that already holds the value and receives the re-send draws nothing new; a negative control that draws from the envelope timestamp MUST fail the late-join check.
+- source: DSD-C D2 ("so every display picks the same colour"). The element-index definition (row-major order over the declared target set), the reading of the timestamp as the ORIGINAL change's and the publisher's obligation to carry it are [A] (the architect's call of revision 0.3, [CXC-SVGM-ARCHITECT-CALLS], which resolves [CXC-SVGM-Q-LATE-JOIN-DRAW]); the form of the carried timestamp is open ([CXC-SVGM-Q-MESSAGE-TIMESTAMP]).
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-REQ-PARAMS] Generator parameters are bus-bindable
 
-- requirement: the seed, the speed, the calm / reduced-motion state, the playing state and the palette or theme MUST each be bindable to a bus namespace, and this is the normal control path for a generator. A change takes effect without a restart and without a jump in T ([CXC-SVG-SMIL-EVAL] rebasing).
-- test: binding the seed to a namespace and publishing a new value switches to the new sequence from the next frame; publishing `playing=false` freezes the frame; resuming continues from the frozen T.
-- source: DSD-C D1 ("the normal control path is the generator's own settings (seed, rate, palette, calm, playing)"). The architect's decomposition ("a new sequence is a new seed") and line 51145 are earlier sources; [A] that all five are required in every binding form.
+- requirement: the seed, the event rate, the palette or theme, the calm / reduced-motion state and the playing state MUST each be bindable to a bus namespace, and this is the normal control path for a generator. A change takes effect without a restart and without a jump in T ([CXC-SVG-SMIL-EVAL] rebasing).
+- requirement: "rate" here is the generator's EVENT rate, how often it changes things. `speed`, how fast the generator's time runs, is a separate control and MUST also be bindable. [A]
+- test: (1) seed: binding the seed to a namespace and publishing a new value switches to the new sequence from the next frame; (2) event rate: publishing a doubled rate doubles the number of events per unit of T from the next event on, with no jump in T; (3) speed: publishing speed 2 makes the generator's T advance twice as fast, with no jump in T; (4) playing: publishing `playing=false` freezes the frame and resuming continues from the frozen T; (5) calm: publishing the calm state makes the widget draw as [CXC-SVGM-REQ-REDUCED-MOTION] says; (6) palette: publishing a new paint to one palette variable recolours the cells that show it and leaves the schedule unchanged (the same events at the same T).
+- source: DSD-C D1 ("the normal control path is the generator's own settings (seed, rate, palette, calm, playing)"). Reading "rate" as the event rate, and the separate `speed` control, are [A] ([CXC-SVGM-ARCHITECT-CALLS]); that all of them are required in every binding form is [A]. The architect's decomposition ("a new sequence is a new seed") and line 51145 are earlier sources.
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-REQ-VISIBILITY-OFF] Off means hidden
@@ -234,9 +270,9 @@ The requirements are testable properties of any implementation. Each names its t
 
 ### [CXC-SVGM-REQ-RETAINED] Retained seeds and overrides are re-sent before the retained expiry
 
-- requirement: a retained seed and a retained override MUST be re-sent before the bus's retained-value expiry ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]), so a display that joins late within the horizon receives them. A re-sent override keeps its original lifetime end; the open question is whether it does ([CXC-SVGM-Q-RESEND-LIFETIME]).
+- requirement: a retained seed and a retained override MUST be re-sent before the bus's retained-value expiry ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]), so a display that joins late within the horizon receives them. Whether a re-sent override keeps its original lifetime end or restarts it is not decided here ([CXC-SVGM-Q-RESEND-LIFETIME]).
 - test: a display started within the expiry horizon after an override was published shows the override; a display started after the horizon, with no re-send, does not; a source that re-sends at H/3 keeps the override alive across more than H.
-- source: DSD-C D2. The clause "keeps its original lifetime end" is [A].
+- source: DSD-C D2.
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-REQ-GRID-WRITES] A large grid is written per element, never by whole-array rewrite from several writers
@@ -253,30 +289,21 @@ The requirements are testable properties of any implementation. Each names its t
 - source: DSD-C D2.
 - part-of: [SPEC:CXC-SVGM]
 
-### [CXC-SVGM-REQ-TIME-SOURCES] Named time sources
+### [CXC-SVGM-REQ-TIME-BINDING] A widget binds to a named time source
 
-- requirement: a time source is a bus namespace `time/<name>` holding RETAINED settings: the time it was set to (origin), the real time at which that setting took effect (anchor), and a rate (a signed number such as 1, 2 or -1). Every display computes the source's current time from them: origin + rate x (now - anchor), where now is bus time. [A] for the formula and for bus time as "real time".
-- requirement: a change of rate MUST re-anchor, so the time continues without a jump.
-- requirement: any widget or generator MAY bind to a named source; with none named it uses the real bus clock `_bus/time`.
-- requirement: this spec defines ONLY the contract. Who publishes a source is outside it.
-- test: at rate 1 the computed time advances 90 s over 90 s of bus time; at rate 2, 180 s; at rate -1 it falls 90 s; a change from rate 1 to rate 2 at bus time t leaves the computed time at t the same before and after the change and doubles its speed afterwards; a display started later computes the same current time as one that was running; a widget with no source named follows `_bus/time`.
-- source: DSD-C D3. Hidden assumptions (units, wire encoding, resolution between 1 Hz ticks, the case of a named source that does not exist) are open: [CXC-SVGM-Q-TIME-WIRE], [CXC-SVGM-Q-TIME-RESOLUTION], [CXC-SVGM-Q-TIME-ABSENT].
-- part-of: [SPEC:CXC-SVGM]
-
-### [CXC-SVGM-REQ-LIMITS] Three limits the spec states openly
-
-- requirement: SYNC. Displays agree closely but not exactly. No clock-synchronisation work is done in this spec. The basis is the operator's own measurement that bus latency is small across ESP32, Pi, macOS and seven-segment displays when publishers send efficiently.
-- requirement: AUTHENTICATION. The bus has no authentication, so any peer can write an override. The operator has accepted this for now. Each writer's priority is still assigned by the widget's own declaration, not by the message.
-- requirement: ENTROPY. A generator bound to an external entropy source cannot be replayed and cannot keep two displays identical.
-- test: the three statements are present in this node (a review check); the priority half of the authentication limit is tested in [CXC-SVGM-REQ-PRIORITY]; the entropy limit is tested in [CXC-SVGM-REQ-ENTROPY]; no requirement or test of this spec assumes two displays are exactly in step.
-- source: DSD-C D4.
+- requirement: a widget or generator MAY bind to a named time source; with none named it uses the real bus clock `_bus/time`. A widget takes its current time from the source by the rule of the contract in [CXC-RM-TIME-SOURCES]; this spec does not restate or test the contract itself.
+- requirement: a bound display MUST follow the source when the source is set to any time, when it runs at 2x and when it runs backwards, and a change of the source's rate MUST NOT make the bound display's time jump.
+- requirement: two widgets on one display, bound to two different sources, MUST each show their own source's time, independently.
+- requirement: a display started later MUST agree with one already running, within a tolerance of 2 s of bus time [A].
+- test: (1) bind to a source set to a given time: the widget's time equals the set time at the moment of the set; (2) at rate 1 the widget's time advances 90 s over 90 s of bus time, at rate 2 it advances 180 s, at rate -1 it falls 90 s; (3) a change from rate 1 to rate 2 at bus time t leaves the widget's time at t the same before and after the change and doubles its speed afterwards; (4) two widgets bound to a source at rate 1 and a source at rate 2 show times that differ by the right amount after 60 s of bus time, and setting one source leaves the other widget's time unchanged; (5) a display started 25 s after the first agrees with it within 2 s of bus time [A]; (6) a widget with no source named follows `_bus/time`.
+- source: line 54141 (set to any time, 2x, backwards); line 54165 (two sources side by side); DSD-C D3 (any widget or generator binds to a named source, defaulting to the real bus clock `_bus/time`); DSD-D D3 (spec 97 keeps only how a widget binds). The tolerance of 2 s, one tick of the 1 Hz bus clock plus one of latency, is [A]. Hidden assumptions (the source's wire encoding, resolution between 1 Hz ticks, a named source that does not exist, how a binding reads the time) are open: the open questions of [CXC-RM-TIME-SOURCES], [CXC-SVGM-Q-TIME-RESOLUTION], [CXC-SVGM-Q-TIME-ACCESS], [CXC-SVGM-Q-TIME-ABSENT].
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-REQ-CHOICE] Choice groups, with an optional rule
 
-- requirement: a choice group is a set of alternative elements. It MAY carry a visibility rule; the rule is OPTIONAL. A group with no rule has no constraint: any number of its members, including none, may be visible. When a rule is declared it is one of: at-least-n visible (the operator's case is at-least-one), or exactly-one. The rule is judged on STEADY STATE, so a crossfade that shows two members for a moment does not violate it. Where a rule is declared the widget MUST enforce it for generator choices and for overrides alike.
-- test: over a long generator run, sampling only instants outside a crossfade, the visible count of a group with `at-least: 1` is never below one; a group with no rule can reach zero visible without a warning; a crossfade instant shows two members and passes; a planted violation fails.
-- source: line 51198 ("an optional rule that says at least one ... element must be visible"). The vocabulary "exactly-one" and "at-least-n" beyond n = 1, and "steady state", are [A]. See [CXC-SVGM-Q-RULE-ENFORCEMENT].
+- requirement: a choice group is a set of alternative elements. It MAY carry a visibility rule; the rule is OPTIONAL. A group with no rule has no constraint: any number of its members, including none, may be visible. When a rule is declared it is one of: at-least-n visible (the operator's case is at-least-one), or exactly-one. The rule is judged on STEADY STATE, so a crossfade that shows two members for a moment does not violate it. Where a rule is declared the widget MUST enforce it for what a GENERATOR chooses. A deliberate bus override is NOT subject to the rule: it is obeyed even if it leaves nothing visible, and the widget logs a warning.
+- test: over a long generator run, sampling only instants outside a crossfade, the visible count of a group with `at-least: 1` is never below one; a group with no rule can reach zero visible without a warning; a crossfade instant shows two members and passes; a planted generator violation fails; an override that hides the last visible member is obeyed (the group shows nothing) and a warning is logged; clearing that override returns the group to the generator, whose choices satisfy the rule again.
+- source: line 51198 ("an optional rule that says at least one ... element must be visible"). Enforcement against an override is decided by DSD-D D2 ("The override wins: the rule constrains only what the generator does, and a deliberate bus override is obeyed even if it leaves nothing visible, with a warning logged"); that the warning is logged once per override that causes the violation is [A]. The vocabulary "exactly-one" and "at-least-n" beyond n = 1, and "steady state", are [A] ([CXC-SVGM-Q-EXACTLY-ONE]).
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-REQ-ROLES] Roles resolve to the visible variant
@@ -347,9 +374,12 @@ Each function names the requirements it implements. A function with no requireme
 - new-5-anchors: NEW (`anchor`, a point). No registration point exists in [CXC-BIND-ATTR]; `rotation` and `scale` act about the widget centre. See [CXC-SVGM-FN-ANCHORS].
 - new-6-priority-list: NEW (a priority list per part and attribute, with a bus write above a generator). The existing rule for a VARIED value is kept ([CXC-SVGM-REQ-CONTROL-VARIED]); the new list applies to a GENERATED value only. See [CXC-SVGM-FN-PRIORITY].
 - new-7-cut-kinds: NEW (a registry of transition kinds by name). No existing extension point. See [CXC-SVGM-FN-TRANSITIONS].
-- new-8-time-source: NEW (the contract of `time/<name>` and a way to read a source's current time). The DSL has `ns()` for a scalar and no clock function. See [CXC-SVGM-FN-TIME-SOURCE] and [CXC-SVGM-Q-TIME-ACCESS].
-- new-9-triggers: NEW (a change trigger that carries the message timestamp into the draw). `when` triggers exist; none passes the message's timestamp. See [CXC-SVGM-FN-TRIGGERS].
+- new-8-time-binding: NEW (a way for a widget or generator to name a time source and read its current time). The contract of the source itself is the roadmap item [CXC-RM-TIME-SOURCES] and is not specified here. The DSL has `ns()` for a scalar and no clock function. See [CXC-SVGM-FN-TIME-BINDING] and [CXC-SVGM-Q-TIME-ACCESS].
+- new-9-triggers: NEW (a change trigger that carries the ORIGINAL change's timestamp into the draw). `when` triggers exist; none passes a timestamp. See [CXC-SVGM-FN-TRIGGERS].
 - new-10-stroke-dash: NEW (the dash primitive and the dash attributes). See [CXC-SVGM-FN-STROKE].
+- new-11-entropy-binding: NEW (a binding of a generator to an external source of randomness, `entropy`). No existing binding supplies draws to a behavior. See [CXC-SVGM-FN-SEED-AND-ENTROPY].
+- new-12-override-lifetime-and-clear: NEW (an optional lifetime on an override, timed against bus time, and a clear that is distinct from every value). The existing revert of a behavior is on release of its trigger; none has a lifetime or a clear. See [CXC-SVGM-FN-PRIORITY] and [CXC-SVGM-Q-CLEAR-FORM].
+- new-13-upstream-resolver-output: NEW (the winning values an upstream resolver publishes for a board too small to resolve priorities). No existing form; its shape is open: [CXC-SVGM-Q-RESOLVER-PROTOCOL].
 - extension-a: [CXC-BIND-STATES] state keys may be element addresses, not only widget attributes.
 - extension-b: [CXC-BIND-STATES] state values may be a `$var` reference (so a lit colour bound to the bus is reactive). This stays literal-data and carries no code, so [CXC-BIND-BOUNDARY] and CXC-BIND-C11 still hold; it is nevertheless a change to the rule "literal-only" and is flagged for ratification.
 - not-new: a palette is a set of `variables:`; a seed, a rate and a calm flag are `variables:`; a crossfade is a `transition`; a time display's digit selector is an `expr:`.
@@ -387,17 +417,18 @@ Each function names the requirements it implements. A function with no requireme
 - targets: required. A list of element ids, role names or choice-group names. An empty or unresolved list does nothing and warns once. Selecting a set by naming a `<g>` whose children are the targets is a draft proposal [A]; see [CXC-SVGM-Q-TARGET-SET].
 - drives: which attribute of each target the generator sets: `fill` (a paint from `paints`), `visible` (on or off), or `member` (one member of a choice group). Default `fill` [A]. An on state carries a colour only where `fill` is also driven; an off state is hidden ([CXC-SVGM-REQ-VISIBILITY-OFF]).
 - paints: required when `fill` is driven. A list of paint references, each a `$variable` (a colour or a paint) or a `url(#id)` naming a gradient or pattern in the document ([CXC-SVG-SMIL-ANIMATE] fill rule: a `url(#id)` must exist). It holds the ON colours only; there is no `off` paint. Default: none (do nothing and warn once) [A].
-- trigger: `rate` (events per second or a period in ms) or `change` (a bus namespace whose change fires an event). Default `rate` [A]. See [CXC-SVGM-FN-TRIGGERS].
+- trigger: `rate` (the generator's EVENT rate, in events per second as `rate_hz`, or a period in ms; bindable) or `change` (a bus namespace whose change fires an event). Default `rate` [A]. See [CXC-SVGM-FN-TRIGGERS].
 - seed: integer, bindable through a variable. Absent: a fresh seed is drawn at start and logged ([CXC-SVGM-REQ-SEED]). Never defaulted to a fixed value.
 - entropy: optional; a binding to an external entropy source ([CXC-SVGM-FN-SEED-AND-ENTROPY]).
 - min_gap_ms: the minimum time between the starts of two consecutive events; default 1000 [A]. Whether the gap is global or per target is open: [CXC-SVGM-Q-GAP].
 - transition: a transition kind name and its parameters ([CXC-SVGM-FN-TRANSITIONS]); default `cut`. `duration_ms` and `easing` apply to `crossfade`, as in [CXC-BIND-TRANSITION]; the crossfade default is 300 ms, `linear` [A].
 - exclude: a list of rules that remove a candidate (for example the same paint on two adjacent targets, or the same paint twice in a row). Default `[]` [A]. The rule forms are open: [CXC-SVGM-Q-EXCLUSIONS].
 - flourish: a map from a flourish kind to its probability in 0.0 to 1.0. Default `{}` (none) [A]. The kind `outline-draw` animates `stroke-dashoffset` of the target ([CXC-SVGM-REQ-DASH]); an unknown kind is ignored with one warning.
-- speed-and-playing: not parameters of `generate`. They are the widget's existing `speed` and `playing` ([CXC-SVG-WIDGET-CLOCK]); the generator reads T, which is the widget's document time or, when one is named, a named time source ([CXC-SVGM-FN-TIME-SOURCE]).
+- speed-and-playing: not parameters of `generate`. They are the widget's existing `speed` (how fast T runs; distinct from the event rate above [A]) and `playing` ([CXC-SVG-WIDGET-CLOCK]); the generator reads T, which is the widget's document time or, when one is named, a named time source ([CXC-SVGM-FN-TIME-BINDING]).
+- events-local: each display computes the generator's events from (seed, T, the declared inputs); generator events are never published to the bus ([CXC-SVGM-REQ-STATE-NOT-FRAMES]). [A]
 - lifecycle: a behavior is active while its trigger holds ([CXC-BIND-BEHAVIOR]). For `generate` the release of the trigger reverts every target to its base value, as for any behavior [A].
 - composition: several `generate` behaviors on one widget are allowed. Two that name the same target and the same attribute resolve last-declared-wins, as [CXC-BIND-BEHAVIOR] already states.
-- implements: [CXC-SVGM-REQ-GENERATOR], [CXC-SVGM-REQ-SEED], [CXC-SVGM-REQ-VISIBILITY-OFF]
+- implements: [CXC-SVGM-REQ-GENERATOR], [CXC-SVGM-REQ-SEED], [CXC-SVGM-REQ-VISIBILITY-OFF], [CXC-SVGM-REQ-STATE-NOT-FRAMES]
 - part-of: [SPEC:CXC-SVGM]
 - see-also: [CXC-BIND-BEHAVIOR], [CXC-BIND-TRANSITION]
 
@@ -423,8 +454,8 @@ behaviors:
 - start: at start, a `generate` with no seed draws a fresh seed, logs it once at info level together with the generator's target list, and uses it for the run. A seed given by a variable or a binding is used as given. A test fixture MUST set a seed.
 - replay: setting the logged seed reproduces the run, because state is a pure function of (T, seed) ([CXC-SVGM-FN-PURE-STATE]).
 - external-entropy: `entropy` names a bus namespace or a source whose values stand in for the seed-derived draws. What those values mean is the source's own. The form is open: [CXC-SVGM-Q-ENTROPY-FORM].
-- non-replayable: a generator with an entropy source logs once that it is not replayable and is excluded by declaration from the determinism tests ([CXC-SVGM-REQ-ENTROPY], [CXC-SVGM-REQ-LIMITS]).
-- implements: [CXC-SVGM-REQ-SEED], [CXC-SVGM-REQ-ENTROPY], [CXC-SVGM-REQ-LIMITS]
+- non-replayable: a generator with an entropy source logs once that it is not replayable and is excluded by declaration from the determinism tests ([CXC-SVGM-REQ-ENTROPY]; the limit is in [CXC-SVGM-GOALS]).
+- implements: [CXC-SVGM-REQ-SEED], [CXC-SVGM-REQ-ENTROPY]
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-FN-PURE-STATE] How generator state stays a pure function of (T, seed)
@@ -432,7 +463,7 @@ behaviors:
 - rule: the generator's schedule MUST be derivable for any T without replaying from 0. The requirement is [CXC-SVGM-REQ-DETERMINISM]; the mechanism is not chosen here.
 - shape: time is divided into events; event k has a start time, a target and a value, each a function of (seed, k) and of the declared inputs only [A]. T selects the event in force. The random source is counter-based (a function of seed and counter, with no hidden state) [A].
 - constraint: a rule that depends on the previous event (no repeat of the last paint) normally forces a replay. The draft requires it not to: see [CXC-SVGM-Q-EXCLUSIONS] for the options that keep work bounded.
-- time-base: T is the document time of [CXC-SVG-SMIL-EVAL]: stamped on the first tick, advancing with `speed` while `playing`, rebased on a change, reset to 0 on a `src` change; or the current time of a named source ([CXC-SVGM-FN-TIME-SOURCE]). Because the state is a function of T, a source running backwards replays the sequence backwards [A].
+- time-base: T is the document time of [CXC-SVG-SMIL-EVAL]: stamped on the first tick, advancing with `speed` while `playing`, rebased on a change, reset to 0 on a `src` change; or the current time of a named source ([CXC-SVGM-FN-TIME-BINDING]). Because the state is a function of T, a source running backwards replays the sequence backwards [A].
 - transitions-excluded: the progress of a transition is not part of the state function ([CXC-SVGM-REQ-DETERMINISM]).
 - implements: [CXC-SVGM-REQ-DETERMINISM]
 - part-of: [SPEC:CXC-SVGM]
@@ -440,18 +471,21 @@ behaviors:
 
 ### [CXC-SVGM-FN-TRIGGERS] Rate triggers and change triggers
 
-- rate: events fire at the configured rate against T.
-- change: an event fires when the watched bus value CHANGES (a republication of the same value is not a change, [CXC-R-DAMAGE-ONCHANGE]). The draw for each element is a pure function of (seed, element index, the triggering message's timestamp). The element index is the element's position in the declared target set, row-major for a grid [A]. The timestamp is the one the bus stamps on the message ([CXC-SVGM-Q-MESSAGE-TIMESTAMP]).
+- rate: events fire at the configured EVENT rate (`rate_hz`) against T. The event rate is how often the generator changes things; it is not the speed of T ([CXC-SVGM-FN-PARAMS]) [A].
+- change: an event fires when the watched bus value CHANGES (a republication of the same value is not a change, [CXC-R-DAMAGE-ONCHANGE]). The draw for each element is a pure function of (seed, element index, the timestamp of the ORIGINAL change). The element index is the element's position in the declared target set, row-major for a grid [A].
+- original-timestamp: the original change's timestamp is stamped by the publisher when the value changes and carried in the message. It is not the envelope timestamp, which a re-send of a retained value refreshes ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]). Its form is open: [CXC-SVGM-Q-MESSAGE-TIMESTAMP]. [A]
 - consequence: every display that receives the message makes the same draw, with no message back and no shared state.
-- late-join: a display that joins later receives the retained copy of the value, which may carry a later timestamp than the original; the draw it makes would then differ. This is not resolved here: [CXC-SVGM-Q-LATE-JOIN-DRAW].
+- late-join: a display that joins later receives the retained copy. The publisher re-sends it before the retained expiry ([CXC-SVGM-REQ-RETAINED]) and carries the original-change timestamp unchanged, so the late display makes the same draw as the first displays. This resolves [CXC-SVGM-Q-LATE-JOIN-DRAW] [A] ([CXC-SVGM-ARCHITECT-CALLS]).
+- re-send-is-not-a-change: a re-send of a value a display already holds, carrying the same original-change timestamp, is not a change and triggers nothing [A].
 - implements: [CXC-SVGM-REQ-TRIGGERS], [CXC-SVGM-REQ-DETERMINISM]
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-FN-PARAMS] Bindable parameters
 
-- definition: every parameter of `generate` that is bus-bindable is bound through a `variables:` entry ([CXC-BIND-VARS]): `seed`, `min_gap_ms`, `duration_ms` and the paint variables of a palette or theme. `playing`, `speed` and `reduced_motion` are bound as widget attributes ([CXC-SVG-WIDGET-CLOCK]).
+- definition: every parameter of `generate` that is bus-bindable is bound through a `variables:` entry ([CXC-BIND-VARS]): `seed`, `rate_hz` (the event rate), `min_gap_ms`, `duration_ms` and the paint variables of a palette or theme. `playing`, `speed` and `reduced_motion` are bound as widget attributes ([CXC-SVG-WIDGET-CLOCK]).
+- rate-and-speed: the event rate (`rate_hz`) is how often the generator changes things; `speed` is how fast T runs. They are two controls [A] ([CXC-SVGM-ARCHITECT-CALLS]). DSD-C D1 names "rate" among the generator's own settings and does not say which; the architect read it as the event rate, because DSD-C D2 uses "rate" for the trigger.
 - palette-or-theme: a palette is a set of `variables:` holding paints. Binding all of them to one namespace each is how a theme changes; whether a single namespace can carry a whole theme is open ([CXC-SVGM-Q-THEME]).
-- change-takes-effect: a bound variable changing re-evaluates the generator at the current T. A changed `seed` switches sequence; a changed paint variable recolours without changing the schedule [A].
+- change-takes-effect: a bound variable changing re-evaluates the generator at the current T. A changed `seed` switches sequence; a changed paint variable recolours without changing the schedule; a changed `rate_hz` changes the events from the next event on [A].
 - implements: [CXC-SVGM-REQ-PARAMS]
 - part-of: [SPEC:CXC-SVGM]
 
@@ -466,7 +500,7 @@ behaviors:
 - lifetime: an override MAY carry a lifetime, timed against bus time ([CXC-SVGM-REQ-OVERRIDE]). The clear is a state the bus can express and a value cannot: [CXC-SVGM-Q-CLEAR-FORM].
 - retained: a retained override and a retained seed are re-sent by their publisher before the retained expiry ([CXC-SVGM-REQ-RETAINED]).
 - placement-of-resolution: the same function runs on the display or on an upstream resolver that publishes winning values ([CXC-SVGM-REQ-RESOLVER-PLACE]); the protocol of the upstream resolver's output is open ([CXC-SVGM-Q-RESOLVER-PROTOCOL]).
-- implements: [CXC-SVGM-REQ-PRIORITY], [CXC-SVGM-REQ-OVERRIDE], [CXC-SVGM-REQ-CONTROL-VARIED], [CXC-SVGM-REQ-RETAINED], [CXC-SVGM-REQ-RESOLVER-PLACE], [CXC-SVGM-REQ-LIMITS]
+- implements: [CXC-SVGM-REQ-PRIORITY], [CXC-SVGM-REQ-OVERRIDE], [CXC-SVGM-REQ-CONTROL-VARIED], [CXC-SVGM-REQ-RETAINED], [CXC-SVGM-REQ-RESOLVER-PLACE]
 - part-of: [SPEC:CXC-SVGM]
 - see-also: [CXC-BIND-BEHAVIOR]
 
@@ -489,7 +523,7 @@ behaviors:
 - example: given below the property list of this node.
 - steady-state: the rule is judged when no transition involving the group is in flight. During a crossfade the outgoing and incoming members are both drawn, each inside `save_layer` at complementary alpha ([CXC-R-DRAW-SAVE-LAYER]) [A].
 - relationship-to-states: a group whose members are alternatives is a state machine whose states each set one member visible. A swap is then a state change shown by the transition of [CXC-SVGM-FN-TRANSITIONS] ([CXC-BIND-STATES]) [A]. The `choices:` block adds the name and the optional rule; it does not add a second switching mechanism.
-- generator-and-override: a generator target may be a group (it picks a member); an override on a group's visibility pins the member. Where a rule is declared, both go through it: [CXC-SVGM-Q-RULE-ENFORCEMENT].
+- generator-and-override: a generator target may be a group (it picks a member); an override on a group's visibility pins the member. Where a rule is declared, the generator's choices go through it; an override does not: it wins and a warning is logged (DSD-D D2, [CXC-SVGM-REQ-CHOICE]).
 - general-use: a greeble panel's "at least n lights lit" is the same `at-least: n` rule over a group of cells, and it counts VISIBLE cells, which is what "lit" means because off is hidden ([CXC-SVGM-REQ-VISIBILITY-OFF], [CXC-SVGM-GREEBLE-EXPRESSION]).
 - implements: [CXC-SVGM-REQ-CHOICE], [CXC-SVGM-REQ-VISIBILITY-OFF]
 - part-of: [SPEC:CXC-SVGM]
@@ -519,17 +553,19 @@ choices:
 - implements: [CXC-SVGM-REQ-ANCHORS]
 - part-of: [SPEC:CXC-SVGM]
 
-### [CXC-SVGM-FN-TIME-SOURCE] Named time sources: the contract
+### [CXC-SVGM-FN-TIME-BINDING] How a widget binds to a named time source
 
-- namespace: `time/<name>`, retained. Its settings are `origin` (the time it was set to), `anchor` (the real time at which that took effect) and `rate` (a signed number). The names of the three settings are those of the operator's answer as recorded; their wire encoding is open ([CXC-SVGM-Q-TIME-WIRE]).
-- current-time: origin + rate x (now - anchor), computed by every display; now is bus time [A].
-- set: publishing a new origin and anchor sets the time.
-- re-anchor: a rate change publishes a new anchor and a new origin equal to the current time at that instant, so the time continues without a jump. A publisher that sends only a rate does not meet the contract; the contract needs all three settings in the same message [A].
-- binding: a widget or generator names a source (`time_source: <name>` is a proposal [A]); with none it uses `_bus/time`, the real bus clock, whose own resolution is whole seconds at 1 Hz (the capability map, `49-capability-map.lts`, entry for `_bus/time`).
+- contract: the source's namespace (`time/<name>`, retained), its settings and the rule for the current time are the contract of the roadmap item [CXC-RM-TIME-SOURCES]; this spec does not restate them. This spec is the first consumer of that contract (DSD-D D3).
+- binding: a widget or generator names a source (`time_source: <name>` is a proposal [A]); with none it uses `_bus/time`, the real bus clock, whose own resolution is whole seconds at 1 Hz (the capability map, `49-capability-map.lts`, entry for `_bus/time`). The default is DSD-C D3.
+- one-source: a widget or generator binds to ONE source; several widgets on one display may bind to different sources, each independent of the others [A].
 - generator-time: a generator that names a source takes T from it in place of the widget's document time. Whether the widget's `speed` and the source's rate then multiply is NOT assumed: see [CXC-SVGM-Q-TIME-RESOLUTION].
-- out-of-scope: who publishes a source. Examples the operator gave: a future bus application publishing ship time, or the game's compressed time scale. Neither is specified here.
-- implements: [CXC-SVGM-REQ-TIME-SOURCES], [CXC-SVGM-REQ-LIMITS]
+- time-reading: the widget reads the source's current time as the contract defines it; how a binding or an expression reads it is open: [CXC-SVGM-Q-TIME-ACCESS].
+- continuity: a change of the source's rate is a change of the source's settings; the bound widget's time continues from the new settings without a jump, which is the contract's re-anchor rule seen from the consumer ([CXC-SVGM-REQ-TIME-BINDING]).
+- absent: a named source that is missing or malformed is handled by [CXC-SVGM-Q-TIME-ABSENT]; until it is answered [CXC-SVGM-FN-BOUNDARY] applies.
+- out-of-scope: the contract itself, and who publishes a source. Examples: ship time and city time as two sources (the operator, line 54165); a bus application of the ship that publishes ship time (his question at line 54184, "The ship time might have been modeled inside a bus app for the galactica itself?"); a compressed game time scale (the label of DSD-C D3, which he selected). None is specified here.
+- implements: [CXC-SVGM-REQ-TIME-BINDING]
 - part-of: [SPEC:CXC-SVGM]
+- see-also: [CXC-RM-TIME-SOURCES]
 
 ### [CXC-SVGM-FN-STROKE] Stroke width, stroke colour, dash and dash offset
 
@@ -572,6 +608,7 @@ choices:
 - empty-paint-set: `paints` empty or all unresolved, where `fill` is driven: the generator does nothing, with one warning.
 - rule-unsatisfiable: a group whose DECLARED rule cannot hold (`at-least: n` with fewer than n members, `exactly-one` with no members) is dropped with one warning and its members keep their static visibility. A group with no rule is never unsatisfiable.
 - bad-seed: a non-integer seed update is ignored and the previous seed stays, with one warning.
+- override-breaks-rule: an override that leaves a rule-bound group with fewer visible members than its rule needs is obeyed and a warning is logged (DSD-D D2); the rule applies again to the generator's choices when the override ends. That the warning is logged once per such override is [A].
 - unknown-flourish: ignored, one warning.
 - unknown-transition-kind: shown as `cut`, one warning.
 - negative-or-zero-timing: `min_gap_ms` below 0 is treated as 0 and `duration_ms` below 0 as 0, with one warning [A].
@@ -602,7 +639,7 @@ The operator said comparing the block to the existing seven-segment widget "is a
 - definition: the artwork is one SVG with an element per segment (`seg-a` to `seg-g`) and a colon. Per digit, a `states:` table has one row per displayed character; each row sets each segment's `fill` to a lit or a dim paint. A selector takes a digit out of the bus time with `expr:`. Nothing is hardcoded to seven segments.
 - example: given below the property list of this node.
 - reading-the-example: the row names and the selector's result do not yet agree (a numeric selector result against a row named `d1-7`); that is exactly [CXC-SVGM-Q-SELECTOR-TYPE]. The example is a sketch for requirements, not a proposed final syntax [A].
-- time-source: the operator's words (line 51108) say to "connect the bus_time to a widget binding". `_bus/time` carries whole UNIX seconds at 1 Hz (the capability map, `49-capability-map.lts`, entry for `_bus/time`), in UTC. A local-time display needs an offset ([CXC-TIME-SERVICE-INTENT] time bodies); a named time source ([CXC-SVGM-REQ-TIME-SOURCES]) is the other route. See [CXC-SVGM-Q-TIME-SOURCE].
+- time-source: the operator's words (line 51108) say to "connect the bus_time to a widget biding" [sic]. `_bus/time` carries whole UNIX seconds at 1 Hz (the capability map, `49-capability-map.lts`, entry for `_bus/time`), in UTC. A local-time display needs an offset ([CXC-TIME-SERVICE-INTENT] time bodies); a named time source ([CXC-SVGM-REQ-TIME-BINDING]) is the other route. See [CXC-SVGM-Q-TIME-SOURCE].
 - tens-of-hours: the tens digit of the hour is the first digit of `floor(t / 3600) % 24`, so the selector is `floor(floor(t / 3600) % 24 / 10) % 10`, where t is the time in seconds. The first draft's `floor(t / 36000) % 10` counted ten-hour blocks since the epoch and was wrong.
 - see-also: [CXC-SVGM-GREEBLE-EXPRESSION], [CXC-SVGM-VARIANT-EXPRESSION], [CXC-SVGM-EXAMPLE-LED-CLOCK].
 - part-of: [SPEC:CXC-SVGM]
@@ -636,46 +673,56 @@ state:
 - surfaced: (10) determinism: a bus-time-driven display is a pure function of the bus value, so frames are reproducible given the value; the wall-clock mode of the existing widget is not ([CXC-SVGM-REQ-DETERMINISM]).
 - surfaced: (11) artwork-agnostic: the table names element ids, so any artwork with those ids is a skin (the architect's decomposition of 2026-11-30, "a SKIN through this block, not a second widget" [A]). Whether the existing widget is retired or becomes a thin wrapper that emits this configuration is open: [CXC-SVGM-Q-SEVENSEG-FATE].
 - surfaced: (12) hex digits, minus, underscore and degree glyph are extra rows of the table, not extra code.
-- surfaced: (13) a time that can be set, run fast and run backwards: the existing widget's wall-clock mode cannot; a named time source can ([CXC-SVGM-REQ-TIME-SOURCES]).
+- surfaced: (13) a time that can be set, run fast and run backwards: the existing widget's wall-clock mode cannot; a named time source can ([CXC-SVGM-REQ-TIME-BINDING]).
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-GREEBLE-EXPRESSION] A light-panel greeble grid
 
-- definition: a grid of cell elements in one `<g>`, each cell drawn over an artwork lamp that shows its unlit look. A cell is ON when visible and OFF when hidden ([CXC-SVGM-REQ-VISIBILITY-OFF]). One `generate` behavior over that group drives `visible` and `fill`, with a `paints` list of lit colours only, `min_gap_ms` short, and an `exclude` rule that keeps neighbours apart. The "random colours for each on state" is the paint set; "randomly turn on/off" is the generator on visibility (the operator's words, line 51108). The minimum lit count is an `at-least: n` rule over a choice group of the cells [A]; it counts visible cells, so it measures "lit". A single cell written from the bus is an override ([CXC-SVGM-FN-PRIORITY]); a bus-driven panel is [CXC-SVGM-EXAMPLE-LIGHT-PANEL].
+- definition: a grid of cell elements in one `<g>`, each cell drawn over an artwork lamp that shows its unlit look. A cell is ON when visible and OFF when hidden ([CXC-SVGM-REQ-VISIBILITY-OFF]). One `generate` behavior over that group drives `visible` and `fill`, with a `paints` list of lit colours only, a short `min_gap_ms` [A] and an `exclude` rule that keeps neighbours apart [A]. The "random colors for each on state" is the paint set; "randomly turn on/off" is the generator on visibility (the operator's words, line 51108). The minimum lit count is an `at-least: n` rule over a choice group of the cells [A]; it counts visible cells, so it measures "lit". A single cell written from the bus is an override ([CXC-SVGM-FN-PRIORITY]); a bus-driven panel is [CXC-SVGM-EXAMPLE-LIGHT-PANEL].
 - gap: the first draft modelled off as a paint, which a rule over visible cells cannot count; that is corrected. Open items that remain are the questions of section 6, not a claim of none [A].
 - see-also: [CXC-SVGM-OPERATOR-WORDS]
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-VARIANT-EXPRESSION] A logo with a wordmark part in several variants and a fixed emblem part
 
-- definition: the artwork has one `<g>` per wordmark variant beside the fixed emblem; a choice group `wordmark` with the rule `at-least: 1` (the operator's own rule, line 51198; whether he wants `exactly-one` is [CXC-SVGM-Q-RULE-ENFORCEMENT]) has the variants as members; each variant may declare an anchor registered to the emblem ([CXC-SVGM-Q-ANCHOR-NEEDED]); a `generate` behavior with `drives: [member, fill]` picks a member, then a paint for the role, at random with a minimum gap and a transition (a `cut`, or a `crossfade`, [CXC-SVGM-REQ-TRANSITIONS]). A write on `wordmark.fill` or on one member's visibility is an override. An outline-drawing flourish on the emblem or the wordmark uses `stroke-dashoffset` ([CXC-SVGM-REQ-DASH]).
+- definition: the artwork has one `<g>` per wordmark variant beside the fixed emblem; a choice group `wordmark` with the rule `at-least: 1` (the operator's own rule, line 51198; whether he wants `exactly-one` is [CXC-SVGM-Q-EXACTLY-ONE]) has the variants as members; each variant may declare an anchor registered to the emblem ([CXC-SVGM-Q-ANCHOR-NEEDED]); a `generate` behavior with `drives: [member, fill]` picks a member, then a paint for the role, at random with a minimum gap and a transition (a `cut`, or a `crossfade`, [CXC-SVGM-REQ-TRANSITIONS]). A write on `wordmark.fill` or on one member's visibility is an override; it wins over the rule, with a warning (DSD-D D2, [CXC-SVGM-REQ-CHOICE]). An outline-drawing flourish on the emblem or the wordmark uses `stroke-dashoffset` ([CXC-SVGM-REQ-DASH]).
 - source: line 51198, DSD-B D2, and the architect's decomposition ("one `<g>` per variant beside the unmodified [emblem] element") [A].
 - part-of: [SPEC:CXC-SVGM]
 
-### [CXC-SVGM-EXAMPLE-LED-CLOCK] Acceptance example (a): a minute-tick LED clock on a named time source
+### [CXC-SVGM-EXAMPLE-LED-CLOCK] Acceptance example (a): the operator's minute-tick LED clock on a named time source
 
-- design: a four-digit seven-segment clock (HH and MM) with a colon, drawn by this block, whose digits are chosen from the current time of a named source `time/demo` (a name used only in this example). It shows the source's time and ticks once per minute of SOURCE time: the digit selectors take `floor(t / 60) % 1440` and split it into hours and minutes ([CXC-SVGM-SEVENSEG-EXPRESSION]). The design is the architect's [A], built on the operator's line 51108 ("connect the bus_time to a widget binding") and on DSD-C D3.
-- tests-set: publish `time/demo` with origin 10:00:00, anchor = bus time now, rate 1: the display shows 10:00; after 60 s of bus time it shows 10:01; between the two it requests no redraw.
-- tests-2x: with the clock showing 10:03 and the source re-anchored at 10:03:30 to rate 2, the display shows 10:03 before and after the change; it shows 10:04 after 15 s of bus time and 10:05 after 45 s.
-- tests-backwards: at rate -1 from 10:00:00, after 60 s of bus time the display shows 09:59; from 00:00:30 at rate -1, after 60 s it shows 23:59 (the wrap is modulo 24 hours [A]).
-- tests-default: with no source named, the display follows `_bus/time`.
-- tests-late-join: a second display started 25 s after the first shows the same minute as the first.
-- tests-transition: a digit that changes uses the declared transition; the default `cut` changes all affected segments in one frame ([CXC-SVGM-REQ-TRANSITIONS]).
-- measure: at each sampled bus instant, the displayed minute equals floor(source time / 60) mod 1440, where source time is origin + rate x (bus time - anchor).
-- see-also: [CXC-SVGM-REQ-TIME-SOURCES], [CXC-SVGM-REQ-ONE-TO-MANY], [CXC-SVGM-REQ-TRANSITIONS], [CXC-SVGM-REQ-ELEMENT-BINDING]
+- design: the operator's own design (line 54141): "a clock with no hour numbers, only minute ticks, and each is in an on/off layer emulating a LED in a svg file." and "As the time advances, more and more of the minute ticks are "enabled"." The face is 60 tick elements, each an on/off layer: visible when on, hidden when off ([CXC-SVGM-REQ-VISIBILITY-OFF], DSD-B D3). One time value drives all 60 elements and each has its own threshold, so the state is cumulative, not a lookup: this is the case the operator asked to see tested against the design ("if you don't think these examples stretch the bounds of the design, invent ones that do").
+- behaviour: DSD-D D1, option A, which he said "would be the correct choice if we built it": 60 minute-of-the-hour ticks; tick N is lit once the minute reaches N; all ticks are dark at the top of the hour; ticks go dark one by one when time runs backwards.
+- build-status: building the clock is OPTIONAL. The operator said (DSD-D D1 comment): "We do not need to actually build the clock example.  But the behavior in A would be the correct choice if we built it.  If building it is a good test case, you can do so." The example therefore stands as a described behaviour that the block must be able to express, and building it is the builder's choice.
+- bus-actions: three actions on the time source, all from line 54141 ("A bus message can set the clock to any random time, or tell it to count time at 2x the normal actual time rate, or count time backwards (as if in a time warp)."): set to any time; rate 2; negative rate.
+- drive: tick N is visible when the minute of the hour is at least N, with the minute of the hour = floor(t / 60) % 60 and t the bound source's current time in seconds [A]. Each element carries its own `expr:` threshold [A]; a [CXC-SVGM-FN-STATES-TABLE] would need a row for each of the 60 minute values, which the block must also be able to express. How an expression reads a source's time is open: [CXC-SVGM-Q-TIME-ACCESS]. The source's unit is open in [CXC-RM-TIME-SOURCES].
+- numbering: ticks are numbered 1 to 60 and the minute of the hour is 0 to 59, so at minute M exactly ticks 1 to M are lit [A]; tick 60 is lit at no minute value and the question is open: [CXC-SVGM-Q-TICK-NUMBERING].
+- tests-progressive: bound to a source at rate 1 whose time has minute 0: no tick is lit; after 60 s of bus time exactly tick 1 is lit; after 30 min of source time ticks 1 to 30 are lit and no other. At each sampled bus instant the lit ticks are 1 to M, where M = floor(source time / 60) mod 60 [A].
+- tests-wrap: at source minute 59 ticks 1 to 59 are lit; on the next minute change all ticks are dark (the top of the hour).
+- tests-set: a bus message sets the source to a time whose minute is 37: ticks 1 to 37 are lit within one frame of the delivery; setting it to a time whose minute is 5 darkens ticks 6 to 37 and leaves 1 to 5 lit.
+- tests-2x: at rate 2 from minute 0, ticks 1 to 3 are lit after 90 s of bus time; a change from rate 1 to rate 2 at minute 10 and 30 s leaves ticks 1 to 10 lit before and after the change and lights tick 11 after a further 15 s.
+- tests-backwards: at rate -1 from minute 30, tick 30 goes dark after 60 s of bus time, tick 29 after 120 s, and never two ticks at once, within the hour. Running backwards through the top of the hour the minute goes from 0 to 59, so ticks 1 to 59 light at one instant; this follows from the rule as stated [A] and is part of [CXC-SVGM-Q-TICK-NUMBERING].
+- tests-two-sources: two clocks on one display, one bound to a source at rate 1 and one to a source at rate 2 (the operator's "ship time ... different than the time in the city", line 54165), show their own minute independently; setting one source leaves the other clock unchanged.
+- tests-default: with no source named, the clock follows `_bus/time`: its ticks change once per 60 s and the widget requests no redraw between changes.
+- tests-late-join: a second display started 25 s after the first and bound to the same source shows the same lit ticks, except within the 2 s tolerance of [CXC-SVGM-REQ-TIME-BINDING] around a minute change [A].
+- tests-transition: a tick that changes uses the declared transition; the default `cut` changes it in one frame ([CXC-SVGM-REQ-TRANSITIONS]).
+- measure: at each sampled bus instant, the lit ticks are 1 to M, with source time = the contract's current time of [CXC-RM-TIME-SOURCES] (origin + rate x (bus time - anchor) [A]).
+- attribution: the design is the operator's (line 54141) and the behaviour is his selection (DSD-D D1). What the architect added is marked [A]: the threshold expression, the numbering, the hour-crossing consequence, the late-join figure.
+- see-also: [CXC-SVGM-REQ-TIME-BINDING], [CXC-SVGM-REQ-ONE-TO-MANY], [CXC-SVGM-REQ-VISIBILITY-OFF], [CXC-SVGM-REQ-ELEMENT-BINDING], [CXC-SVGM-REQ-TRANSITIONS], [CXC-RM-TIME-SOURCES]
 - see-also: [CXC-SVGM-EVIDENCE]
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-EXAMPLE-LIGHT-PANEL] Acceptance example (b): a 12 x 24 light panel with bus-driven visibility and change-triggered random colours
 
-- design: a panel of 12 by 24 cells (288), each cell an element drawn over a lamp artwork. The orientation (12 columns by 24 rows, or the reverse) does not matter to any test below. The visibility of each cell is driven by the bus, one value per cell or a message that changes one entry ([CXC-SVGM-REQ-GRID-WRITES]). The lit colour of a cell comes from a generator triggered by a CHANGE of that cell's visibility value: when a cell turns on, its colour is drawn from (seed, the cell's element index, the timestamp of the triggering message) ([CXC-SVGM-REQ-TRIGGERS]). The element index is row-major, 0 to 287 [A]. The design is the architect's [A], built on line 51108 (the greeble panel) and DSD-C D2.
+- design: the operator's own design (line 54141): "A sci-fi control panel with a grid of 12x24 on/off elements, each simulating a LED.  Each of the individual elements is tied to a bus signal that will enable overlay artwork that appears to be a lit button, and each artwork element is bound to a random color generator." The panel has 12 by 24 cells (288), each cell an element over a lamp artwork; the orientation (12 columns by 24 rows, or the reverse) does not matter to any test below. The visibility of each cell is driven by the bus, one value per cell or a message that changes one entry ([CXC-SVGM-REQ-GRID-WRITES], DSD-C D2). The lit colour of a cell comes from a generator triggered by a CHANGE of that cell's visibility value: when a cell turns on, its colour is drawn from (seed, the cell's element index, the timestamp of the original change) ([CXC-SVGM-REQ-TRIGGERS]).
+- attribution: the design is the operator's (line 54141, and line 51108 for the greeble panel). What the architect added is marked [A]: that the trigger is the change of the cell's own visibility value, and the row-major element index, 0 to 287.
 - tests-off-is-hidden: a cell written off emits no draw call and its lamp artwork still draws; a cell written on emits one coloured draw ([CXC-SVGM-REQ-VISIBILITY-OFF]).
-- tests-same-colour-everywhere: two display instances with the same seed receive the same on message for cell 17 with one timestamp and draw the same colour; re-stamped, the colour may differ; a different seed gives a different colour for at least one cell of a 288-cell all-on message.
+- tests-same-colour-everywhere: two display instances with the same seed receive the same on message for cell 17 with one original-change timestamp and draw the same colour; carrying a different original-change timestamp, the colour may differ; a different seed gives a different colour for at least one cell of a 288-cell all-on message.
 - tests-unchanged-republish: republishing "on" for a lit cell triggers no new draw and requests no redraw.
 - tests-per-attribute-priority: a deliberate override of one cell's `fill` holds that cell's colour while its visibility stays on the bus feed; clearing returns the generated colour ([CXC-SVGM-REQ-PRIORITY]).
 - tests-concurrent-writers: two writers each change a different cell in one bus instant and both changes appear; no whole-array write is used ([CXC-SVGM-REQ-GRID-WRITES]).
 - tests-transition: a cell turning on with a 200 ms crossfade is fully shown after 200 ms of engine-clock time; a second change at 100 ms restarts the fade from the alpha shown at that instant ([CXC-SVGM-REQ-TRANSITIONS]).
-- tests-late-join: a display started after the message sees the retained value; its colour for the cell is the question of [CXC-SVGM-Q-LATE-JOIN-DRAW] and the test is held until it is answered.
+- tests-late-join: a display started after the message, within the retained horizon, receives the retained re-send, which carries the original change's timestamp unchanged, and draws the same colour for the cell as the displays that saw the original message; a display that already holds the value draws nothing new from the re-send ([CXC-SVGM-REQ-TRIGGERS], resolving [CXC-SVGM-Q-LATE-JOIN-DRAW] [A]).
 - measure: frame time for the all-on panel, mid-crossfade: slot `panel-frame-time` in [CXC-SVGM-EVIDENCE], budget stated before measurement.
 - see-also: [CXC-SVGM-REQ-VISIBILITY-OFF], [CXC-SVGM-REQ-TRIGGERS], [CXC-SVGM-REQ-GRID-WRITES], [CXC-SVGM-REQ-PRIORITY], [CXC-SVGM-REQ-TRANSITIONS], [CXC-SVGM-REQ-DETERMINISM]
 - see-also: [CXC-SVGM-EVIDENCE]
@@ -697,17 +744,29 @@ state:
 - need-lights-on-off: lights that are off are hidden, with a minimum lit count: [CXC-SVGM-REQ-VISIBILITY-OFF], [CXC-SVGM-REQ-CHOICE].
 - need-lit-colours: random colours for each on state: [CXC-SVGM-REQ-GENERATOR], [CXC-SVGM-REQ-TRIGGERS].
 - need-bus-control: setting a part from the bus and returning control to the generator: [CXC-SVGM-REQ-PRIORITY], [CXC-SVGM-REQ-OVERRIDE].
-- need-time: a time display on a named, settable, scalable time: [CXC-SVGM-REQ-TIME-SOURCES].
+- need-time: a time display on a named, settable, scalable time: [CXC-SVGM-REQ-TIME-BINDING] (the widget's binding); the contract of the source is [CXC-RM-TIME-SOURCES].
+- need-test-designs: the operator's two test designs, a minute-tick LED clock and a 12 x 24 light panel: [CXC-SVGM-EXAMPLE-LED-CLOCK], [CXC-SVGM-EXAMPLE-LIGHT-PANEL].
 - not-yet-specified: anything the private artwork needs that is not on this list is unknown to this spec; the operator has not given it. [A]
 - part-of: [SPEC:CXC-SVGM]
 
+### [CXC-SVGM-ROADMAP-SEARCH] The roadmap searches made during the design, and the call each made
+
+- rule: before a capability is added, the roadmap is searched for an item that already covers it. This node records the two searches made during the design and what each decided. The record is written from the architect's account of the searches [A], because the closing search's findings were not stated in the open conversation until the second audit asked for them.
+- first-search: run at the close of the first half of the design discussion (tool calls at lines 51396 and 51400): the roadmap nodes with the prefix CXC-RM-, for svg, animat, segment and greeble. Call: EXTEND, not new. The generic SVG widget extends [CXC-RM-SVG] and [CXC-RM-BEHAVIORS]. No search is recorded at the start of the design (the second audit's finding).
+- closing-search: run at the close of the second half (tool call at line 54226): the ComposeIO roadmap nodes CXC-RM-* for time source, clock, generator, random, override, priority, svg, behavior and animation, matched as whole words. It returned 13 hits. The relevant ones are [CXC-RM-SVG] and [CXC-RM-BEHAVIORS], which this spec extends. No item covered named time sources or override priority.
+- call-time-sources: NEW roadmap item, by DSD-D D3: named time sources get their own item as a bus contract, with this spec as its first user: [CXC-RM-TIME-SOURCES]. This spec keeps only how a widget binds to a source.
+- call-override-priority: no item of its own. The priority list over a generated value stays in this spec, booked under [CXC-RM-BEHAVIORS] as the row "pin-with-precedence" of [CXC-SVGM-SCOPE-ACCOUNT].
+- overlap-found: the time service of spec 79 ([CXC-TIME-SERVICE-INTENT]) already names a `time/base` and a `time/<body>` family. Whether a named time source here is the same thing as a time body there is open: [CXC-SVGM-Q-TIME-BODY-OVERLAP].
+- part-of: [SPEC:CXC-SVGM]
+- see-also: [CXC-SVGM-SCOPE-ACCOUNT], [CXC-RM-SVG], [CXC-RM-BEHAVIORS], [CXC-RM-TIME-SOURCES]
+
 ### [CXC-SVGM-SCOPE-ACCOUNT] Every key of the two roadmap nodes: delivered, delivered by this spec, or open
 
-- rule: this table has one row for each key of [CXC-RM-SVG] (goal, why, note, spec, status) and of [CXC-RM-BEHAVIORS] (goal with its items a, b and c, principle, seed, reference, decision-inline-code, dsl-deferred, dsl-gate-MET, spec, status), read at the roadmap node, plus the rows noted below that come from other nodes and are marked as such. "Delivered" is checked against the spec's own status or against code present in this tree, and the evidence is cited. "Delivered by this spec" means SPECIFIED here, not built. "Open" means neither, and every open item keeps its status. A status the roadmap states but the tree does not bear out is recorded as written, with the discrepancy.
+- rule: this table has one row for each key of [CXC-RM-SVG] (goal, why, note, spec, status) and of [CXC-RM-BEHAVIORS] (goal with its items a, b and c, principle, seed, reference, decision-inline-code, dsl-deferred, dsl-gate-MET, spec, status), read at the roadmap node, plus the rows noted below that come from other nodes and are marked as such, plus a row for each stage key that the conversion of the roadmap to the staged form added on 2026-11-30 and a row for the new item [CXC-RM-TIME-SOURCES]. The searches that led here are recorded in [CXC-SVGM-ROADMAP-SEARCH]. "Delivered" is checked against the spec's own status or against code present in this tree, and the evidence is cited. "Delivered by this spec" means SPECIFIED here, not built. "Open" means neither, and every open item keeps its status. A status the roadmap states but the tree does not bear out is recorded as written, with the discrepancy.
 - decision: DSD-B D4: everything the logo and panels need is specified here ([CXC-SVGM-NEEDS-MAP]); every other open item stays listed with its status.
 - table: given below the property list of this node.
 - part-of: [SPEC:CXC-SVGM]
-- see-also: [CXC-RM-SVG], [CXC-RM-BEHAVIORS], [CXC-RM-HEADLESS], [CXC-RM-BINDING-EDITOR]
+- see-also: [CXC-RM-SVG], [CXC-RM-BEHAVIORS], [CXC-RM-HEADLESS], [CXC-RM-BINDING-EDITOR], [CXC-RM-TIME-SOURCES], [CXC-SVGM-ROADMAP-SEARCH]
 
 
 | Roadmap node | Key or item | Account | Evidence |
@@ -721,7 +780,9 @@ state:
 | CXC-RM-SVG | (spec 18 section 4, the "own pass" extension) SMIL subset, widget clock, three primitives | specified, build OPEN | [CXC-SVG-SMIL], [CXC-SVG-WIDGET-CLOCK], [CXC-R-DRAW-PRIMITIVES-ENVELOPE]; evidence [CXC-SVG-EVIDENCE] is EMPTY |
 | CXC-RM-SVG | (other node) stroke width and colour animation | delivered by this spec (specified, not built) | [CXC-SVGM-REQ-STROKE]; recorded as "next" in [CXC-SVG-STROKE-ANIM], which still says so until spec 18 is updated |
 | CXC-RM-SVG | (other node) dashed stroke and dash-offset animation | delivered by this spec (specified, not built; needs a Canvas primitive and an amendment to spec 12) | [CXC-SVGM-REQ-DASH]; open: [CXC-SVGM-Q-DASH-PRIMITIVE] |
-| CXC-RM-SVG | (other node) dynamic widget: bus-bound element attributes, generators, choice groups, roles, anchors, priority, transitions, time sources | delivered by this spec (specified, not built) | this spec |
+| CXC-RM-SVG | (other node) dynamic widget: bus-bound element attributes, generators, choice groups, roles, anchors, priority, transitions, a binding to a time source | delivered by this spec (specified, not built); the contract of a time source is NOT part of this row, it is [CXC-RM-TIME-SOURCES] (DSD-D D3) | this spec |
+| CXC-RM-SVG | stage: needs-review; stage-source; stage-unclear (keys added at the conversion of 2026-11-30, not keys of the original item) | recorded as written: the stage is needs-review because the status text ("spec'd; build queued") would map to an evidence stage that is never set by inference; the unclear note says the status key and the spec key disagree | agrees with the row "stale as written" above |
+| CXC-RM-TIME-SOURCES | (new item, created by this revision) named time sources as a bus contract | planned; created on DSD-D D3; this spec is its first consumer | [CXC-RM-TIME-SOURCES]; the binding is [CXC-SVGM-REQ-TIME-BINDING] |
 | CXC-RM-BEHAVIORS | goal (a): bindable attributes `visible`, `rotation`, `opacity`, `scale` | delivered | [CXC-BIND-ATTR], operational 2026-07-06 |
 | CXC-RM-BEHAVIORS | goal (a): extended to SVG element attributes | delivered by this spec | [CXC-SVGM-FN-ADDRESS] |
 | CXC-RM-BEHAVIORS | goal (b): inline variables | delivered | [CXC-BIND-VARS]; reused here for parameters |
@@ -734,6 +795,7 @@ state:
 | CXC-RM-BEHAVIORS | dsl-deferred and dsl-gate-MET: the expression DSL | delivered, and the roadmap status text is stale | [SPEC:CXC-DSL] and `dsl-gate-MET` in the same node; the status text still reads "still deferred" |
 | CXC-RM-BEHAVIORS | spec: the declarative layer is specified in spec 16; the Composer binding editor follows | delivered for the spec; the editor is OPEN for element addresses | [SPEC:CXC-BINDEDIT]; `generate` appears in the editor from its parameter schema, element-address keys need editor support: [CXC-SVGM-Q-EDITOR]; the editor's own roadmap node is [CXC-RM-BINDING-EDITOR], affected, open |
 | CXC-RM-BEHAVIORS | status: operational 2026-07-06 (declarative layer a, b, c) | delivered | [CXC-BIND-BEHAVIOR] and its compliance record |
+| CXC-RM-BEHAVIORS | stage: landed (a key added at the conversion of 2026-11-30) | recorded as written; it covers the declarative layer, not the additions of this spec | [CXC-RM-BEHAVIORS] |
 | CXC-BIND-STATES (not a roadmap key) | states and transitions | delivered; [CXC-BIND-STATES] describes itself as the generalisation of a queued roadmap item, and no key of CXC-RM-BEHAVIORS says so | [CXC-BIND-STATES], [CXC-BIND-TRANSITION], operational 2026-08-04 |
 | CXC-RM-BEHAVIORS | (other node) pin-with-precedence over a generated value | delivered by this spec, as a priority list | [CXC-SVGM-FN-PRIORITY]; the rule for varied values is unchanged |
 | CXC-RM-BEHAVIORS | (other node) cost on CYD: transforms degrade | OPEN for this block | [CXC-SVGM-Q-EMBEDDED] |
@@ -746,13 +808,20 @@ Each QUESTION is left open and carries an EMPTY answer slot. Options are listed 
 
 ### [CXC-SVGM-PRE-INTEGRATION] Pre-integration list: what must be answered before building, and what each blocks
 
-- rule: per [DX-SPEC-CARRIES-ITS-EVIDENCE] a spec carries the unmade decisions and what each depends on. A question not listed here does not block a requirement; it changes a detail.
-- blocks-determinism: Q-PRNG blocks the conformance vector set of REQ-DETERMINISM; Q-EXCLUSIONS blocks the shape of `exclude`; Q-MESSAGE-TIMESTAMP and Q-LATE-JOIN-DRAW block the cross-display test of REQ-TRIGGERS and the late-join rows of both examples.
-- blocks-control: Q-PRIORITY-DECLARATION and Q-PIN-FORM and Q-CLEAR-FORM block the binding editor and every override test of REQ-PRIORITY and REQ-OVERRIDE; Q-RESEND-LIFETIME blocks the lifetime test of REQ-RETAINED; Q-PATCH-FORM blocks the concurrent-writers test of REQ-GRID-WRITES; Q-RESOLVER-PROTOCOL blocks REQ-RESOLVER-PLACE for an upstream resolver.
-- blocks-time: Q-TIME-WIRE blocks every test of REQ-TIME-SOURCES; Q-TIME-RESOLUTION and Q-TIME-ACCESS block the LED-clock example; Q-TIME-ABSENT blocks the boundary row.
+- rule: per [DX-SPEC-CARRIES-ITS-EVIDENCE] a spec carries the unmade decisions and what each depends on. Every open question of this section is named below, in exactly one line: a `blocks-` line says which requirement test it blocks; the `detail-only` line lists those that change a detail and block none. A question answered in the open (marked answered) is not listed.
+- blocks-determinism: Q-PRNG blocks the conformance vector set of REQ-DETERMINISM; Q-EXCLUSIONS blocks the shape of `exclude`.
+- blocks-generator: Q-GAP blocks the minimum-gap check of the REQ-GENERATOR test; Q-TARGET-SET blocks the declaration of a target set and the element index that the REQ-TRIGGERS test depends on.
+- blocks-triggers: Q-MESSAGE-TIMESTAMP blocks the cross-display and late-join checks of REQ-TRIGGERS and the late-join rows of both examples (the form of the carried original-change timestamp).
+- blocks-one-to-many: Q-SELECTOR-TYPE blocks the digit test of REQ-ONE-TO-MANY (the spec says its own rows and selector do not yet agree).
+- blocks-entropy: Q-ENTROPY-FORM blocks the REQ-ENTROPY test (there is no binding form yet).
+- blocks-control: Q-PRIORITY-DECLARATION and Q-PIN-FORM and Q-CLEAR-FORM block the binding editor and every override test of REQ-PRIORITY and REQ-OVERRIDE; Q-RESEND-LIFETIME blocks any test of a lifetime across a re-send; Q-PATCH-FORM blocks the concurrent-writers test of REQ-GRID-WRITES; Q-RESOLVER-PROTOCOL blocks REQ-RESOLVER-PLACE for an upstream resolver.
+- blocks-time: the open questions of the roadmap item CXC-RM-TIME-SOURCES (wire encoding first) block every test of REQ-TIME-BINDING that publishes a source; Q-TIME-RESOLUTION and Q-TIME-ACCESS block the LED-clock example; Q-TIME-ABSENT blocks the boundary row; Q-TIME-BODY-OVERLAP blocks the choice of the namespace the tests publish on.
+- blocks-led-clock: Q-TICK-NUMBERING blocks the progressive, wrap and backwards tests of the LED-clock example.
 - blocks-transitions: Q-TRANSITION-CLOCK and Q-CUT-API-SHAPE block REQ-TRANSITIONS tests 1 and 3.
 - blocks-stroke: Q-DASH-PRIMITIVE blocks REQ-DASH and the dash half of the logo.
-- blocks-choice: Q-RULE-ENFORCEMENT blocks the override tests of REQ-CHOICE.
+- blocks-anchors: Q-ANCHOR-NEEDED blocks REQ-ANCHORS, FN-ANCHORS, compliance row C24 and the evidence slot `anchor-fixed-through-swap`; Q-ANCHOR-HOME blocks FN-ANCHORS.
+- blocks-parity: Q-LAYOUT blocks the pixel-parity test of the seven-segment check (marked [A]).
+- detail-only: Q-ADDRESS, Q-REPEAT-SCOPE, Q-DIM, Q-TIME-SOURCE, Q-SEVENSEG-FATE, Q-EXACTLY-ONE, Q-ROLE-CROSSFADE, Q-CALM, Q-THEME, Q-EMBEDDED, Q-EDITOR.
 - answer: EMPTY
 - part-of: [SPEC:CXC-SVGM]
 
@@ -842,11 +911,17 @@ Each QUESTION is left open and carries an EMPTY answer slot. Options are listed 
 - answer: EMPTY
 - part-of: [SPEC:CXC-SVGM]
 
-### [CXC-SVGM-Q-RULE-ENFORCEMENT] QUESTION: what the widget does when a request would break a choice rule
+### [CXC-SVGM-Q-RULE-ENFORCEMENT] QUESTION (ANSWERED): what the widget does when a request would break a choice rule
+
+- status: answered
+- question: the operator asked for an optional rule "at least one ... must be visible" (line 51198). Where a group declares one and a bus override would hide the last visible member, does the widget reject the value, hold the previous visible member, or pick a default?
+- answer: DSD-D D2: "The override wins: the rule constrains only what the generator does, and a deliberate bus override is obeyed even if it leaves nothing visible, with a warning logged". It lands in [CXC-SVGM-REQ-CHOICE], [CXC-SVGM-FN-CHOICE] and [CXC-SVGM-FN-BOUNDARY].
+- part-of: [SPEC:CXC-SVGM]
+
+### [CXC-SVGM-Q-EXACTLY-ONE] QUESTION: does the operator want `exactly-one` for any case
 
 - status: open
-- question: the operator asked for an optional rule "at least one ... must be visible". Where a group declares one and an override would hide the last visible member, does the widget reject the value, hold the previous visible member, or pick a default?
-- also-open: whether the operator wants `exactly-one` for any case (his words say at-least-one; `exactly-one` is the architect's [A]).
+- question: his words say at-least-one (line 51198, "an optional rule that says at least one"). `exactly-one` and `at-least: n` beyond n = 1 are the architect's vocabulary [A]. Are they wanted?
 - answer: EMPTY
 - part-of: [SPEC:CXC-SVGM]
 
@@ -919,20 +994,19 @@ Each QUESTION is left open and carries an EMPTY answer slot. Options are listed 
 - answer: EMPTY
 - part-of: [SPEC:CXC-SVGM]
 
-### [CXC-SVGM-Q-MESSAGE-TIMESTAMP] QUESTION: which timestamp seeds a change-triggered draw
+### [CXC-SVGM-Q-MESSAGE-TIMESTAMP] QUESTION: the form of the original-change timestamp that seeds a change-triggered draw
 
-- status: open
-- question: the draw uses "the triggering message's timestamp" (DSD-C D2). The bus envelope carries a `ts` and a `seq`; the spec assumes `ts` [A]. At what resolution, and from whose clock, given that [CXC-SVGM-REQ-LIMITS] says displays agree only closely?
-- changes: whether two displays can ever draw the same colour for the same message if the stamp is taken at the receiver.
+- status: open (narrowed in revision 0.3)
+- question: DSD-C D2 says the draw uses "the triggering message's timestamp". The architect's call [A] is that it is the timestamp of the ORIGINAL state change, which the publisher carries unchanged when it re-sends ([CXC-SVGM-ARCHITECT-CALLS]); the envelope `ts` is refreshed by a re-send ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]) and so cannot be the seed. What remains open: where it is carried (a field of the payload, which name), its resolution, and whose clock stamps it, given that the limit on synchronisation in [CXC-SVGM-GOALS] says displays agree only closely.
+- changes: whether two displays can ever draw the same colour for the same change if the stamp is taken at the receiver; every late-join row.
 - answer: EMPTY
 - part-of: [SPEC:CXC-SVGM]
 
-### [CXC-SVGM-Q-LATE-JOIN-DRAW] QUESTION: what a late-joining display draws for a change-triggered choice
+### [CXC-SVGM-Q-LATE-JOIN-DRAW] QUESTION (RESOLVED BY THE ARCHITECT [A]): what a late-joining display draws for a change-triggered choice
 
-- status: open
-- question: a display that joins later gets the retained copy. A re-send of a retained value carries a FRESH timestamp ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]), so a draw from the timestamp differs from the one the first displays made, and the late display shows a different colour. Is the draw to be from the original message's timestamp carried in the payload, from a stored colour, or is the difference accepted as part of the sync limit?
-- changes: the late-join rows of both acceptance examples.
-- answer: EMPTY
+- status: resolved [A], not put to the operator
+- question: a display that joins later gets the retained copy. A re-send of a retained value carries a FRESH envelope timestamp ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]), so a draw from it would differ from the one the first displays made. Is the draw to be from the original change's timestamp carried in the message, from a stored colour, or is the difference accepted as part of the sync limit?
+- answer: [A] the draw uses the timestamp of the ORIGINAL state change, which the publisher carries unchanged when it re-sends a retained value; it never uses the envelope timestamp of a re-send ([CXC-SVGM-ARCHITECT-CALLS]). The outcome the operator selected in DSD-C D2, "so every display picks the same colour", is then unconditional ([CXC-SVGM-REQ-TRIGGERS]). The operator can reverse this call. The form of the carried timestamp is [CXC-SVGM-Q-MESSAGE-TIMESTAMP].
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-Q-ENTROPY-FORM] QUESTION: how an external entropy source is bound and what it supplies
@@ -957,32 +1031,42 @@ Each QUESTION is left open and carries an EMPTY answer slot. Options are listed 
 - answer: EMPTY
 - part-of: [SPEC:CXC-SVGM]
 
-### [CXC-SVGM-Q-TIME-WIRE] QUESTION: the wire encoding of a time source
-
-- status: open
-- question: DSD-C D3 names three settings (the time it was set to, the real time at which that took effect, a rate). What are their units, their keys, and their message shape (one object or three namespaces)? May the rate be 0 (paused)? The formula gives a frozen time at rate 0 [A].
-- answer: EMPTY
-- part-of: [SPEC:CXC-SVGM]
-
 ### [CXC-SVGM-Q-TIME-RESOLUTION] QUESTION: time between 1 Hz bus ticks, and the rate of a time source against widget speed
 
 - status: open
-- question: `_bus/time` ticks at 1 Hz, so "now" for a smooth display needs a local clock between ticks. Which clock does a display use, and how does it relate to bus time (whose accuracy [CXC-SVGM-REQ-LIMITS] leaves open)? When a generator names a source and the widget also has `speed`, do the two multiply?
-- changes: [CXC-SVGM-EXAMPLE-LED-CLOCK] (minute ticks tolerate 1 Hz; a smooth sweep does not).
+- question: `_bus/time` ticks at 1 Hz, so "now" for a smooth display needs a local clock between ticks. Which clock does a display use, and how does it relate to bus time (whose accuracy the limit on synchronisation in [CXC-SVGM-GOALS] leaves open)? When a generator names a source and the widget also has `speed`, do the two multiply?
+- changes: [CXC-SVGM-EXAMPLE-LED-CLOCK] (minute ticks tolerate 1 Hz; a smooth sweep does not), and the tolerance of [CXC-SVGM-REQ-TIME-BINDING].
 - answer: EMPTY
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-Q-TIME-ACCESS] QUESTION: how a binding or an expression reads a time source
 
 - status: open
-- question: the DSL has `ns('name')` for a scalar and no clock function. Is a source read through a new binding value form (`time_source`), a new DSL function, or a published scalar current-time namespace that a resolver computes?
+- question: the DSL has `ns('name')` for a scalar and no clock function. Is a source read through a new binding value form (`time_source`), a new DSL function, or a published scalar current-time namespace that a resolver computes? The contract of the source is [CXC-RM-TIME-SOURCES]; this question is only about how a widget reads it.
 - answer: EMPTY
 - part-of: [SPEC:CXC-SVGM]
 
 ### [CXC-SVGM-Q-TIME-ABSENT] QUESTION: a named source that does not exist
 
 - status: open
-- question: a widget names `time/<name>` and nothing is published, or the retained settings have expired. Does it fall back to `_bus/time`, hold its last time, or draw its T = 0 state? [CXC-SVGM-FN-BOUNDARY] applies the degrade policy until this is answered [A].
+- question: a widget names a source and nothing is published, or the retained settings have expired. Does it fall back to `_bus/time`, hold its last time, or draw its T = 0 state? [CXC-SVGM-FN-BOUNDARY] applies the degrade policy until this is answered [A]. The contract's own handling of a missing or expired source is open in [CXC-RM-TIME-SOURCES].
+- answer: EMPTY
+- part-of: [SPEC:CXC-SVGM]
+
+### [CXC-SVGM-Q-TIME-BODY-OVERLAP] QUESTION: is a named time source the same thing as a time body of spec 79
+
+- status: open
+- question: the time service of spec 79 ([CXC-TIME-SERVICE-INTENT], [CXC-TIME-BASE], [CXC-TIME-BODY]) already names `time/base`, a raw monotonic value, and a family `time/<body>`, each a realization of the base for a locale or a planet; its wire format is itself open ([DD-TIME-WIRE-FORMAT]). DSD-C D3 chose `time/<name>` for a named time source with retained settings (a set time, an anchor, a rate). Is a named source a time body (one namespace family, one payload), a different thing that needs a different namespace root, or a time body whose payload gains a rate?
+- changes: the namespace the REQ-TIME-BINDING tests publish on; the roadmap item [CXC-RM-TIME-SOURCES] and, if they overlap, spec 79's own open forks.
+- answer: EMPTY
+- part-of: [SPEC:CXC-SVGM]
+
+### [CXC-SVGM-Q-TICK-NUMBERING] QUESTION: how the 60 ticks of the minute-tick clock are numbered against the minute values 0 to 59
+
+- status: open
+- question: DSD-D D1 gives the behaviour as 60 ticks, tick N lit once the minute of the hour reaches N, all ticks dark at the top of the hour. The minute of the hour takes the values 0 to 59. If the ticks are numbered 1 to 60, tick 60 is never lit; if they are numbered 0 to 59, tick 0 is lit at minute 0, which is not "all dark". Which numbering is meant, and does the last tick light at minute 59, or never?
+- also-open: running backwards through the top of the hour, the minute goes from 0 to 59, so 59 ticks light at one instant. That follows from the rule as stated [A]. Is it wanted?
+- changes: the progressive, wrap and backwards tests of [CXC-SVGM-EXAMPLE-LED-CLOCK], which assume ticks 1 to 60 [A].
 - answer: EMPTY
 - part-of: [SPEC:CXC-SVGM]
 
@@ -1036,8 +1120,15 @@ Each QUESTION is left open and carries an EMPTY answer slot. Options are listed 
 - determinism-different-seed-differs: EMPTY
 - determinism-backwards-replay: EMPTY
 - entropy-not-replayable-logged: EMPTY
-- trigger-same-choice-on-every-display: EMPTY (two display instances, one message, one timestamp)
-- trigger-negative-control: EMPTY (a draw that reads a receiver-local clock MUST fail the cross-display test)
+- params-seed: EMPTY
+- params-event-rate: EMPTY
+- params-speed: EMPTY
+- params-playing: EMPTY
+- params-calm: EMPTY
+- params-palette: EMPTY
+- trigger-same-choice-on-every-display: EMPTY (two display instances, one message, one original-change timestamp)
+- trigger-late-join-same-choice: EMPTY (a display started from the retained re-send chooses as the first displays did)
+- trigger-negative-control: EMPTY (a draw that reads a receiver-local clock, or the envelope timestamp of a re-send, MUST fail)
 - priority-takeover-and-return: EMPTY (a write holds a part while the others run; clearing returns control mid-sequence with no stale value)
 - priority-per-attribute: EMPTY
 - priority-negative-control: EMPTY (an implementation with the generator winning MUST fail; an implementation that lets the message claim its priority MUST fail)
@@ -1050,25 +1141,34 @@ Each QUESTION is left open and carries an EMPTY answer slot. Options are listed 
 - transition-every-source: EMPTY
 - transition-real-time-under-time-source: EMPTY (rates 2 and -1, and paused)
 - transition-restart-from-shown: EMPTY
-- time-source-set: EMPTY
-- time-source-2x: EMPTY
-- time-source-backwards: EMPTY
-- time-source-reanchor-no-jump: EMPTY
-- time-source-late-join: EMPTY
-- time-source-default-bus-clock: EMPTY
-- led-clock-minute-tick: EMPTY (example a, the redraw count is one per minute of source time)
+- time-binding-set: EMPTY
+- time-binding-2x: EMPTY
+- time-binding-backwards: EMPTY
+- time-binding-rate-change-no-jump: EMPTY
+- time-binding-two-sources: EMPTY (two widgets, two sources at different rates, on one display)
+- time-binding-default-bus-clock: EMPTY
+- time-binding-late-start: EMPTY (a display started 25 s later agrees within the stated tolerance)
+- led-clock-built: EMPTY (building the clock is optional, DSD-D D1; this reads EMPTY if it is not built)
+- led-clock-progressive: EMPTY (ticks 1 to M lit at minute M)
+- led-clock-wrap: EMPTY (all dark at the top of the hour)
+- led-clock-set-2x-backwards: EMPTY (the three bus actions of line 54141)
+- led-clock-two-sources: EMPTY
+- led-clock-redraw-count: EMPTY (no redraw between minute changes at rate 1)
 - panel-off-hidden-on-coloured: EMPTY (example b)
 - panel-same-colour-two-displays: EMPTY
+- panel-late-join-same-colour: EMPTY
 - panel-frame-time: EMPTY (the 288-cell all-on panel, mid-crossfade, long enough to include many events; 95th percentile and maximum; the budget MUST be stated BEFORE measurement)
-- choice-group-rule-held: EMPTY (over a long run, every steady-state sample satisfies a declared rule)
+- choice-group-rule-held: EMPTY (over a long run, every steady-state sample satisfies a declared rule for generator choices)
 - choice-group-no-rule-reaches-zero: EMPTY
-- choice-group-negative-control: EMPTY (a planted violation MUST fail)
+- choice-group-override-wins-warning: EMPTY (an override hides the last visible member, is obeyed, and a warning is logged)
+- choice-group-negative-control: EMPTY (a planted generator violation MUST fail)
 - role-survives-swap: EMPTY
 - anchor-fixed-through-swap: EMPTY (held until [CXC-SVGM-Q-ANCHOR-NEEDED] is answered)
 - stroke-width-animation: EMPTY
 - dash-pattern-drawn: EMPTY
 - dash-outline-draw-fraction: EMPTY (the drawn fraction against 1 - offset / L at sampled t; the tolerance MUST be stated first)
 - dash-degraded-backend: EMPTY
+- degrade-unknown-target: EMPTY (one unknown target id animates every other target and warns once)
 - sevenseg-expressible: EMPTY (every requirement of [CXC-SVGM-SEVENSEG-REQS] is expressed with this block; this is the check the operator described)
 - sevenseg-parity-test: EMPTY [A] (the same string rendered by the existing seven-segment widget and by this block compared pixel by pixel; held until [CXC-SVGM-Q-LAYOUT] is answered; NOT a requirement the operator set)
 - sevenseg-parity-tolerance: EMPTY [A] (MUST be stated before the first comparison)
@@ -1094,8 +1194,8 @@ Each QUESTION is left open and carries an EMPTY answer slot. Options are listed 
 | CXC-SVGM-C7 | Element binding | a bound colour changes one element's fill in one frame ([CXC-SVGM-REQ-ELEMENT-BINDING]) |
 | CXC-SVGM-C8 | One to many | a value selects a table row that sets several elements ([CXC-SVGM-REQ-ONE-TO-MANY]) |
 | CXC-SVGM-C9 | Generator | events respect gap, exclusions and value set ([CXC-SVGM-REQ-GENERATOR]) |
-| CXC-SVGM-C10 | Triggers | the same change message gives the same choice on every display ([CXC-SVGM-REQ-TRIGGERS]) |
-| CXC-SVGM-C11 | Bound parameters | seed, speed, playing, reduced motion and palette are bindable without a jump ([CXC-SVGM-REQ-PARAMS]) |
+| CXC-SVGM-C10 | Triggers | the same change gives the same choice on every display, including one that joins late within the retained horizon ([CXC-SVGM-REQ-TRIGGERS]) |
+| CXC-SVGM-C11 | Bound parameters | seed, event rate, speed, playing, calm and palette are each bindable without a jump ([CXC-SVGM-REQ-PARAMS]) |
 | CXC-SVGM-C12 | Off is hidden | an off element emits no call ([CXC-SVGM-REQ-VISIBILITY-OFF]) |
 | CXC-SVGM-C13 | Transitions | cut and crossfade, a registry, every source, real time, restart ([CXC-SVGM-REQ-TRANSITIONS]) |
 | CXC-SVGM-C14 | Varied values | spec 16's rule is unchanged ([CXC-SVGM-REQ-CONTROL-VARIED]) |
@@ -1104,15 +1204,16 @@ Each QUESTION is left open and carries an EMPTY answer slot. Options are listed 
 | CXC-SVGM-C17 | Retained | retained seeds and overrides survive within the horizon ([CXC-SVGM-REQ-RETAINED]) |
 | CXC-SVGM-C18 | Grid writes | per-element writes, no whole-array rewrite ([CXC-SVGM-REQ-GRID-WRITES]) |
 | CXC-SVGM-C19 | Resolver placement | display and upstream resolution agree ([CXC-SVGM-REQ-RESOLVER-PLACE]) |
-| CXC-SVGM-C20 | Time sources | the computed time follows origin, anchor and rate, with no jump on a rate change ([CXC-SVGM-REQ-TIME-SOURCES]) |
-| CXC-SVGM-C21 | Limits | the three limits are stated ([CXC-SVGM-REQ-LIMITS]) |
-| CXC-SVGM-C22 | Choice rule | a declared rule holds on steady state; no rule means no constraint ([CXC-SVGM-REQ-CHOICE]) |
+| CXC-SVGM-C20 | Time binding | a bound widget follows a source's set, 2x and backwards with no jump on a rate change; two sources run side by side; the default is `_bus/time` ([CXC-SVGM-REQ-TIME-BINDING]). The contract itself is [CXC-RM-TIME-SOURCES] |
+| CXC-SVGM-C21 | (withdrawn in 0.3) | the three limits are non-goals and limits in [CXC-SVGM-GOALS], not requirements, and have no test row of their own |
+| CXC-SVGM-C22 | Choice rule | a declared rule holds on steady state for generator choices; no rule means no constraint; a bus override wins and a warning is logged ([CXC-SVGM-REQ-CHOICE]) |
 | CXC-SVGM-C23 | Roles | a value survives a swap ([CXC-SVGM-REQ-ROLES]) |
 | CXC-SVGM-C24 | Anchors | the anchor is unmoved by a swap (held on [CXC-SVGM-Q-ANCHOR-NEEDED]) ([CXC-SVGM-REQ-ANCHORS]) |
 | CXC-SVGM-C25 | Stroke | stroke width and colour animate ([CXC-SVGM-REQ-STROKE]) |
 | CXC-SVGM-C26 | Dash | dashes drawn; the dash offset draws an outline ([CXC-SVGM-REQ-DASH]) |
 | CXC-SVGM-C27 | Reduced motion | reduced motion draws the frozen or calm state ([CXC-SVGM-REQ-REDUCED-MOTION]) |
 | CXC-SVGM-C28 | Seven-segment expressibility | every requirement surfaced in [CXC-SVGM-SEVENSEG-REQS] is expressible with the block (the operator's "validating requirements"). A pixel-parity test is [A] and held on [CXC-SVGM-Q-LAYOUT] |
+| CXC-SVGM-C30 | Degrade | an unsupported construct, a missing id or an unresolvable role warns once and is ignored; the widget is not blanked ([CXC-SVGM-REQ-DEGRADE]) |
 | CXC-SVGM-C29 | Evidence | the slots of [CXC-SVGM-EVIDENCE] are filled. Until then they read `EMPTY` and this row is NOT met |
 
 ---
@@ -1125,12 +1226,14 @@ Each QUESTION is left open and carries an EMPTY answer slot. Options are listed 
 [SPEC:CXC-SVGM] DEPENDS_ON [SPEC:CXC-DSL]
 [SPEC:CXC-SVGM] RELATED_TO [CXC-RM-SVG]
 [SPEC:CXC-SVGM] RELATED_TO [CXC-RM-BEHAVIORS]
+[SPEC:CXC-SVGM] RELATED_TO [CXC-RM-TIME-SOURCES]
 [CXC-SVGM-FN-GENERATE] DEPENDS_ON [CXC-BIND-BEHAVIOR]
 [CXC-SVGM-FN-STATES-TABLE] DEPENDS_ON [CXC-BIND-STATES]
 [CXC-SVGM-FN-PARAMS] DEPENDS_ON [CXC-BIND-VARS]
 [CXC-SVGM-FN-CLOCK] DEPENDS_ON [CXC-SVG-WIDGET-CLOCK]
 [CXC-SVGM-FN-TRANSITIONS] DEPENDS_ON [CXC-BIND-TRANSITION]
-[CXC-SVGM-FN-TIME-SOURCE] DEPENDS_ON [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]
+[CXC-SVGM-FN-TIME-BINDING] DEPENDS_ON [CXC-RM-TIME-SOURCES]
+[CXC-SVGM-FN-TRIGGERS] DEPENDS_ON [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]
 [CXC-SVGM-REQ-DETERMINISM] DEPENDS_ON [CXC-SVG-SMIL-EVAL]
 [CXC-SVGM-FN-LOWERING] DEPENDS_ON [CXC-R-DRAW-SAVE-LAYER]
 [CXC-SVGM-FN-STROKE] DEPENDS_ON [CXC-SVG-SMIL-ANIMATE]
@@ -1138,6 +1241,6 @@ Each QUESTION is left open and carries an EMPTY answer slot. Options are listed 
 
 ---
 
-**Version**: 0.2
+**Version**: 0.3
 **Created**: 2026-11-30
-**Status**: Draft (REVISION 0.2 for ratification) - folds in an audit of the first draft and the operator's two DSD answers of 2026-12-01. Goals, requirements and functionality for the animated SVG motion block, a seven-segment requirements check, two worked acceptance examples and a roadmap scope account. Nothing built; every evidence slot and every question answer reads EMPTY.
+**Status**: Draft (REVISION 0.3 for ratification) - folds in the second audit of revision 0.2 and the operator's DSD answers recorded on 2026-11-30 (DSD-B, DSD-C and DSD-D). Goals, requirements and functionality for the animated SVG motion block, a seven-segment requirements check, the operator's two acceptance designs and a roadmap scope account. Nothing built; every evidence slot reads EMPTY, and every question answer reads EMPTY unless the node says it is answered and by what.
