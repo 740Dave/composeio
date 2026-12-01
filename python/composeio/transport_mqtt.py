@@ -1450,8 +1450,19 @@ class MQTTTransport(Transport):
             return 0
         held, self._pending = self._pending, []
         dropped, self._pending_dropped = self._pending_dropped, 0
-        for msg in held:
-            self._send_now(msg)
+        for i, msg in enumerate(held):
+            try:
+                self._send_now(msg)
+            except Exception as e:                           # noqa: BLE001
+                # [w-32] paho can raise mid-flush (the link drops again during
+                # the reconnect flush). The queue was already swapped out, so
+                # the unsent tail, the message that raised included, would be
+                # gone: not in `_pending`, not counted, not logged. Put it
+                # back and RETURN rather than re-raise: this runs in the
+                # `finally` of `_on_connect_ok`, where an exception would skip
+                # the retained replay and surface in paho's network thread.
+                self._requeue_unsent(held[i:], dropped, unheld, e)
+                return i
         overflow = dropped - unheld
         unheld_note = (f"; {unheld} do-not-hold message(s) dropped while "
                        f"disconnected" if unheld else "")
@@ -1464,6 +1475,32 @@ class MQTTTransport(Transport):
             logger.info(f"MQTT flushed {len(held)} pre-connect "
                         f"message(s){unheld_note}")
         return len(held)
+
+    def _requeue_unsent(self, tail: list, dropped: int, unheld: int,
+                        error: Exception) -> None:
+        """Put a flush's unsent tail back at the FRONT of `_pending`, ahead of
+        anything queued while the flush ran, in order [w-32].
+
+        The same rules as `send()` while disconnected: a do-not-hold message is
+        never held (dropped, counted in `_pending_dropped` and
+        `_pending_unheld`), and the queue stays within PENDING_MAX by dropping
+        the OLDEST, counted in `_pending_dropped`. The drop counts the flush
+        had already taken (and not yet reported) are put back, so the next
+        flush reports them."""
+        with self._pending_lock:
+            kept = [m for m in tail if m.hold]
+            not_held = len(tail) - len(kept)
+            queue = kept + self._pending
+            over = max(0, len(queue) - self.PENDING_MAX)
+            self._pending = queue[over:]
+            self._pending_dropped += dropped + not_held + over
+            self._pending_unheld += unheld + not_held
+            requeued = len(self._pending)
+        logger.warning(
+            f"MQTT flush failed ({type(error).__name__}: {error}); "
+            f"{len(kept)} message(s) re-queued "
+            f"({requeued} held now, {not_held} do-not-hold dropped, "
+            f"{over} oldest dropped at the cap {self.PENDING_MAX})")
 
     def _on_disconnect(self, client, userdata, rc, properties=None):
         self._connected = False
