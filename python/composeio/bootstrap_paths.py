@@ -101,8 +101,14 @@ INTELLIGENCE_CONSOLE_CORPUS_DIR: Path = CORPORA_DIR / "intelligence-console"
 #   specification — and because it is REGISTERED (the `profile` key on every
 #   composeio corpus in the out-of-repo corpus-config.json) rather than merely
 #   discovered, its location no longer determines which roots it governs.
-COMPOSEIO_PROFILE: Path = (INTELLIGENCE_CONSOLE_CORPUS_DIR
-                           / "platform-composeio-profile.lts")
+#   ⛔ 2026-12-01: since public-first (product corpora moved INTO the repo), the
+#   canonical profile is the repo's own corpora/intelligence-console copy; the
+#   out-of-repo store keeps only the private decision graph, principles,
+#   strategies and projects (a stale profile copy there was removed). The
+#   out-of-repo path stays as the fallback for an installed package with no repo.
+_REPO_PROFILE: Path = REPO_ROOT / "corpora" / "intelligence-console" / "platform-composeio-profile.lts"
+COMPOSEIO_PROFILE: Path = (_REPO_PROFILE if _REPO_PROFILE.is_file()
+                           else INTELLIGENCE_CONSOLE_CORPUS_DIR / "platform-composeio-profile.lts")
 
 
 def project_corpus_dir(slug: str) -> Path:

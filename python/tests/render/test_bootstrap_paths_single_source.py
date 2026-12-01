@@ -90,8 +90,10 @@ def test_constants_are_the_single_source_of_truth():
     # The profile MOVED and changed serialization on 2026-08-11: the legacy
     # `platform-specs/99-composeio-profile.yaml` was retired into the `.lts` form
     # after a two-way vocabulary diff, and now sits beside the decision corpus.
+    # Since public-first (2026-12-01) the profile is the repo's own copy, so its REL
+    # form is repo-relative (no leading slash); the out-of-repo fallback is absolute.
     assert bp.COMPOSEIO_PROFILE_REL.endswith(
-        "/corpora/intelligence-console/platform-composeio-profile.lts")
+        "corpora/intelligence-console/platform-composeio-profile.lts")
     # ...and unlike the yaml it must actually EXIST, or every consumer that resolves
     # the domain profile through this constant is silently profile-less.
     assert bp.COMPOSEIO_PROFILE.is_file()
