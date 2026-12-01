@@ -76,17 +76,41 @@ DEFECT_GRAPH: Path = DEFECTS_DIR / "defect-graph.lts"
 #    Each is a directory the lts-engine loads whole (no `only_file` workaround).
 #    Registered in the out-of-repo corpus-config.json; named here so runtime
 #    consumers resolve them via the constant instead of a path literal.
-DESIGN_EXCELLENCE_CORPUS_DIR: Path = CORPORA_DIR / "design-excellence"
-INSIGHTS_CORPUS_DIR: Path = CORPORA_DIR / "insights-and-warts"
+#
+#   ⛔ TWO KINDS OF CORPUS, TWO HOMES (public-first, 2026-11-27).
+#     * LIVE-WRITTEN, PRIVATE corpora (deliverables, insights-and-warts, defects,
+#       the private intelligence-console files, the per-project decision graphs)
+#       stay OUT of the repo under CORPORA_DIR — the 2026-08-17 rule above.
+#     * PUBLIC, VERSIONED corpora (platform-specs, design-excellence, pcb-specs,
+#       r503, the public intelligence-console files) live IN the repo under
+#       ``corpora/<name>`` and resolve to REPO_ROOT/corpora/<name> — the same
+#       files the lts-engine registry serves. They change only through pull
+#       requests, so the worktree-fork concern does not apply to them. Their old
+#       out-of-repo copies are FROZEN (each has a FROZEN.md); pointing at them
+#       serves stale specs. Nothing may WRITE into these paths outside the PR route.
+#     A public corpus falls back to the out-of-repo location only when the repo
+#     copy is absent (an installed package with no repo checkout).
+def _public_corpus_dir(name: str) -> Path:
+    repo_copy = REPO_ROOT / "corpora" / name
+    return repo_copy if repo_copy.is_dir() else CORPORA_DIR / name
+
+
+DESIGN_EXCELLENCE_CORPUS_DIR: Path = _public_corpus_dir("design-excellence")
+INSIGHTS_CORPUS_DIR: Path = CORPORA_DIR / "insights-and-warts"  # private, live
 
 # Shared corpus roots (each is loaded whole by the lts-engine; no `only_file`).
 #   platform-specs — the former ``ux_composer/specs`` pool, shared by every
 #     ComposeApp project corpus (intelligence-console, visual-composer, …).
-#   deliverables   — the single cross-project deliverable ledger corpus.
-PLATFORM_SPECS_DIR: Path = CORPORA_DIR / "platform-specs"
+#     PUBLIC: resolves into the repo.
+#   deliverables   — the single cross-project deliverable ledger corpus (private).
+PLATFORM_SPECS_DIR: Path = _public_corpus_dir("platform-specs")
 DELIVERABLES_CORPUS_DIR: Path = CORPORA_DIR / "deliverables"
 DELIVERABLE_LEDGER: Path = DELIVERABLES_CORPUS_DIR / "deliverable-ledger.lts"
 #   intelligence-console decision corpus (the architect graph + projects.lts).
+#   ⛔ SPLIT corpus: this constant is the PRIVATE, live-written half and stays
+#   OUT of the repo — decision_ops WRITES decisions through it (decisions_curator,
+#   mcp_selftest). The public files (platform-composeio-profile.lts, …) are in
+#   REPO_ROOT/corpora/intelligence-console; see COMPOSEIO_PROFILE below.
 INTELLIGENCE_CONSOLE_CORPUS_DIR: Path = CORPORA_DIR / "intelligence-console"
 #   The ComposeIO domain profile — prefix registry, document tags, relationship
 #   verbs, enums, decision-node schema and decision lifecycle. decision_ops and

@@ -62,17 +62,24 @@ def test_constants_are_the_single_source_of_truth():
     for d in (bp.BOOTSTRAP_DIR, bp.DUSK_GIFTS_DIR, bp.COMPACT_SUMMARIES_DIR,
               bp.WATCH_REPORTS_DIR):
         assert str(d).startswith(str(bp.REPO_ROOT))
-    # ⛔ THE CORPORA ARE DELIBERATELY *OUTSIDE* THE REPO since 2026-08-17 — 41
-    #    worktrees each carried their own fork of `corpora/`, so a corpus path
-    #    under REPO_ROOT means "whichever copy the caller is standing in". The
-    #    invariant is no longer "under the repo"; it is "under the ONE corpus
-    #    home", which is what makes it single-source-of-truth.
-    for d in (bp.CORPORA_DIR, bp.DESIGN_EXCELLENCE_CORPUS_DIR, bp.INSIGHTS_CORPUS_DIR,
-              bp.PLATFORM_SPECS_DIR, bp.DELIVERABLES_CORPUS_DIR,
-              bp.INTELLIGENCE_CONSOLE_CORPUS_DIR, bp.project_corpus_dir("visual-composer")):
-        assert str(d).startswith(str(bp.CORPORA_DIR))
+    # ⛔ TWO KINDS OF CORPUS (public-first, 2026-11-27).
+    #    PRIVATE, live-written corpora are OUTSIDE the repo under the ONE corpus
+    #    home (since 2026-08-17: 41 worktrees each forked a live-written corpus).
+    #    PUBLIC, versioned corpora live IN the repo under corpora/<name> (they land
+    #    only through PRs) — the out-of-repo copies are FROZEN and stale.
+    repo_corpora = bp.REPO_ROOT / "corpora"
+    for d in (bp.INSIGHTS_CORPUS_DIR, bp.DELIVERABLES_CORPUS_DIR,
+              bp.INTELLIGENCE_CONSOLE_CORPUS_DIR, bp.project_corpus_dir("visual-composer"),
+              bp.DEFECTS_DIR):
+        assert str(d).startswith(str(bp.CORPORA_DIR.parent))
         assert not str(d).startswith(str(bp.REPO_ROOT)), (
-            f"{d} is inside the repo — every worktree would fork it")
+            f"{d} is private and live-written; inside the repo every worktree would fork it")
+    assert not str(bp.CORPORA_DIR).startswith(str(bp.REPO_ROOT))
+    for name, d in (("design-excellence", bp.DESIGN_EXCELLENCE_CORPUS_DIR),
+                    ("platform-specs", bp.PLATFORM_SPECS_DIR)):
+        assert (repo_corpora / name).is_dir(), f"public corpus {name} missing from the repo"
+        assert d == repo_corpora / name, (
+            f"{d} is not the repo copy; the out-of-repo one is FROZEN and stale")
     # repo-relative strings pin the CURRENT (post-reorg) layout
     assert bp.DUSK_GIFTS_REL == "bootstrap/dusk-gifts/"
     assert bp.COMPACT_SUMMARIES_REL == "docs/compact-summaries/"
@@ -82,9 +89,9 @@ def test_constants_are_the_single_source_of_truth():
     # paths). Pin the SUFFIX — one dir == one queryable corpus — so the layout is
     # still asserted without re-pinning a location the move exists to change.
     assert bp.CORPORA_REL.endswith("/corpora/")
-    assert bp.DESIGN_EXCELLENCE_CORPUS_REL.endswith("/corpora/design-excellence/")
+    assert bp.DESIGN_EXCELLENCE_CORPUS_REL == "corpora/design-excellence/"
     assert bp.INSIGHTS_CORPUS_REL.endswith("/corpora/insights-and-warts/")
-    assert bp.PLATFORM_SPECS_REL.endswith("/corpora/platform-specs/")
+    assert bp.PLATFORM_SPECS_REL == "corpora/platform-specs/"
     assert bp.DELIVERABLES_CORPUS_REL.endswith("/corpora/deliverables/")
     assert bp.DELIVERABLE_LEDGER_REL.endswith("/corpora/deliverables/deliverable-ledger.lts")
     # The profile MOVED and changed serialization on 2026-08-11: the legacy

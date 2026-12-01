@@ -634,12 +634,12 @@ def test_the_ritual_spec_path_is_not_a_CODE_LITERAL():
     body = src.split('"""', 2)[2]              # skip the module docstring
     assert "corpora/platform-specs" not in body
     assert "PLATFORM_SPECS_REL" in body
-    # ...and it still resolves correctly. The corpora moved OUT of the repo on
-    # 2026-08-17, so the check is that the path comes from the CONSTANT (the point
-    # of [SBR-PATHS-SINGLE-SOURCE]) and names the right corpus — not that it is
-    # repo-relative, which is exactly the property the move removed.
+    # ...and it still resolves correctly: the path comes from the CONSTANT (the point
+    # of [SBR-PATHS-SINGLE-SOURCE]) and names the right corpus. platform-specs is a
+    # PUBLIC corpus, in the repo since 2026-11-27, so the constant is repo-relative
+    # (absolute only in the installed-package fallback).
     from composeio import bootstrap_paths as _bp
-    assert sbr_spec_path().startswith(str(_bp.PLATFORM_SPECS_DIR))
+    assert sbr_spec_path().startswith(_bp.PLATFORM_SPECS_REL)
 
 
 # ══ the manifest AGREEMENT CHECK — no key silently dropped ════════════════
