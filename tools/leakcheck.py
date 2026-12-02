@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """ComposeIO's leak check: the PR-shaped and tree-shaped front end over the two ported gates.
 
-    leakcheck.py diff --base REF [--head REF] [--repo DIR] [--pr-text FILE] [--private-dir DIR] [--report FILE]
-    leakcheck.py tree [--repo DIR] [--rev REF] [--private-dir DIR] [--report FILE]
+    leakcheck.py diff --base REF [--head REF] [--repo DIR] [--pr-text FILE] [--private-dir DIR] [--report FILE] [--neutrality-terms FILE]
+    leakcheck.py tree [--repo DIR] [--rev REF] [--private-dir DIR] [--report FILE] [--neutrality-terms FILE]
         exit 0 green; 1 red or refused (the guard fails closed); 2 the check could not run (bad ref, not a git repo)
 
 WHY A FRONT END AND NOT A NEW CHECK. The two gates are FactLattice's, ported unchanged: `tools/ci_gitleaks.py` (secrets) and
@@ -32,6 +32,21 @@ variables; a missing or empty one is the guard's refusal (exit 1), never a pass.
 self-hosted runner (merge-queue.yml), so it never reaches a GitHub secret, a hosted runner or a public log: the guard prints
 rule NAMES and `path:line`, never a pattern, a control or the matched text.
 
+NEUTRALITY TERMS ARE OFF UNLESS A RUN ASKS ([CXC-SCL-NEUTRALITY-OFF-UNLESS-ASKED]). The guard can also load generated agent ids and corpus ids
+(`neutrality-agent-id`, `neutrality-corpus-id`). The project owner's recorded selection for this repository allows agent role names and
+project names in text (docs/leakcheck/PUBLISHING.md, "Neutrality rules do not apply here"), so a default run loads none, and the guard's
+own line "neutrality terms: NOT LOADED" is the expected one. That is why run_guard() REMOVES FACTLATTICE_NEUTRALITY_TERMS,
+FACTLATTICE_NEUTRALITY_CONTEXTS and FACTLATTICE_CORPUS_CONFIG from the guard's environment: a variable left in a shell or on a runner
+must not switch the rules on (or feed the guard another deployment's registry). It is deliberate; a test pins it.
+`--neutrality-terms FILE` asks for them ([CXC-SCL-NEUTRALITY-OPT-IN-STAYS-HONEST]): the guard then runs with --require-neutrality-terms,
+so a missing, stale (over 6 hours) or unusable file refuses and is never a pass. The file is generated at run time by the tool that owns
+its sources, on the machine that holds them; it is never committed and never copied to a runner. `--neutrality-contexts FILE` names its
+false-positive table (default: neutrality-term-contexts.json in the private dir, when present). In this mode leakcheck also writes the
+registry the guard's corpus exemption reads: one entry per directory `corpora/<id>/` that holds a `.lts` file at the merge base (the
+revision, for `tree`), so a corpus that already ships is not a finding and a corpus id with no such directory still is. In `diff` mode an
+empty `.lts` marker stands for each such directory the PR does not touch (the guard asks the scanned tree whether a corpus ships).
+The guard imports the FactLattice engine to read that registry; with no engine it says "registry unreadable" and exempts nothing.
+
 KNOWN LIMITS. A lexical tripwire catches only the terms somebody wrote down. The guard exempts its own file
 (tools/disclosure_guard.py) from the scan by design; a change to that file is read by a person.
 """
@@ -51,6 +66,10 @@ GUARD = HERE / "disclosure_guard.py"
 VOCAB, DENY = "publish-vocabulary.tsv", "disclosure-denylist.tsv"
 EXCLUDE = "PUBLISH-EXCLUDE"
 PR_DIR = "_leakcheck_pr"
+# set by an operator or a runner, never by this tool unless a run asks (see NEUTRALITY TERMS in the module docstring)
+AMBIENT_NEUTRALITY_ENV = ("FACTLATTICE_NEUTRALITY_TERMS", "FACTLATTICE_NEUTRALITY_CONTEXTS", "FACTLATTICE_CORPUS_CONFIG")
+CONTEXTS_FILE = "neutrality-term-contexts.json"
+MARKER = "_shipped-at-base.lts"
 UNSAFE_PATH = re.compile(r'["\\\x00-\x1f\x7f]')
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
@@ -204,13 +223,53 @@ def build_full_tree(repo, revision, root):
     return [x for x in git(repo, "ls-tree", "-r", "-z", "--name-only", revision).split("\0") if x]
 
 
-def run_guard(root, pdir, report):
+def shipped_corpus_dirs(repo, revision):
+    """-> sorted names of the directories `corpora/<name>/` that hold at least one .lts file at `revision` (what already ships)."""
+    names = set()
+    for path in git(repo, "ls-tree", "-r", "-z", "--name-only", revision, "--", "corpora/").split("\0"):
+        parts = path.split("/")
+        if len(parts) >= 3 and parts[0] == "corpora" and path.endswith(".lts") and not parts[1].startswith(".") and not UNSAFE_PATH.search(parts[1]):
+            names.add(parts[1])
+    return sorted(names)
+
+
+def write_corpus_registry(repo, revision, work):
+    """-> the path of a registry file for the guard's corpus exemption: one entry per directory that ships at `revision`.
+    Written as <work>/neutrality-registry/private/corpus-config.json, because the guard takes the trunk of a registry to be the folder
+    above the `private/` folder that holds it, and each root to lie inside that trunk at the same relative path as in the scanned tree."""
+    trunk = pathlib.Path(work) / "neutrality-registry"
+    (trunk / "private").mkdir(parents=True, exist_ok=True)
+    doc = {name: {"roots": [str(trunk / "corpora" / name)]} for name in shipped_corpus_dirs(repo, revision)}
+    path = trunk / "private" / "corpus-config.json"
+    path.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return path
+
+
+def add_shipped_markers(root, names):
+    """diff mode: the scanned tree holds only what the PR adds, and the guard asks it whether a corpus ships. For each shipped
+    directory the PR does not touch, write one empty .lts marker, so a mention of that corpus is judged against what is public."""
+    for name in names:
+        d = pathlib.Path(root) / "corpora" / name
+        if not any(d.rglob("*.lts")):
+            d.mkdir(parents=True, exist_ok=True)
+            (d / MARKER).write_text("", encoding="utf-8")
+
+
+def run_guard(root, pdir, report, neutrality=None):
+    """`neutrality` is None (the default: no terms) or (terms file, contexts file or None, registry file): then the guard is told to
+    load them and REQUIRES them, so an unusable file refuses."""
     env = dict(os.environ)
     env["FACTLATTICE_PUBLISH_VOCAB"] = str(pdir / VOCAB)
     env["FACTLATTICE_DISCLOSURE_RULES"] = str(pdir / DENY)
-    for k in ("FACTLATTICE_NEUTRALITY_TERMS", "FACTLATTICE_NEUTRALITY_CONTEXTS"):
+    for k in AMBIENT_NEUTRALITY_ENV:      # deliberate: an ambient setting must never turn the rules on (module docstring)
         env.pop(k, None)
     cmd = [sys.executable, "-I", str(GUARD), "--publication", str(root), "--report", str(report)]
+    if neutrality:
+        terms, contexts, registry = neutrality
+        env["FACTLATTICE_CORPUS_CONFIG"] = str(registry)
+        cmd += ["--neutrality-terms", str(terms), "--require-neutrality-terms"]
+        if contexts:
+            cmd += ["--neutrality-contexts", str(contexts)]
     p = subprocess.run(cmd, env=env, capture_output=True, text=True)
     sys.stdout.write(p.stdout)
     sys.stderr.write(p.stderr)
@@ -246,6 +305,9 @@ def main(argv=None):
         s.add_argument("--repo", default=".")
         s.add_argument("--private-dir")
         s.add_argument("--report", help="write the combined JSON report here")
+        s.add_argument("--neutrality-terms", metavar="FILE",
+                       help="ask for the neutrality rules: a freshly generated terms file (off otherwise; the environment never turns them on)")
+        s.add_argument("--neutrality-contexts", metavar="FILE", help="its table of false-positive contexts (default: <private dir>/" + CONTEXTS_FILE + ")")
         s.add_argument("--keep", action="store_true", help="keep the work folder (the scan tree is its scan/ subfolder) and print its path")
     a = ap.parse_args(argv)
     repo = pathlib.Path(a.repo).resolve()
@@ -274,7 +336,21 @@ def _check(a, repo, pdir, work):
         print(f"[leakcheck] COULD NOT RUN: {e}")
         return 2
     print(f"[leakcheck] {scope}; private dir: {'present' if pdir.is_dir() else 'MISSING'}", flush=True)
-    rc, doc = run_guard(root, pdir, work / "guard-report.json")
+    neutrality = None
+    if a.neutrality_terms:
+        try:
+            registry = write_corpus_registry(repo, mb if a.mode == "diff" else r, work)
+            if a.mode == "diff":
+                add_shipped_markers(root, shipped_corpus_dirs(repo, mb))
+        except CouldNotRun as e:
+            print(f"[leakcheck] COULD NOT RUN: {e}")
+            return 2
+        contexts = a.neutrality_contexts or (str(pdir / CONTEXTS_FILE) if (pdir / CONTEXTS_FILE).is_file() else None)
+        neutrality = (pathlib.Path(a.neutrality_terms).expanduser().resolve(), contexts, registry)
+    elif a.neutrality_contexts:
+        print("[leakcheck] COULD NOT RUN: --neutrality-contexts needs --neutrality-terms")
+        return 2
+    rc, doc = run_guard(root, pdir, work / "guard-report.json", neutrality)
     held = [p for p in paths if excluded(p, entries)]
     for p in held:
         print(f"  {p}:0  [publish-exclude-path]")
