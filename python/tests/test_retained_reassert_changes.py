@@ -363,8 +363,10 @@ def test_a_failed_publish_does_not_refresh_the_cached_entrys_age(monkeypatch, tm
     t.send(m(1))
     w.clock.t += 50
     t._client.publish = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("refused"))
-    with pytest.raises(RuntimeError):
-        t.send(m(2))
+    # A transient failure of the first attempt queues the message and does not raise
+    # ([CXC-SOB-HQ-R4-TRANSIENT]); the cached entry is still the previous one.
+    t.send(m(2))
+    assert t.health()["pending"] == 1
     entry = t._retained_cache[P + "g/x"]
     assert w.clock.t - entry["sent_at"] == 50, "a failed publish refreshed the entry's age"
 
