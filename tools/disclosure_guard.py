@@ -74,6 +74,12 @@ NEUTRALITY TERMS (an optional, generated input; see the section of that name bel
     read through the engine's own loader, and the tree; see the section "shipped corpora" below) and the engine says it is not
     private; with no usable registry none is exempt, and one line says so. Exempt corpus ids are printed by name too.
     `--expect-neutrality-terms-sha256` refuses a file that hashes differently.
+    A generated SHORT id (three characters or fewer) is not matched inside the bytes of a BINARY file (content with a NUL byte that is not
+    valid UTF-8: compressed PNG data and fonts hold every two-letter token by chance; measured 74 hits, all short ids, over the 215 binary
+    files of the public ComposeIO tree). It is still matched in every text file (a NUL inside valid UTF-8 stays text, so adding a NUL hides
+    nothing), and in the text chunks of a PNG (tEXt, iTXt, zTXt, eXIf), where an id would be written (reported at line 0, as no line number means anything there). Every other rule, and every generated
+    id longer than three characters, scans binary content as before. Known limit: a short id alone in another binary format's metadata
+    is not seen; a lexical match on three characters of compressed data cannot be told from chance.
 
 TREE MODE AND THE VOCABULARY (publication)
     A second private file, `private/publish-vocabulary.tsv`, has the SAME row format as the
@@ -1045,6 +1051,70 @@ def _is_exempt(rel: str) -> bool:
     return rel in EXEMPT_PATHS
 
 
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_TEXT_CHUNKS = (b"tEXt", b"iTXt", b"zTXt", b"eXIf")
+_PNG_MAX_INFLATED = 1 << 20
+
+
+def _is_binary_content(data: bytes) -> bool:
+    """True for content with a NUL byte that is NOT valid UTF-8. A NUL inside valid UTF-8 is text (so a NUL added to a text file hides nothing)."""
+    if b"\0" not in data:
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    return False
+
+
+def _is_short_generated(r) -> bool:
+    """A rule the guard generated from a neutrality id of three characters or fewer (the ones that match random bytes by chance)."""
+    return bool(r.generated and r.name in NEUTRALITY_RULE_NAMES.values() and isinstance(r.ident, str) and _is_short_id(r.ident))
+
+
+def _png_text(data: bytes) -> str:
+    """The text a PNG carries in its text chunks (tEXt, iTXt, zTXt, eXIf; compressed ones inflated, at most 1 MiB each), one chunk per line;
+    "" for anything that is not a PNG. Never raises: a damaged chunk ends the walk."""
+    import zlib
+    if not data.startswith(_PNG_SIGNATURE):
+        return ""
+    out, pos = [], len(_PNG_SIGNATURE)
+    while pos + 8 <= len(data):
+        n = int.from_bytes(data[pos:pos + 4], "big")
+        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + n]
+        pos += 12 + n
+        if kind not in _PNG_TEXT_CHUNKS:
+            continue
+        try:
+            if kind == b"zTXt":
+                key, _, rest = body.partition(b"\0")
+                body = key + b"\0" + zlib.decompressobj().decompress(rest[1:], _PNG_MAX_INFLATED)
+            elif kind == b"iTXt":
+                key, _, rest = body.partition(b"\0")
+                flag, rest = rest[:1], rest[2:]
+                rest = rest.partition(b"\0")[2].partition(b"\0")[2]
+                body = key + b"\0" + (zlib.decompressobj().decompress(rest, _PNG_MAX_INFLATED) if flag == b"\x01" else rest)
+        except (zlib.error, ValueError):
+            pass
+        out.append(body.replace(b"\0", b" ").decode("utf-8", errors="replace").replace("\n", " "))
+    return "\n".join(out)
+
+
+def _scan_lines(rules, text: str, binary: bool, png_text: str):
+    """-> [(line number, rule, line)]. Text: every rule on every line. Binary: every rule except a short generated id on every line, and the
+    short generated ids on the PNG text chunks only (`png_text`), which are where a short id would be written."""
+    hits = []
+    long_rules = [r for r in rules if not (binary and _is_short_generated(r))]
+    for n, line in enumerate(text.splitlines(), 1):
+        for r in _matches(long_rules, line):
+            hits.append((n, r, line.strip()))
+    if binary and png_text:
+        short = [r for r in rules if _is_short_generated(r)]
+        for r in _matches(short, png_text):
+            hits.append((0, r, "(PNG text chunk)"))
+    return hits
+
+
 def scan_tree(rules, root: pathlib.Path, excl, files=None, links=False):
     """-> (findings, scanned_files). Scans file CONTENT and the PATH itself. Unreadable bytes are
     decoded with replacement, never skipped: a file we could not read is not a file we cleared."""
@@ -1055,17 +1125,20 @@ def scan_tree(rules, root: pathlib.Path, excl, files=None, links=False):
         scanned += 1
         for r in _matches(rules, rel):
             findings.append((rel, 0, r, f"(file name) {rel}"))
+        binary, png_text = False, ""
         try:
             if links and (root / rel).is_symlink():     # a symlink ships as its target STRING: scan that
                 text = os.readlink(root / rel)
             else:
-                text = (root / rel).read_bytes().decode("utf-8", errors="replace")
+                data = (root / rel).read_bytes()
+                binary = _is_binary_content(data)
+                png_text = _png_text(data) if binary else ""
+                text = data.decode("utf-8", errors="replace")
         except OSError as exc:
             findings.append((rel, 0, Rule("unreadable", "x", "x", "", "builtin"), f"cannot read: {exc}"))
             continue
-        for n, line in enumerate(text.splitlines(), 1):
-            for r in _matches(rules, line):
-                findings.append((rel, n, r, line.strip()))
+        for n, r, line in _scan_lines(rules, text, binary, png_text):
+            findings.append((rel, n, r, line))
     return findings, scanned
 
 
