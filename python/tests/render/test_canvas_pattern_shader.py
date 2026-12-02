@@ -51,6 +51,8 @@ GOLDEN_SHA256 = {
         "880d01af228c132e2556310e8250561741faaff9188f2702e0b3e31d35dc590a",
     "pattern_translucent_xform":
         "1918991da545f92b33016a92490bfab5f5c0bf3bfb61d549564a03a031bbf8d1",
+    "pattern_translucent_scaled":
+        "cdf7810f64043a1b7c00344275401c2e79cb219ecd671a55175d39239abca7e2",
 }
 #: per-platform pins, for the platform goldens the conformance verifier
 #: admits (conformance.resolve_golden; architect ruling 2,

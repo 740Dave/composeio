@@ -532,6 +532,22 @@ def scene_pattern_translucent_xform(c: Canvas) -> None:
     c.restore()
 
 
+def scene_pattern_translucent_scaled(c: Canvas) -> None:
+    """The translucent tile under a NON-INTEGER, UNROTATED scale(1.37) at a
+    fractional cell origin.  The tile is rasterised at device scale and
+    sampled with filtering exactly as under rotation, so this pins the
+    scaled-but-axis-aligned path every scaled SVG pattern fill takes
+    (patternTransform scale x the fit scale), which no other exact scene
+    covers: the identity scenes never filter, the xform scene also
+    rotates."""
+    _bg(c)
+    h = _translucent_tile(c)
+    c.save()
+    c.set_pattern_shader(h, 0.5, 0.25, [1.37, 0.0, 0.0, 1.37, 0.0, 0.0])
+    c.fill_rect(20, 20, 280, 200)
+    c.restore()
+
+
 #: golden scene -> its degraded negative control
 NEGATIVE_CONTROLS = {
     "fill_rule": scene_fill_rule_degraded,
@@ -630,6 +646,8 @@ SCENES: List[Scene] = [
     Scene("pattern_translucent", scene_pattern_translucent,
           frozenset({"pattern_shader"}), exact=True),
     Scene("pattern_translucent_xform", scene_pattern_translucent_xform,
+          frozenset({"pattern_shader"}), exact=True),
+    Scene("pattern_translucent_scaled", scene_pattern_translucent_scaled,
           frozenset({"pattern_shader"}), exact=True),
     Scene("svg_simple", scene_svg_simple),
     Scene("svg_complex", scene_svg_complex,
