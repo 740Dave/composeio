@@ -74,12 +74,18 @@ NEUTRALITY TERMS (an optional, generated input; see the section of that name bel
     read through the engine's own loader, and the tree; see the section "shipped corpora" below) and the engine says it is not
     private; with no usable registry none is exempt, and one line says so. Exempt corpus ids are printed by name too.
     `--expect-neutrality-terms-sha256` refuses a file that hashes differently.
-    A generated SHORT id (three characters or fewer) is not matched inside the bytes of a BINARY file (content with a NUL byte that is not
-    valid UTF-8: compressed PNG data and fonts hold every two-letter token by chance; measured 74 hits, all short ids, over the 215 binary
-    files of the public ComposeIO tree). It is still matched in every text file (a NUL inside valid UTF-8 stays text, so adding a NUL hides
-    nothing), and in the text chunks of a PNG (tEXt, iTXt, zTXt, eXIf), where an id would be written (reported at line 0, as no line number means anything there). Every other rule, and every generated
-    id longer than three characters, scans binary content as before. Known limit: a short id alone in another binary format's metadata
-    is not seen; a lexical match on three characters of compressed data cannot be told from chance.
+    A generated SHORT id (an agent id OR a corpus id of three characters or fewer) in the bytes of a BINARY file (content with a NUL byte that is
+    not valid UTF-8: compressed PNG data and fonts hold every two-letter token by chance; measured 74 hits, all short ids, over the 215 binary
+    files of the public ComposeIO tree) is a NEEDS-EYES warning: listed by file, byte offset and rule name (never the id), counted apart from the
+    findings, repeated in the RESULT line and in the JSON report (`needs_eyes`), never red and never dropped; the exit code is not changed by it.
+    It is red, as for any id, in every text file (a NUL inside valid UTF-8 stays text, so adding a NUL hides nothing) and in the decoded text chunks of
+    a PNG (tEXt, iTXt, zTXt, eXIf; reported at line 0). A hit inside a decoded PNG text chunk is not repeated as needs-eyes. Every other rule, and
+    every generated id longer than three characters, scans binary content as before. PNG text is parsed only when a short generated rule exists in
+    the run (the default run loads none and parses no PNG); the bytes a file may inflate are capped (1 MiB per chunk, 4 MiB per file), and a cap that
+    is hit is a needs-eyes line (rule `png-inflate-cap`) naming the file. STATED LIMITS, reported nowhere as a hit: compressed PDF streams, gzip
+    and UTF-16 are not decoded; a short id is matched in upper case only.
+    `--exempt-marker NAME` (with --publication) is for leakcheck's diff run: a file `corpora/<dir>/NAME` is not scanned (it is an empty marker the caller wrote
+    so that a corpus directory the PR did not touch counts as shipped); NAME is made fresh for each run, so a file of the PR cannot use it.
 
 TREE MODE AND THE VOCABULARY (publication)
     A second private file, `private/publish-vocabulary.tsv`, has the SAME row format as the
@@ -1047,13 +1053,21 @@ def _tree_files(root: pathlib.Path):
     return sorted(files)
 
 
+_SHIPPED_MARKER = None      # set for the length of one publication run by --exempt-marker (see the module docstring)
+
+
 def _is_exempt(rel: str) -> bool:
-    return rel in EXEMPT_PATHS
+    if rel in EXEMPT_PATHS:
+        return True
+    return bool(_SHIPPED_MARKER) and rel.startswith("corpora/") and rel.count("/") == 2 and rel.rsplit("/", 1)[1] == _SHIPPED_MARKER
 
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PNG_TEXT_CHUNKS = (b"tEXt", b"iTXt", b"zTXt", b"eXIf")
-_PNG_MAX_INFLATED = 1 << 20
+_PNG_CHUNK_INFLATE_MAX = 1 << 20        # most bytes one compressed text chunk may inflate to
+_PNG_FILE_INFLATE_MAX = 4 << 20         # most bytes the compressed text chunks of one file may inflate to, all together
+PNG_CAP_RULE = "png-inflate-cap"        # the name of the needs-eyes line a cap that was hit makes
+NEEDS_EYES_LISTED = 50                  # offsets listed per file and rule (the count is exact)
 
 
 def _is_binary_content(data: bytes) -> bool:
@@ -1068,41 +1082,68 @@ def _is_binary_content(data: bytes) -> bool:
 
 
 def _is_short_generated(r) -> bool:
-    """A rule the guard generated from a neutrality id of three characters or fewer (the ones that match random bytes by chance)."""
+    """A rule the guard generated from a neutrality id (agent or corpus) of three characters or fewer (the ones that match random bytes by chance)."""
     return bool(r.generated and r.name in NEUTRALITY_RULE_NAMES.values() and isinstance(r.ident, str) and _is_short_id(r.ident))
 
 
-def _png_text(data: bytes) -> str:
-    """The text a PNG carries in its text chunks (tEXt, iTXt, zTXt, eXIf; compressed ones inflated, at most 1 MiB each), one chunk per line;
-    "" for anything that is not a PNG. Never raises: a damaged chunk ends the walk."""
+def _inflate_capped(raw: bytes, left: int):
+    """-> (inflated bytes, whether the cap stopped it). Never inflates more than min(chunk cap, `left`); raises zlib.error on a damaged stream."""
+    import zlib
+    limit = min(_PNG_CHUNK_INFLATE_MAX, left)
+    if limit <= 0:
+        return b"", True
+    d = zlib.decompressobj()
+    out = d.decompress(raw, limit)
+    return out, (len(out) >= limit and not d.eof)
+
+
+def _png_scan(data: bytes):
+    """-> (text, spans, capped). `text`: what a PNG carries in its text chunks (tEXt, iTXt, zTXt, eXIf; compressed ones inflated under the caps),
+    one chunk per line; `spans`: the (start, end) byte range of each text chunk's body; `capped`: the offsets of the chunks the inflate cap stopped.
+    ("", [], []) for anything that is not a PNG. Never raises: a damaged chunk ends the walk."""
     import zlib
     if not data.startswith(_PNG_SIGNATURE):
-        return ""
-    out, pos = [], len(_PNG_SIGNATURE)
+        return "", [], []
+    out, spans, capped = [], [], []
+    left = _PNG_FILE_INFLATE_MAX
+    pos = len(_PNG_SIGNATURE)
     while pos + 8 <= len(data):
         n = int.from_bytes(data[pos:pos + 4], "big")
-        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + n]
+        kind, start = data[pos + 4:pos + 8], pos + 8
+        end = min(start + n, len(data))
+        at = pos
         pos += 12 + n
         if kind not in _PNG_TEXT_CHUNKS:
             continue
+        spans.append((start, end))
+        body = data[start:end]
         try:
-            if kind == b"zTXt":
+            if kind in (b"zTXt", b"iTXt"):
                 key, _, rest = body.partition(b"\0")
-                body = key + b"\0" + zlib.decompressobj().decompress(rest[1:], _PNG_MAX_INFLATED)
-            elif kind == b"iTXt":
-                key, _, rest = body.partition(b"\0")
-                flag, rest = rest[:1], rest[2:]
-                rest = rest.partition(b"\0")[2].partition(b"\0")[2]
-                body = key + b"\0" + (zlib.decompressobj().decompress(rest, _PNG_MAX_INFLATED) if flag == b"\x01" else rest)
+                if kind == b"zTXt":
+                    packed = rest[1:]
+                else:
+                    flag, rest = rest[:1], rest[2:]
+                    packed = rest.partition(b"\0")[2].partition(b"\0")[2]
+                    if flag != b"\x01":
+                        body = key + b"\0" + packed
+                        packed = None
+                if packed is not None:
+                    inflated, hit = _inflate_capped(packed, left)
+                    left -= len(inflated)
+                    if hit:
+                        capped.append(at)
+                    body = key + b"\0" + inflated
         except (zlib.error, ValueError):
             pass
         out.append(body.replace(b"\0", b" ").decode("utf-8", errors="replace").replace("\n", " "))
-    return "\n".join(out)
+    return "\n".join(out), spans, capped
 
 
 def _scan_lines(rules, text: str, binary: bool, png_text: str):
     """-> [(line number, rule, line)]. Text: every rule on every line. Binary: every rule except a short generated id on every line, and the
-    short generated ids on the PNG text chunks only (`png_text`), which are where a short id would be written."""
+    short generated ids on the PNG text chunks only (`png_text`), which are where a short id would be written; the rest of a binary file is
+    `_needs_eyes`'s."""
     hits = []
     long_rules = [r for r in rules if not (binary and _is_short_generated(r))]
     for n, line in enumerate(text.splitlines(), 1):
@@ -1115,30 +1156,75 @@ def _scan_lines(rules, text: str, binary: bool, png_text: str):
     return hits
 
 
-def scan_tree(rules, root: pathlib.Path, excl, files=None, links=False):
+def _needs_eyes(eyes: list, rel: str, short_rules, data: bytes, spans, capped) -> None:
+    """Append to `eyes` one {"path", "rule", "count", "offsets"} per rule that matches the BYTES of a binary file (read as Latin-1, so a
+    match offset is a byte offset), outside the text chunks of a PNG (those were decoded and scanned, and are red), and one
+    `png-inflate-cap` entry when the inflate cap stopped a chunk. The count is exact; at most NEEDS_EYES_LISTED offsets are listed."""
+    import bisect
+    raw = data.decode("latin-1")
+    starts = [a for a, _b in spans]
+    merged = {}
+    for r in short_rules:
+        for m in r.rx.finditer(raw):
+            o = m.start()
+            k = bisect.bisect_right(starts, o) - 1
+            if k >= 0 and o < spans[k][1]:
+                continue
+            e = merged.setdefault(r.name, {"path": rel, "rule": r.name, "count": 0, "offsets": []})
+            e["count"] += 1
+            if len(e["offsets"]) < NEEDS_EYES_LISTED:
+                e["offsets"].append(o)
+    if capped:
+        merged[PNG_CAP_RULE] = {"path": rel, "rule": PNG_CAP_RULE, "count": len(capped), "offsets": capped[:NEEDS_EYES_LISTED]}
+    for e in merged.values():
+        e["offsets"].sort()
+        eyes.append(e)
+
+
+def _eyes_summary(eyes: list) -> dict:
+    return {"count": sum(e["count"] for e in eyes), "files": len({e["path"] for e in eyes}), "items": eyes}
+
+
+def _eyes_text(ne: dict) -> str:
+    return f"NEEDS-EYES: {ne['count']} hit(s) in {ne['files']} file(s)"
+
+
+def _print_eyes(eyes: list, rules) -> None:
+    """One line per file and rule. The rule name is printed, never the id."""
+    for e in eyes:
+        more = f" (first {len(e['offsets'])} of {e['count']} listed; all counted)" if e["count"] > len(e["offsets"]) else ""
+        print(f"  NEEDS-EYES {_mask(e['path'], rules)}  [{e['rule']}]  {e['count']} hit(s) at byte offset(s) {', '.join(map(str, e['offsets']))}{more}")
+
+
+def scan_tree(rules, root: pathlib.Path, excl, files=None, links=False, eyes=None):
     """-> (findings, scanned_files). Scans file CONTENT and the PATH itself. Unreadable bytes are
-    decoded with replacement, never skipped: a file we could not read is not a file we cleared."""
+    decoded with replacement, never skipped: a file we could not read is not a file we cleared.
+    `eyes`, when a list is given, receives the NEEDS-EYES entries (a short generated id in the bytes of a binary file; see `_needs_eyes`)."""
     findings, scanned = [], 0
+    short_rules = [r for r in rules if _is_short_generated(r)]
     for rel in (_tree_files(root) if files is None else files):
         if _is_exempt(rel) or is_excluded(rel, excl):
             continue
         scanned += 1
         for r in _matches(rules, rel):
             findings.append((rel, 0, r, f"(file name) {rel}"))
-        binary, png_text = False, ""
+        binary, png_text, data, spans, capped = False, "", None, [], []
         try:
             if links and (root / rel).is_symlink():     # a symlink ships as its target STRING: scan that
                 text = os.readlink(root / rel)
             else:
                 data = (root / rel).read_bytes()
                 binary = _is_binary_content(data)
-                png_text = _png_text(data) if binary else ""
+                if binary and short_rules:          # a PNG is parsed only when a short generated rule can use it
+                    png_text, spans, capped = _png_scan(data)
                 text = data.decode("utf-8", errors="replace")
         except OSError as exc:
             findings.append((rel, 0, Rule("unreadable", "x", "x", "", "builtin"), f"cannot read: {exc}"))
             continue
         for n, r, line in _scan_lines(rules, text, binary, png_text):
             findings.append((rel, n, r, line))
+        if binary and short_rules and eyes is not None:
+            _needs_eyes(eyes, rel, short_rules, data, spans, capped)
     return findings, scanned
 
 
@@ -1153,7 +1239,12 @@ def check_tree(rules, problems, missing, root: pathlib.Path) -> int:
         print(f"⛔ disclosure_guard --tree: NO PUBLISH VOCABULARY at {vocab_path(root)}. A tree scan "
               f"with no vocabulary would report 0 findings having checked nothing; refused.")
         return EXIT_INTEGRITY
-    findings, scanned = scan_tree(rules, root, excl)
+    eyes = []
+    findings, scanned = scan_tree(rules, root, excl, eyes=eyes)
+    ne = _eyes_summary(eyes)
+    if eyes:
+        _print_eyes(eyes, rules)
+        print(f"{_eyes_text(ne)} (not findings; a person looks at them)")
     if pending:
         print(f"  note: {len(pending)} #PENDING exclude entr{'y' if len(pending)==1 else 'ies'} "
               f"are NOT excluded (scanned): {', '.join(pending)}")
@@ -1359,7 +1450,16 @@ def _neutrality_rule_sets(base, nload, files, excl, root):
 
 
 def check_publication(root: pathlib.Path, report=None, manifest=None, terms_path=None, contexts_path=None,
-                      require_neutrality=False, expect_terms=None, expect_contexts=None) -> int:
+                      require_neutrality=False, expect_terms=None, expect_contexts=None, shipped_marker=None) -> int:
+    global _SHIPPED_MARKER
+    _SHIPPED_MARKER = shipped_marker
+    try:
+        return _check_publication(root, report, manifest, terms_path, contexts_path, require_neutrality, expect_terms, expect_contexts)
+    finally:
+        _SHIPPED_MARKER = None
+
+
+def _check_publication(root, report, manifest, terms_path, contexts_path, require_neutrality, expect_terms, expect_contexts) -> int:
     refusals = []
     excl, pending, xproblems = [], [], []
     try:
@@ -1414,9 +1514,9 @@ def check_publication(root: pathlib.Path, report=None, manifest=None, terms_path
         # the existing controls first: any failure is red
         refusals += [f"control: {x}" for x in _control_failures(control_rules, echo=None, reveal=False)]
 
-    findings = []
+    findings, eyes = [], []
     if not refusals:
-        raw, scanned = scan_tree(rules, root, excl, files=files, links=True)
+        raw, scanned = scan_tree(rules, root, excl, files=files, links=True, eyes=eyes)
         fields["scanned"] = scanned
         if scanned != len(shipped) - len(exempt) or scanned == 0:
             refusals.append("tree: the scanned count disagrees with the shipped count (or is zero)")
@@ -1427,6 +1527,7 @@ def check_publication(root: pathlib.Path, report=None, manifest=None, terms_path
                 item["source"] = "(withheld: the source path matches a rule)" if _matches(rules, src) else src
             findings.append(item)
 
+    ne = _eyes_summary([dict(e, path=_mask(e["path"], rules)) for e in eyes]) if nload.state == "loaded" else None
     scope = _scope_line(fields)
     if refusals:
         result, rc = "refused", EXIT_INTEGRITY
@@ -1439,6 +1540,7 @@ def check_publication(root: pathlib.Path, report=None, manifest=None, terms_path
         import json
         doc = {"schema": "disclosure-guard-publication-report/1", "result": result, "exit_code": rc,
                "scope_line": scope, "scope": fields, "refusals": refusals, "findings": findings,
+               **({"needs_eyes": ne} if ne is not None else {}),
                "mapped_files": [{"target": _mask(t, rules), "source": "(withheld)" if _matches(rules, s_) else s_}
                                 for t, s_ in sorted(mapping.items())]}
         try:
@@ -1456,6 +1558,9 @@ def check_publication(root: pathlib.Path, report=None, manifest=None, terms_path
               f"NOT excluded (scanned)")
     _neutrality_warning(nload, require_neutrality)
     print(scope)
+    if ne and ne["count"]:
+        _print_eyes(ne["items"], rules)
+    eyes_note = f" {_eyes_text(ne)}: listed above, not red and not dropped; a person looks at them." if ne and ne["count"] else ""
     if result == "refused":
         print(f"RESULT: REFUSED. {len(refusals)} reason(s) above. The scan did not complete. {TRIPWIRE}")
     elif result == "red":
@@ -1465,10 +1570,10 @@ def check_publication(root: pathlib.Path, report=None, manifest=None, terms_path
             print(f"  {it['path']}:{it['line']}  [{it['rule']}]{tail}")
             by_rule[it["rule"]] = by_rule.get(it["rule"], 0) + 1
         print(f"RESULT: RED. {len(findings)} finding(s) in {len({i['path'] for i in findings})} file(s). "
-              f"Per rule: {by_rule}. The matched text is not printed. {TRIPWIRE}")
+              f"Per rule: {by_rule}. The matched text is not printed.{eyes_note} {TRIPWIRE}")
     else:
         print("RESULT: green. No rule of the named vocabulary matched in the files scanned. This is a "
-              "lexical tripwire over the named vocabulary: a name nobody added passes untouched.")
+              "lexical tripwire over the named vocabulary: a name nobody added passes untouched." + eyes_note)
     return rc
 
 
@@ -1606,15 +1711,20 @@ def main() -> int:
     ap.add_argument("--expect-neutrality-contexts-sha256", metavar="HEX", help="the same, for the contexts table")
     ap.add_argument("--require-neutrality-terms", action="store_true",
                     help="with --publication: refuse unless a usable terms file is named")
+    ap.add_argument("--exempt-marker", metavar="NAME",
+                    help="with --publication: do not scan the empty marker file corpora/<dir>/NAME (the caller made NAME fresh for this run)")
     args = ap.parse_args()
     if args.publication is not None and (args.tree is not None or args.selftest or args.baseline or args.all):
         ap.error("--publication is a mode of its own; do not combine it with another mode")
-    if args.publication is None and (args.report or args.map_manifest or args.require_neutrality_terms):
-        ap.error("--report, --map-manifest and --require-neutrality-terms belong to --publication")
+    if args.publication is None and (args.report or args.map_manifest or args.require_neutrality_terms or args.exempt_marker):
+        ap.error("--report, --map-manifest, --require-neutrality-terms and --exempt-marker belong to --publication")
+    if args.exempt_marker is not None and not re.fullmatch(r"[A-Za-z0-9._-]+\.lts", args.exempt_marker):
+        ap.error("--exempt-marker NAME must be a bare file name ending in .lts")
     if args.publication is not None:
         return check_publication(pathlib.Path(args.publication).resolve(), args.report, args.map_manifest,
                                  args.neutrality_terms, args.neutrality_contexts, args.require_neutrality_terms,
-                                 args.expect_neutrality_terms_sha256, args.expect_neutrality_contexts_sha256)
+                                 args.expect_neutrality_terms_sha256, args.expect_neutrality_contexts_sha256,
+                                 args.exempt_marker)
 
     root = _repo_root()
     if args.tree is not None:

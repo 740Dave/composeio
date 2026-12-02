@@ -44,7 +44,10 @@ its sources, on the machine that holds them; it is never committed and never cop
 false-positive table (default: neutrality-term-contexts.json in the private dir, when present). In this mode leakcheck also writes the
 registry the guard's corpus exemption reads: one entry per directory `corpora/<id>/` that holds a `.lts` file at the merge base (the
 revision, for `tree`), so a corpus that already ships is not a finding and a corpus id with no such directory still is. In `diff` mode an
-empty `.lts` marker stands for each such directory the PR does not touch (the guard asks the scanned tree whether a corpus ships).
+empty `.lts` marker stands for each such directory the PR does not touch (the guard asks the scanned tree whether a corpus ships); its name is made
+fresh for the run and handed to the guard (`--exempt-marker`), which does not scan it, so a marker is never a finding on a path the PR did not change.
+A short generated id (agent or corpus, three characters or fewer) in the bytes of a binary file is a NEEDS-EYES warning, not red and not dropped: the
+guard lists it by file and byte offset, and this tool's RESULT line states the count (docs: the guard's NEUTRALITY TERMS section).
 The guard imports the FactLattice engine to read that registry; with no engine it says "registry unreadable" and exempts nothing.
 
 KNOWN LIMITS. A lexical tripwire catches only the terms somebody wrote down. The guard exempts its own file
@@ -57,6 +60,7 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import subprocess
 import sys
 import tarfile
@@ -69,7 +73,7 @@ PR_DIR = "_leakcheck_pr"
 # set by an operator or a runner, never by this tool unless a run asks (see NEUTRALITY TERMS in the module docstring)
 AMBIENT_NEUTRALITY_ENV = ("FACTLATTICE_NEUTRALITY_TERMS", "FACTLATTICE_NEUTRALITY_CONTEXTS", "FACTLATTICE_CORPUS_CONFIG")
 CONTEXTS_FILE = "neutrality-term-contexts.json"
-MARKER = "_shipped-at-base.lts"
+MARKER_PREFIX = "_shipped-at-base-"      # a marker's full name ends in a fresh random token: see add_shipped_markers
 UNSAFE_PATH = re.compile(r'["\\\x00-\x1f\x7f]')
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
@@ -245,19 +249,25 @@ def write_corpus_registry(repo, revision, work):
     return path
 
 
-def add_shipped_markers(root, names):
+def new_marker_name():
+    """A marker file name made fresh for one run. The guard is told it (`--exempt-marker`) and does not scan a file of that name, so a marker
+    can never be a finding on a path the PR did not change; a file of the PR cannot carry it, as it did not exist when the PR was written."""
+    return f"{MARKER_PREFIX}{secrets.token_hex(8)}.lts"
+
+
+def add_shipped_markers(root, names, marker):
     """diff mode: the scanned tree holds only what the PR adds, and the guard asks it whether a corpus ships. For each shipped
-    directory the PR does not touch, write one empty .lts marker, so a mention of that corpus is judged against what is public."""
+    directory the PR does not touch, write one empty .lts marker named `marker`, so a mention of that corpus is judged against what is public."""
     for name in names:
         d = pathlib.Path(root) / "corpora" / name
         if not any(d.rglob("*.lts")):
             d.mkdir(parents=True, exist_ok=True)
-            (d / MARKER).write_text("", encoding="utf-8")
+            (d / marker).write_text("", encoding="utf-8")
 
 
-def run_guard(root, pdir, report, neutrality=None):
+def run_guard(root, pdir, report, neutrality=None, marker=None):
     """`neutrality` is None (the default: no terms) or (terms file, contexts file or None, registry file): then the guard is told to
-    load them and REQUIRES them, so an unusable file refuses."""
+    load them and REQUIRES them, so an unusable file refuses. `marker` is the name of the empty marker files of a diff run (not scanned)."""
     env = dict(os.environ)
     env["FACTLATTICE_PUBLISH_VOCAB"] = str(pdir / VOCAB)
     env["FACTLATTICE_DISCLOSURE_RULES"] = str(pdir / DENY)
@@ -270,6 +280,8 @@ def run_guard(root, pdir, report, neutrality=None):
         cmd += ["--neutrality-terms", str(terms), "--require-neutrality-terms"]
         if contexts:
             cmd += ["--neutrality-contexts", str(contexts)]
+        if marker:
+            cmd += ["--exempt-marker", marker]
     p = subprocess.run(cmd, env=env, capture_output=True, text=True)
     sys.stdout.write(p.stdout)
     sys.stderr.write(p.stderr)
@@ -317,6 +329,10 @@ def main(argv=None):
     return load_workdir().run_in_work_dir(WORK_PREFIX, "leakcheck", lambda w: _check(a, repo, pdir, pathlib.Path(w)), keep=a.keep)
 
 
+def _eyes_note(eyes):
+    return f"NEEDS-EYES: {eyes['count']} hit(s) in {eyes['files']} file(s) (not red; listed above, a person looks)"
+
+
 def _check(a, repo, pdir, work):
     """main()'s body, run inside the work folder main() owns."""
     root = work / "scan"
@@ -336,12 +352,13 @@ def _check(a, repo, pdir, work):
         print(f"[leakcheck] COULD NOT RUN: {e}")
         return 2
     print(f"[leakcheck] {scope}; private dir: {'present' if pdir.is_dir() else 'MISSING'}", flush=True)
-    neutrality = None
+    neutrality, marker = None, None
     if a.neutrality_terms:
         try:
             registry = write_corpus_registry(repo, mb if a.mode == "diff" else r, work)
             if a.mode == "diff":
-                add_shipped_markers(root, shipped_corpus_dirs(repo, mb))
+                marker = new_marker_name()
+                add_shipped_markers(root, shipped_corpus_dirs(repo, mb), marker)
         except CouldNotRun as e:
             print(f"[leakcheck] COULD NOT RUN: {e}")
             return 2
@@ -350,7 +367,7 @@ def _check(a, repo, pdir, work):
     elif a.neutrality_contexts:
         print("[leakcheck] COULD NOT RUN: --neutrality-contexts needs --neutrality-terms")
         return 2
-    rc, doc = run_guard(root, pdir, work / "guard-report.json", neutrality)
+    rc, doc = run_guard(root, pdir, work / "guard-report.json", neutrality, marker)
     held = [p for p in paths if excluded(p, entries)]
     for p in held:
         print(f"  {p}:0  [publish-exclude-path]")
@@ -365,7 +382,9 @@ def _check(a, repo, pdir, work):
                "guard": doc, "publish_exclude_findings": [{"path": p, "line": 0, "rule": "publish-exclude-path"} for p in held]}
         pathlib.Path(a.report).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     nfind = len(doc.get("findings", [])) + len(held)
-    print(f"[leakcheck] RESULT: {result.upper()} ({nfind} finding(s)), exit {final}")
+    eyes = doc.get("needs_eyes") or {}
+    note = f", {_eyes_note(eyes)}" if eyes.get("count") else ""
+    print(f"[leakcheck] RESULT: {result.upper()} ({nfind} finding(s)), exit {final}{note}")
     return final
 
 
