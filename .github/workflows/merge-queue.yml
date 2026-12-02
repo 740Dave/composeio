@@ -18,8 +18,9 @@
 #      success only if they pass, the suite passes, and the PR title and body re-read just before posting are the
 #      text the leakcheck job scanned last.
 #   4. The `render` job runs python/tests/render and `conformance --verify` on a hosted runner, PR head, read-only token. Its
-#      gating leg is the ARM runner because the one ratified Linux platform golden is linux-aarch64; the x86_64 leg is advisory
-#      (a new platform key) and only uploads what it saw. `tested` is failure unless `render` succeeded.
+#      gating leg is the ARM runner because the one ratified Linux platform golden is linux-aarch64; the x86_64 run is a separate
+#      advisory job (`render-x86-advisory`, a new platform key) that only uploads what it saw and prints ADVISORY FAIL; `tested`
+#      does not need it. `tested` is failure unless `render` (ARM) succeeded.
 #
 # RUNNER PRECONDITIONS (docs/leakcheck/RUNNER.md): the runner is registered only after tools/runner_preconditions.py passes
 # (interaction limit collaborators_only, fork-PR workflow approval for all outside contributors). Reading those settings
@@ -109,23 +110,13 @@ jobs:
   render:
     name: render
     needs: plan
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     permissions:
       contents: read
     # The exact pattern goldens are per-platform ([conformance.py] platform_key: os, machine, skia-python version). The one
-    # ratified Linux key is linux-aarch64 + skia-python 144.0.post2, so the ARM runner is the leg that gates. The x86_64 leg is
-    # ADVISORY: a new platform key, no golden of its own, so the verifier compares it with the default (macOS) goldens and its
-    # exact pattern scenes may differ. It never fails the job (continue-on-error), but it uploads what it saw.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04-arm
-            advisory: false
-          - runner: ubuntu-latest
-            advisory: true
-    continue-on-error: ${{ matrix.advisory }}
+    # ratified Linux key is linux-aarch64 + skia-python 144.0.post2, so this ARM job is the ONLY render job `tested` needs:
+    # it alone decides. The x86_64 run is the separate `render-x86-advisory` job below, which nothing needs.
     env:
       COMPOSEIO_OVERLAY_ENV: none
       SDL_VIDEODRIVER: dummy
@@ -178,20 +169,109 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m composeio.render.conformance --verify --out-dir "$RUNNER_TEMP/render-out/conformance" 2>&1 | tee "$RUNNER_TEMP/render-out/conformance-verify.txt"; exit "${PIPESTATUS[0]}"
         shell: bash
       - name: the gating leg must have used the platform golden (a silent fall-back to the default goldens is red)
-        if: ${{ !cancelled() && !matrix.advisory }}
+        if: ${{ !cancelled() }}
         run: |
           grep -q '^# platform key: linux-aarch64-skia-python-144.0.post2$' "$RUNNER_TEMP/render-out/conformance-verify.txt" \
             || { echo "render: the runner's platform key is not the ratified linux-aarch64-skia-python-144.0.post2"; exit 1; }
           grep -q 'pattern_translucent_xform .*golden=platform/linux-aarch64-skia-python-144.0.post2' "$RUNNER_TEMP/render-out/conformance-verify.txt" \
             || { echo "render: the ratified platform golden was not the one compared"; exit 1; }
       - name: upload the results and the diff images (the failing scenes' variance maps and side-by-sides)
-        if: ${{ failure() || matrix.advisory }}
+        if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: render-${{ matrix.runner }}
+          name: render-ubuntu-24.04-arm
           path: ${{ runner.temp }}/render-out
           retention-days: 14
           if-no-files-found: warn
+
+  render-x86-advisory:
+    # ADVISORY ONLY. x86_64 is a new platform key with no golden of its own, so the verifier compares it with the default
+    # (macOS) goldens and its exact pattern scenes may differ. Nothing `needs` this job, so `tested` is decided without it
+    # (it is not in `tested`'s needs list and `tested` does not read its result). Job-level continue-on-error keeps a red
+    # advisory leg from failing the workflow run; the job still shows red in the UI. Its results are always uploaded and
+    # the last step prints an ADVISORY FAIL summary when the suite or the verifier failed.
+    name: render (x86_64, advisory)
+    needs: plan
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      COMPOSEIO_OVERLAY_ENV: none
+      SDL_VIDEODRIVER: dummy
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.head }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: system libraries the skia-python wheel needs and does not bundle
+        # Read from the wheel's ELF DT_NEEDED entries (cp312/cp314, manylinux_2_28, aarch64 and x86_64): libEGL.so.1 (libegl1),
+        # libGL.so.1 (libgl1), libexpat.so.1 (libexpat1), libz.so.1 (zlib1g). The wheel bundles fontconfig, freetype, png, bz2
+        # and uuid itself, so no libfontconfig1 is needed. libexpat1 and zlib1g are normally present already; listed so the
+        # list matches what the binary needs. No recommends: the mesa drivers are not needed to import skia.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libexpat1 zlib1g
+      - name: install composebus, composeio (editable, from this checkout) and the render dependencies
+        # skia-python is pinned EXACTLY: the platform key carries its version, and `>=` in the extra would let a new wheel
+        # change every render. pillow is not in any extra but the conformance verifier needs it; pysdl2-dll carries the SDL2
+        # binaries the dummy video driver loads.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet ./python/composebus
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -e "./python[render,mqtt,terminal,ws,uart,mcp,dev]" \
+            "skia-python==144.0.post2" pillow pysdl2-dll
+          # factlattice (public release snapshot) is what composeio.decision_ops and composeio.defect_ops import (the parser
+          # and the engine's config/store/tools/lint). Pinned to a full commit sha, so the render result never moves with the
+          # default branch; bump the sha on purpose. It brings its own dependency (pydantic>=2.12).
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "factlattice @ git+https://github.com/740Dave/factlattice@19fd34c50f380a914894ccd2dfa4eef4d533fcf4"
+          "$RUNNER_TEMP/venv/bin/python" -c "import factlattice, factlattice_engine.tools, factlattice_engine.lint, composeio.decision_ops.core; print('factlattice import ok')"
+          "$RUNNER_TEMP/venv/bin/python" -c "import skia, platform; print('skia-python', skia.__version__, platform.system(), platform.machine())"
+      - name: skia imports (prints the installed skia-python version)
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -c "import skia; print(skia.__version__)"
+      - name: render test suite (python/tests/render)
+        id: suite
+        working-directory: python
+        run: |
+          mkdir -p "$RUNNER_TEMP/render-out"
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/render --basetemp="$RUNNER_TEMP/render-out/pytest" \
+            --junitxml="$RUNNER_TEMP/render-out/render-junit.xml" 2>&1 | tee "$RUNNER_TEMP/render-out/render-suite.txt"; exit "${PIPESTATUS[0]}"
+        shell: bash
+      - name: conformance --verify (every scene; exact pattern goldens stay exact)
+        id: verify
+        # Runs even when the suite failed, so one red run shows both results.
+        if: ${{ !cancelled() }}
+        working-directory: python
+        run: |
+          mkdir -p "$RUNNER_TEMP/render-out"
+          "$RUNNER_TEMP/venv/bin/python" -m composeio.render.conformance --verify --out-dir "$RUNNER_TEMP/render-out/conformance" 2>&1 | tee "$RUNNER_TEMP/render-out/conformance-verify.txt"; exit "${PIPESTATUS[0]}"
+        shell: bash
+      - name: upload the results and the diff images (the failing scenes' variance maps and side-by-sides)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: render-advisory-ubuntu-latest
+          path: ${{ runner.temp }}/render-out
+          retention-days: 14
+          if-no-files-found: warn
+      - name: ADVISORY summary (this leg never gates)
+        if: ${{ !cancelled() }}
+        env:
+          SUITE: ${{ steps.suite.outcome }}
+          VERIFY: ${{ steps.verify.outcome }}
+        run: |
+          if [ "$SUITE" = success ] && [ "$VERIFY" = success ]; then
+            msg="ADVISORY PASS (x86_64): render suite $SUITE, conformance --verify $VERIFY"
+          else
+            msg="ADVISORY FAIL (x86_64): render suite $SUITE, conformance --verify $VERIFY. This leg does not gate merge-queue/tested; the artifact render-advisory-ubuntu-latest has what it saw."
+          fi
+          echo "$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          case "$msg" in "ADVISORY FAIL"*) echo "::warning title=render x86_64 advisory::$msg" ;; esac
 
   leakcheck:
     name: leakcheck

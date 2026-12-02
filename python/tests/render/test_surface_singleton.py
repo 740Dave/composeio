@@ -129,7 +129,18 @@ def surfaces(tmp_path):
 
 # ── the two LAUNCH PATHS, in the shape the repo actually ships them ────────────
 
-def _bringup_leg(s: _Surfaces, pgrep_args: list[str]) -> None:
+def _blind_probe_cmd(marker: str) -> list[str]:
+    """A probe that CANNOT ANSWER, the way macOS `pgrep -fc` cannot: a usage message
+    on stderr and exit status 2 (not 1, which is pgrep's "no process matched").  It is
+    simulated, not the real `pgrep -c`, because whether a pgrep rejects `-c` depends on
+    the platform (Linux pgrep accepts it and answers), while the property under test
+    (a guard that reads ANY nonzero exit as "absent") does not."""
+    return [sys.executable, "-c",
+            "import sys; sys.stderr.write('usage: pgrep [-f] pattern\\n'); sys.exit(2)",
+            marker]
+
+
+def _bringup_leg(s: _Surfaces, pgrep_args: list[str], blind: bool = False) -> None:
     """`compose_projects/intelligence/start-console-stack.sh`'s console leg:
 
         if ! pgrep <args> "<scene>" >/dev/null 2>&1; then <launch>; fi
@@ -138,7 +149,8 @@ def _bringup_leg(s: _Surfaces, pgrep_args: list[str]) -> None:
     is what makes the negative control honest — it is the ONLY difference between the
     guard working and the guard silently answering "nothing is running".
     """
-    rc = subprocess.run(["pgrep", *pgrep_args, s.marker],
+    cmd = _blind_probe_cmd(s.marker) if blind else ["pgrep", *pgrep_args, s.marker]
+    rc = subprocess.run(cmd,
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
     if rc != 0:                                  # `if !` — ANY nonzero means "launch"
         s.launch()
@@ -165,7 +177,9 @@ LAUNCH_PATHS = {
 def test_pgrep_guard_cannot_distinguish_absent_from_unknown(surfaces):
     """David's measured 2026-08-15 preflight, on the bench.
 
-    `pgrep -c` is a LINUX flag; macOS pgrep exits 2 with a usage message.  Under
+    `pgrep -c` is a LINUX flag; macOS pgrep exits 2 with a usage message.  That
+    failure is SIMULATED here (`_blind_probe_cmd`) so the control runs the same on every
+    platform.  Under
     `if ! pgrep …` that is indistinguishable from "no console is running", so the
     guard launches a duplicate on top of a live surface.  An instrument that can
     only report SUCCESS is not an instrument.
@@ -174,13 +188,11 @@ def test_pgrep_guard_cannot_distinguish_absent_from_unknown(surfaces):
     s.launch()                                    # an established surface, alive
     assert s.alive() == 1, "the established surface must be up before we probe"
 
-    probe = subprocess.run(["pgrep", "-fc", s.marker], capture_output=True, text=True)
-    assert probe.returncode != 0, (
-        "this control depends on macOS pgrep REJECTING -c; if this platform accepts "
-        "it, the control no longer reproduces David's measurement")
-    assert not probe.stdout.strip().isdigit() or probe.stdout.strip() == "0", probe.stdout
+    probe = subprocess.run(_blind_probe_cmd(s.marker), capture_output=True, text=True)
+    assert probe.returncode == 2, "the simulated probe must fail the way a rejected flag does"
+    assert probe.stdout.strip() == "", probe.stdout    # it reports no count at all
 
-    _bringup_leg(s, ["-fc"])                      # the guard, fed the broken probe
+    _bringup_leg(s, [], blind=True)               # the guard, fed the broken probe
     assert s.alive() == 2, (
         "the pgrep guard launched a duplicate on top of a live surface — this is the "
         "defect, and it is what the surface singleton has to make impossible")
@@ -240,7 +252,7 @@ def test_singleton_holds_when_the_pgrep_probe_cannot_answer(surfaces):
     s = surfaces(guarded=True)
     s.launch()
     assert s.alive() == 1
-    _bringup_leg(s, ["-fc"])                      # guard blinded, decides to launch
+    _bringup_leg(s, [], blind=True)               # guard blinded, decides to launch
     assert len(s.procs) == 2, "the blinded guard must in fact have launched"
     assert s.alive() == 1, (
         "the second surface must have yielded to the host singleton even though the "

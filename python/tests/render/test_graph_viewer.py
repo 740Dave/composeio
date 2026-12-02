@@ -223,24 +223,46 @@ def test_widget_ignores_self_decisions_data():
 # =============================================================================
 # [CXC-GV-VERIFY-SELECTOR] dynamic union + dedupe + fallback
 # =============================================================================
-def test_selector_is_deduped_union_with_defect_graph_present():
+@pytest.fixture
+def hermetic_corpus_home(tmp_path, monkeypatch):
+    """A corpus home built in tmp: the repo-local corpus seat reads its layout from
+    ``composeio.bootstrap_paths`` (CORPORA_DIR / DEFECTS_DIR / REPO_ROOT), which on a
+    developer machine points at the private corpus store. Pointing them at a tmp
+    tree makes the selector tests independent of the machine they run on."""
+    from composeio import bootstrap_paths as bp
+    repo = tmp_path / "repo"
+    (repo / "corpora").mkdir(parents=True)          # no public copies: private dirs seat as-is
+    home = tmp_path / "home"
+    for name in ("intelligence-console", "insights-and-warts", "extra-local"):
+        (home / "corpora" / name).mkdir(parents=True)
+    (home / "defects").mkdir()
+    (home / "defects" / "defect-graph.lts").write_text("")
+    monkeypatch.setattr(bp, "REPO_ROOT", repo)
+    monkeypatch.setattr(bp, "CORPORA_DIR", home / "corpora")
+    monkeypatch.setattr(bp, "DEFECTS_DIR", home / "defects")
+    return str(repo)
+
+
+def test_selector_is_deduped_union_with_defect_graph_present(hermetic_corpus_home):
     # served set OMITS defect-graph; the repo-local union restores it
     store = FakeStore({"intelligence-console": None, "insights-and-warts": None})
-    proj_gp = GraphProjector(store=store, repo_root=REPO_ROOT)
+    proj_gp = GraphProjector(store=store, repo_root=hermetic_corpus_home)
     corpora = proj_gp.list_corpora()
     assert "defect-graph" in corpora
+    assert "extra-local" in corpora                   # a repo-local corpus not served
     assert "intelligence-console" in corpora
     assert len(corpora) == len(set(corpora))          # deduped
     # served ids come first, repo-local appended
-    assert corpora[0] == "intelligence-console"
+    assert corpora[:2] == ["intelligence-console", "insights-and-warts"]
 
 
-def test_enumeration_failure_falls_back_to_repo_local():
+def test_enumeration_failure_falls_back_to_repo_local(hermetic_corpus_home):
     store = FakeStore({}, corpus_ids_raises=True)
-    proj_gp = GraphProjector(store=store, repo_root=REPO_ROOT)
+    proj_gp = GraphProjector(store=store, repo_root=hermetic_corpus_home)
     corpora = proj_gp.list_corpora()
     assert corpora, "never an empty dropdown"
     assert "defect-graph" in corpora
+    assert "extra-local" in corpora
     assert proj_gp.last_error                          # "engine unavailable" note
 
 
