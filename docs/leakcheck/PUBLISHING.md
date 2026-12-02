@@ -87,9 +87,13 @@ never committed and never copied to the self-hosted runner). Two things are diff
 - a corpus id is exempt when `corpora/<id>/` holds a `.lts` file at the merge base (the revision, in `tree` mode). The guard reads
   that through its engine's registry loader, so the FactLattice engine must be importable by the interpreter that runs it;
   when it is not, the guard prints "registry unreadable" and exempts nothing (the public directories then show as findings);
-- a short agent id (three characters or fewer) is not matched inside the bytes of a binary file, because compressed data holds
-  every two-letter token by chance. It is matched in text files and in a PNG's text chunks. Every longer id is matched in
-  binary files as before.
+- a short id (an agent id or a corpus id of three characters or fewer) found in the bytes of a binary file is a NEEDS-EYES
+  warning, not red and not dropped, because compressed data holds every two-letter token by chance: it is listed by file, byte
+  offset and rule name (never the id) in the output and the JSON report, and the RESULT lines state the count. The exit code is
+  not changed by it, so a person has to read it. A short id is red in text files and in a PNG's decoded text chunks. Every longer
+  id is matched in binary files as before. Not decoded, and so not seen at all (stated limits): compressed PDF streams, gzip and
+  UTF-16. In the default run no PNG is parsed; when asked, the bytes a PNG's compressed text chunks may inflate to are capped,
+  and a cap that is hit is a NEEDS-EYES line naming the file.
 
 Run this way against the already-public range, an agent role name in a commit message is still a finding. That is the owner's
 decision above showing itself, not a defect of the rule: the rules are for a deliberate look, not for the queue.
