@@ -408,6 +408,30 @@ updated: 2026-11-27
 - provenance: rule text composed by composeux-architect from Plumb's request
 - part-of: [SPEC:CXC-SPEC-CHECKLIST]
 
+## Rule: The ComposeIO leak check loads no neutrality terms unless a run names them, and no ambient setting can load them [CXC-SCL-NEUTRALITY-OFF-UNLESS-ASKED]
+
+- rule: tools/leakcheck.py runs the disclosure guard with no neutrality terms (the neutrality-agent-id and neutrality-corpus-id rules) unless the run passes `--neutrality-terms FILE`. The environment variables FACTLATTICE_NEUTRALITY_TERMS, FACTLATTICE_NEUTRALITY_CONTEXTS and FACTLATTICE_CORPUS_CONFIG are removed before the guard runs, so a setting left in a shell or a runner can neither turn the rules on nor feed the guard a registry. This keeps the project owner's recorded selection (agent role names and project names are allowed in text; see docs/leakcheck/PUBLISHING.md, "Neutrality rules do not apply here") and the guard's own printed line "neutrality terms: NOT LOADED" true to each other. The merge queue and hosted CI keep running without neutrality terms; turning them on there is a decision of the project owner, not a code change. The removal is stated in leakcheck.py's own text and pinned by a test that sets the variable and expects the rules to stay off.
+- tell: A leak check is called "neutrality-clean" because it ran, when it never loaded the terms; or the rules start running on a runner whose shell happens to export the variable, and every PR that names an agent role goes red against the owner's decision.
+- source: Measured 2026-12-02 (defect investigation g14/neutrality-defect): the stripping in leakcheck.py (commit 3695c90) was deliberate and the decision was documented (c420245) but the code carried no statement of it and no test pinned it, so a reader and a landing run took it for an omission; forced on, the rules are red on already-public content (an agent role name in a commit message, a spec directory named for a corpus).
+- verify-machine: tests/test_leakcheck_neutrality.py: test_default_run_loads_no_neutrality_terms_and_says_so and test_ambient_environment_never_loads_neutrality_terms pass (an agent id and a corpus id in added text give GREEN with the line "NOT LOADED").
+- status: proposed
+- status-detail: proposed: awaiting ratification by composeux-architect; evidence: EMPTY (the test exists on the defect branch only; no landed run is recorded)
+- provenance: composed by defect-investigator from the g14 investigation and composeux-architect's brief
+- part-of: [SPEC:CXC-SPEC-CHECKLIST]
+- see-also: [CXC-SCL-NEUTRALITY-OPT-IN-STAYS-HONEST], [CXC-SCL-VOCAB-COPIES-PINNED]
+
+## Rule: When a run does ask for neutrality terms, a corpus that already ships is not a finding, a short id is not read out of binary bytes, and a real id still fires [CXC-SCL-NEUTRALITY-OPT-IN-STAYS-HONEST]
+
+- rule: With `leakcheck.py --neutrality-terms FILE [--neutrality-contexts FILE]` the guard runs with --require-neutrality-terms (an unusable, stale (over 6 hours) or absent file refuses; it is never a pass). (1) A generated corpus id is exempt only when `corpora/<id>/` holds a `.lts` file at the merge base (diff) or at the scanned revision (tree); leakcheck derives that from git into a registry file the guard reads through its own exemption, so no list is kept by hand, a corpus id with no such directory still fires on text and on path, and a directory a PR adds does not exempt its own id. (2) A short id (three characters or fewer, matched in upper case) is not matched inside the bytes of a binary file (content with a NUL byte that is not valid UTF-8); it is still matched in every text file (a NUL inside valid UTF-8 stays text), in the text chunks of a PNG (tEXt, iTXt, zTXt, eXIf), and every other rule and every id longer than three characters scan binary content as before. (3) The terms file is generated at run time by the tool that owns its sources, on the machine that holds them, and is never committed or copied to a runner: it goes stale after 6 hours. Every behaviour has a negative control in tests/test_leakcheck_neutrality.py that a real private corpus id and a real agent id must still turn RED.
+- tell: A gate fix makes the neutrality rules pass by exempting a name, a path or a file type, and a real private corpus id or agent id then passes unseen; or a corpus directory and a PNG make every spec PR red for reasons the PR did not cause (found 2026-12-02: two spec files and one PNG, 3 findings on content already public).
+- source: Measured 2026-12-02 (defect investigation g14/neutrality-defect): the guard's corpus exemption read the FactLattice user registry, which lacks the directory's corpus id and whose roots lie in another checkout, so it exempted 0 of 62 ids; and a 2-character id matched 74 times across 215 binary files of the public tree, all in compressed PNG and font data.
+- verify-machine: tests/test_leakcheck_neutrality.py: every test named `test_optin_*` and `test_a_text_file_holding_a_nul_byte_does_not_hide_a_short_id` passes. The ones that must be RED (a real agent id, a private corpus id, a new directory named for one, a real short id in text and in a PNG text chunk, a long id in binary bytes, a stale or missing terms file) are the negative controls: a change that makes the rules quiet fails them. The ones that must be GREEN (a shipped corpus directory, a mention of it, a short-id coincidence in binary or PNG pixel bytes) pin the two false-positive classes.
+- status: proposed
+- status-detail: proposed: awaiting ratification by composeux-architect; evidence: EMPTY (the test exists on the defect branch only; no landed run is recorded)
+- provenance: composed by defect-investigator from the g14 investigation and composeux-architect's brief
+- part-of: [SPEC:CXC-SPEC-CHECKLIST]
+- see-also: [CXC-SCL-NEUTRALITY-OFF-UNLESS-ASKED]
+
 ## Relationships
 
 ### Semantic
@@ -470,9 +494,12 @@ updated: 2026-11-27
 - [SPEC:CXC-SPEC-CHECKLIST] CONTAINS [CXC-SCL-SELF-SAFE-PROCESS-PATTERNS]
 - [SPEC:CXC-SPEC-CHECKLIST] CONTAINS [CXC-SCL-PUSHED-RANGE-SECRET-GATE]
 - [SPEC:CXC-SPEC-CHECKLIST] CONTAINS [CXC-SCL-RELEASE-GATE-STOP-ON-QUEUE-EVIDENCE]
+- [SPEC:CXC-SPEC-CHECKLIST] CONTAINS [CXC-SCL-NEUTRALITY-OFF-UNLESS-ASKED]
+- [SPEC:CXC-SPEC-CHECKLIST] CONTAINS [CXC-SCL-NEUTRALITY-OPT-IN-STAYS-HONEST]
 
 ---
 
+**Version**: 0.3 — 2026-12-02, two rules proposed (CXC-SCL-NEUTRALITY-OFF-UNLESS-ASKED, CXC-SCL-NEUTRALITY-OPT-IN-STAYS-HONEST) by defect-investigator from the g14 neutrality-gate investigation; awaiting ratification by composeux-architect. The rule counts in `not-this` and in the Status line below are as of 2026-11-27 and were not recounted.
 **Version**: 0.2 — 2026-11-27, nine rules added (composed by factlattice-editor from composeux-architect's narrative of the 2026-11-27 specs move) and ratified by composeux-architect the same day; evidence EMPTY for each until a tool enforces it: vocabulary copies pinned, vocabulary classes, split keeps originals, edges with multiplicity, id collision across roots, commit claims true, self-safe process patterns, pushed range as the secret gate, release gate stops on queue evidence.
 **Version**: 0.1 — 2026-11-26, created by factlattice-editor at the composeux-architect's request, because spec 95's `CXC-PC-STANDING-HOST-CITES-VERSION` says the architect creates ComposeIO's spec checklist before the build.
 **Status**: Draft. As of 2026-11-27: 1 rule decided (CXC-SCL-HOST-CITES-VERSION), 9 rules ratified (the nine added in version 0.2, CXC-SCL-VOCAB-COPIES-PINNED through CXC-SCL-RELEASE-GATE-STOP-ON-QUEUE-EVIDENCE) and 21 rules proposed until composeux-architect ratifies them (the other CXC-SCL-* rules). Registering this checklist in PROC-SPEC-AUDIT product-checklists is NOT done by this file.

@@ -71,3 +71,27 @@ expected:
     ⚠️  neutrality terms: NOT LOADED, no input named (set FACTLATTICE_NEUTRALITY_TERMS or pass --neutrality-terms); the neutrality-agent-id and neutrality-corpus-id rules were NOT checked.
 
 It reports this decision. It is not a failure.
+
+### Asking for them anyway
+
+A run can ask for the neutrality rules, for example before a decision to change the selection above:
+
+    python3 -I tools/leakcheck.py diff --base BASE --head HEAD --private-dir PRIVATE_DIR --neutrality-terms TERMS.json [--neutrality-contexts CTX.json]
+
+`leakcheck.py` never reads `FACTLATTICE_NEUTRALITY_TERMS` (or the contexts or registry variables) from the environment: it removes
+them before the guard runs, so a setting left in a shell cannot switch the rules on. The flag runs the guard with
+`--require-neutrality-terms`, so a missing, stale (over 6 hours) or unusable file refuses; it never passes. The terms file is
+generated at run time by the tool that owns its sources, on the machine that holds them (it goes stale after 6 hours, so it is
+never committed and never copied to the self-hosted runner). Two things are different in this mode:
+
+- a corpus id is exempt when `corpora/<id>/` holds a `.lts` file at the merge base (the revision, in `tree` mode). The guard reads
+  that through its engine's registry loader, so the FactLattice engine must be importable by the interpreter that runs it;
+  when it is not, the guard prints "registry unreadable" and exempts nothing (the public directories then show as findings);
+- a short agent id (three characters or fewer) is not matched inside the bytes of a binary file, because compressed data holds
+  every two-letter token by chance. It is matched in text files and in a PNG's text chunks. Every longer id is matched in
+  binary files as before.
+
+Run this way against the already-public range, an agent role name in a commit message is still a finding. That is the owner's
+decision above showing itself, not a defect of the rule: the rules are for a deliberate look, not for the queue.
+
+(Spec: `CXC-SCL-NEUTRALITY-OFF-UNLESS-ASKED` and `CXC-SCL-NEUTRALITY-OPT-IN-STAYS-HONEST`, corpora/platform-specs/96.)
