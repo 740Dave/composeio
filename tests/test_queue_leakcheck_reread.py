@@ -151,11 +151,13 @@ def test_leakcheck_job_references_no_token():
 
 # ---- the status post: its description names which answer -----------------------------------------------------------------
 
-def _post(tmp_path, text_same, suite="success", leak="success"):
+def _post(tmp_path, text_same, suite="success", leak="success", render="success"):
     stub = f'printf "%s\\n" "$@" > "{tmp_path}/gh_args"\n'
-    rc, _, log = _run_step(_step(name_prefix="post merge-queue/tested"), tmp_path,
-                           {"GH_TOKEN": "x", "REPO": "owner/name", "HEAD_SHA": "c" * 40, "SUITE": suite, "LEAK": leak,
-                            "TEXT_SAME": text_same, "RUN_URL": "https://example.invalid/run"}, {"gh": stub})
+    env = {"GH_TOKEN": "x", "REPO": "owner/name", "HEAD_SHA": "c" * 40, "SUITE": suite, "LEAK": leak,
+           "TEXT_SAME": text_same, "RUN_URL": "https://example.invalid/run"}
+    if render is not None:  # None = RENDER not in the environment at all (the step's env is a fixed list)
+        env["RENDER"] = render
+    rc, _, log = _run_step(_step(name_prefix="post merge-queue/tested"), tmp_path, env, {"gh": stub})
     args = (tmp_path / "gh_args").read_text(encoding="utf-8").splitlines()
     fields = dict(a.split("=", 1) for a in args if "=" in a and a.split("=", 1)[0] in ("state", "description"))
     return rc, fields, log
@@ -182,6 +184,17 @@ def test_post_success_only_when_text_unchanged(tmp_path):
     assert fields["state"] == "success", log
     assert "PR text: unchanged" in fields["description"], fields
     assert rc == 0, log
+
+
+@needs_bash
+@pytest.mark.parametrize("render", ["failure", "cancelled", "skipped", None])
+def test_post_fails_and_names_render_when_render_is_not_success(tmp_path, render):
+    # everything else green: suite, leakcheck and the PR text; only the render job's result differs
+    rc, fields, log = _post(tmp_path, "true", render=render)
+    assert fields["state"] == "failure", log
+    assert rc != 0, log
+    assert "render:" in fields["description"], fields
+    assert len(fields["description"]) <= 140, fields
 
 
 # ---- the tool: a read failure is a distinct exit, and nothing but a digest is ever printed -----------------------------
