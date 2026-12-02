@@ -19,9 +19,11 @@ Text ([CXC-R-DRAW-FONT], M2): three modes, in precedence order —
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import struct
+from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 import numpy as np
@@ -133,6 +135,42 @@ def _f32(v: float) -> float:
 _PATTERN_MAX_TILE_AREA = 2048.0 * 2048.0
 
 
+class _TileCache:
+    """Rasterised pattern tiles kept across frames, keyed by WHAT the tile
+    draws, not by the handle that recorded it.
+
+    ``render_svg`` (like any caller that records a pattern per fill) makes
+    a new handle for every fill of every frame, so a cache on the handle
+    never hits: at 1c008d2 every pattern fill rasterised its tile twice per
+    frame.  The key is a digest of the recorded picture's serialisation
+    plus the tile's user size and its pixel size: equal keys draw the same
+    operations at the same size, so a hit is the same pixels a fresh
+    raster would give.  Least-recently-used entries are dropped past
+    ``max_bytes`` of tile pixels."""
+    __slots__ = ("max_bytes", "_tiles", "_bytes")
+
+    def __init__(self, max_bytes: int = 32 << 20) -> None:
+        self.max_bytes = max_bytes
+        self._tiles: "OrderedDict[tuple, skia.Image]" = OrderedDict()
+        self._bytes = 0
+
+    def get(self, key: tuple) -> Optional["skia.Image"]:
+        img = self._tiles.get(key)
+        if img is not None:
+            self._tiles.move_to_end(key)
+        return img
+
+    def put(self, key: tuple, img: "skia.Image") -> None:
+        self._tiles[key] = img
+        self._bytes += img.width() * img.height() * 4
+        while self._bytes > self.max_bytes and len(self._tiles) > 1:
+            _, old = self._tiles.popitem(last=False)
+            self._bytes -= old.width() * old.height() * 4
+
+    def __len__(self) -> int:
+        return len(self._tiles)
+
+
 class SkiaPattern:
     """A recorded pattern tile on the Skia backend (end_pattern's handle).
 
@@ -141,17 +179,21 @@ class SkiaPattern:
     picture shader made that choice itself, by build: the linux aarch64
     wheel rasterised its cached tile at float precision, the macOS wheel at
     8-bit, so translucent anti-aliased tile pixels differed by one level
-    (Raspberry Pi 5 finding, 2026-12-02).  ``end_pattern`` rasterises at
-    unit scale; a fill whose device scale differs rasterises once more at
-    that scale (same sizing rule as SkPictureShader, so tiles stay sharp
-    and cell edges stay exact), cached per tile pixel size."""
-    __slots__ = ("picture", "w", "h", "_tiles")
+    (Raspberry Pi 5 finding, 2026-12-02).  The tile is rasterised at the
+    device scale of the fill that uses it (same sizing rule as
+    SkPictureShader, so tiles stay sharp and cell edges stay exact), on
+    first use, and kept in the canvas's ``_TileCache`` under the picture's
+    content digest, so the same tile recorded again on a later frame is
+    not rasterised again."""
+    __slots__ = ("picture", "w", "h", "_cache", "_digest")
 
-    def __init__(self, picture: "skia.Picture", w: float, h: float) -> None:
+    def __init__(self, picture: "skia.Picture", w: float, h: float,
+                 cache: Optional[_TileCache] = None) -> None:
         self.picture = picture
         self.w = w
         self.h = h
-        self._tiles: Dict[Tuple[int, int], "skia.Image"] = {}
+        self._cache = _TileCache() if cache is None else cache
+        self._digest: Optional[bytes] = None
 
     def tile_size(self, sx: float, sy: float) -> Tuple[int, int]:
         """Tile pixel size for device scale (sx, sy): SkPictureShader's
@@ -164,10 +206,17 @@ class SkiaPattern:
             fw, fh = _f32(fw * k), _f32(fh * k)
         return max(1, math.ceil(fw)), max(1, math.ceil(fh))
 
+    def _key(self, tw: int, th: int) -> tuple:
+        if self._digest is None:
+            self._digest = hashlib.blake2b(
+                self.picture.serialize().bytes(), digest_size=16).digest()
+        return (self._digest, self.w, self.h, tw, th)
+
     def tile_image(self, tw: int, th: int) -> "skia.Image":
         """The tile rasterised into a tw x th 8-bit N32 premultiplied image
         (no colour space: the destination surface has none either)."""
-        img = self._tiles.get((tw, th))
+        key = self._key(tw, th)
+        img = self._cache.get(key)
         if img is None:
             surf = skia.Surface.MakeRaster(
                 skia.ImageInfo.MakeN32Premul(tw, th))
@@ -176,7 +225,7 @@ class SkiaPattern:
             cv.scale(_f32(tw / _f32(self.w)), _f32(th / _f32(self.h)))
             cv.drawPicture(self.picture)
             img = surf.makeImageSnapshot()
-            self._tiles[(tw, th)] = img
+            self._cache.put(key, img)
         return img
 
 
@@ -204,13 +253,17 @@ class _PatternFill:
         lm = skia.Matrix.Concat(self.local, skia.Matrix.Scale(
             _f32(1.0 / _f32(tw / _f32(pat.w))),
             _f32(1.0 / _f32(th / _f32(pat.h)))))
-        paint = skia.Paint()
-        paint.setAntiAlias(True)
-        paint.setStyle(skia.Paint.kFill_Style)
-        paint.setShader(img.makeShader(
-            skia.TileMode.kRepeat, skia.TileMode.kRepeat,
-            skia.SamplingOptions(skia.FilterMode.kLinear), lm))
-        return paint
+        # The shader goes in through the constructor, which takes a
+        # reference.  skia-python's Paint.setShader serialises the shader
+        # and deserialises a copy: for an image shader that copies the whole
+        # tile on every fill (3.7 ms for a 905 x 205 tile on an M4 Pro) --
+        # the 1c008d2 pattern-frame regression.
+        # Same pixels either way (tests/render/test_pattern_tile_cache.py).
+        return skia.Paint(
+            AntiAlias=True, Style=skia.Paint.kFill_Style,
+            Shader=img.makeShader(
+                skia.TileMode.kRepeat, skia.TileMode.kRepeat,
+                skia.SamplingOptions(skia.FilterMode.kLinear), lm))
 
 
 class SkiaCanvas(Canvas):
@@ -266,6 +319,8 @@ class SkiaCanvas(Canvas):
         self._pattern_stack: List[Any] = []
         # the open begin_pattern recording, if any (see begin_pattern)
         self._pattern_rec: Optional[dict] = None
+        # rasterised pattern tiles, across frames (see _TileCache)
+        self._tile_cache = _TileCache()
 
         # Bitmap font atlas (opt-in via enable_bitmap_atlas)
         self._bitmap_atlas: Optional[BitmapFontAtlas] = None
@@ -561,11 +616,9 @@ class SkiaCanvas(Canvas):
             setattr(self, k, v)
         if not rec["ok"]:
             return None
-        pattern = SkiaPattern(picture, rec["w"], rec["h"])
-        # rasterise the tile now, at unit scale (the common identity case);
-        # a fill at another device scale rasterises at that scale
-        pattern.tile_image(*pattern.tile_size(1.0, 1.0))
-        return pattern
+        # no raster here: the first fill rasterises the tile at its own
+        # device scale (or finds it in the cache from an earlier frame)
+        return SkiaPattern(picture, rec["w"], rec["h"], self._tile_cache)
 
     def end_pattern(self) -> Optional["SkiaPattern"]:
         if self._pattern_rec is None:
