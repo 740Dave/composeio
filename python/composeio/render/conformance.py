@@ -807,7 +807,9 @@ def verify_backend(canvas_factory: Callable[[], Canvas],
     Each scene's golden is ``resolve_golden(golden_dir, scene, platform_key)``
     (*platform_key* defaults to this host's); the result's ``golden`` names
     which one was used.  A refused platform golden FAILS the scene with the
-    reason in ``refused``.
+    reason in ``refused``.  A scene with no golden at all (no default and no
+    admitted platform golden) FAILS too, with the missing path in
+    ``missing_golden``: a scene compared against nothing is not verified.
     """
     key = _host_platform_key() if platform_key is None else platform_key
     sys.path.insert(0, os.path.join(os.path.dirname(__file__),
@@ -838,7 +840,10 @@ def verify_backend(canvas_factory: Callable[[], Canvas],
                                    "refused": refused}
             continue
         if not os.path.isfile(golden):
-            results[scene.name] = {"status": "NO_GOLDEN"}
+            # nothing to compare against = not verified: FAIL, never a pass
+            results[scene.name] = {"status": "FAIL", "exact": scene.exact,
+                                   "golden": source, "golden_path": golden,
+                                   "missing_golden": golden}
             continue
         c = canvas_factory()
         render_scene(c, scene)
@@ -895,6 +900,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             line += f"  golden={r['golden']}"
         if "refused" in r:
             line += f"  refused platform golden: {r['refused']}"
+        if "missing_golden" in r:
+            line += f"  no golden: {r['missing_golden']}"
         if r["status"] == "FAIL":
             failed += 1
         print(line)
