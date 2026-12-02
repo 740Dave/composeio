@@ -297,10 +297,19 @@ class SvgWidget(Widget):
 
     def on_mount(self, ctx: Any = None) -> None:
         super().on_mount(ctx)
+        # [CXC-ERR-REGISTER]: the register is PERIODIC, folded into the bus
+        # heartbeat cadence -- no timer of the widget's own.
+        reg = getattr(ctx, "register_heartbeat", None)
+        if reg is not None:
+            reg(self)
         self._ensure_loaded()
         self._sync_clock()
 
     def on_unmount(self) -> None:
+        if self._ctx is not None:
+            unreg_hb = getattr(self._ctx, "unregister_heartbeat", None)
+            if unreg_hb is not None:
+                unreg_hb(self)
         if self._clocked and self._ctx is not None:
             unreg = getattr(self._ctx, "unregister_clocked", None)
             if unreg is not None:
@@ -414,6 +423,18 @@ class SvgWidget(Widget):
     def _set_register(self, bits: int) -> None:
         self._err_register = bits
         self.publish(f"_error/{self.widget_id}/register", bits)
+
+    def on_heartbeat(self, now: float) -> None:
+        """[CXC-ERR-REGISTER] / [CXC-ERR-EPISTEMICS-GATE] (b): re-publish the
+        register on every beat of the bus heartbeat, changed or not.  A
+        healthy widget publishes 0: death is silence, so a producer that only
+        spoke on change would look the same alive and dead."""
+        try:
+            self.publish(f"_error/{self.widget_id}/register",
+                         self._err_register)
+        except Exception as exc:                     # noqa: BLE001
+            logger.warning("[CXC-SVG-DOC-FAILURE] svg %s: periodic register "
+                           "publish failed: %s", self.widget_id, exc)
 
     # ------------------------------------------------------------------
     # Pan / zoom interaction ([CXC-SVG-C6])

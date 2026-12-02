@@ -24,6 +24,11 @@ Usage:
     # regression gate for the reference itself):
     python -m composeio.render.conformance --verify
 
+Pass criterion: near-match >= 99.9 % for every golden EXCEPT those whose
+Scene is flagged ``exact`` (the pattern-shader goldens, per
+[CXC-R-DRAW-PATTERN-SHADER-EVIDENCE] seam-tolerance), which must be
+pixel-identical.
+
 The C++/CYD side runs the same scenes via cyd/ (scene list mirrored in
 firmware); its captures are compared with the same goldens through
 pixel_comparison.py / cyd_dashboard_crosscheck.py.
@@ -36,7 +41,7 @@ import math
 import os
 import sys
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Optional
 
 from .canvas import (ArcTo, Canvas, Close, CurveTo, GradientStop, LineTo,
                      MoveTo, QuadTo)
@@ -63,6 +68,13 @@ class Scene:
     name: str
     draw: Callable[[Canvas], None]
     requires: frozenset = frozenset()
+    # Per-golden EXACT flag ([CXC-R-DRAW-PATTERN-SHADER-EVIDENCE]
+    # seam-tolerance): the shared verifier compares an exact golden
+    # pixel-for-pixel and FAILS on any differing pixel.  A one-pixel tile
+    # seam is ~0.03 % of the scene, far inside the general near-match gate,
+    # so that gate cannot be the instrument for a "no seam" claim.  Every
+    # other golden keeps the general near-match threshold.
+    exact: bool = False
 
 
 def _bg(c: Canvas) -> None:
@@ -553,9 +565,10 @@ SCENES: List[Scene] = [
     Scene("fill_rule", scene_fill_rule, frozenset({"paths", "fill_rule"})),
     Scene("clip_path", scene_clip_path, frozenset({"paths", "clip_path"})),
     Scene("save_layer", scene_save_layer, frozenset({"save_layer"})),
-    Scene("pattern_seam", scene_pattern_seam, frozenset({"pattern_shader"})),
+    Scene("pattern_seam", scene_pattern_seam, frozenset({"pattern_shader"}),
+          exact=True),
     Scene("pattern_circles", scene_pattern_circles,
-          frozenset({"pattern_shader"})),
+          frozenset({"pattern_shader"}), exact=True),
     Scene("svg_simple", scene_svg_simple),
     Scene("svg_complex", scene_svg_complex,
           frozenset({"paths", "transforms", "gradients", "opacity"})),
@@ -588,14 +601,36 @@ def generate_goldens(golden_dir: str = GOLDEN_DIR) -> List[str]:
     return paths
 
 
+def _differing_pixels(golden_png: str, test_png: str) -> int:
+    """Count pixels whose RGBA differs AT ALL between two PNGs (a size
+    mismatch counts every pixel of the larger image)."""
+    from PIL import Image, ImageChops
+    with Image.open(golden_png) as a, Image.open(test_png) as b:
+        a, b = a.convert("RGBA"), b.convert("RGBA")
+        if a.size != b.size:
+            return max(a.size[0] * a.size[1], b.size[0] * b.size[1])
+        diff = ImageChops.difference(a, b)
+        # a pixel differs when ANY channel differs: max over the bands
+        bands = diff.split()
+        m = bands[0]
+        for band in bands[1:]:
+            m = ImageChops.lighter(m, band)
+        return a.size[0] * a.size[1] - m.histogram()[0]
+
+
 def verify_backend(canvas_factory: Callable[[], Canvas],
                    capabilities: set = CAP_FULL,
                    golden_dir: str = GOLDEN_DIR,
                    out_dir: str | None = None,
-                   near_match_gate: float = 99.9) -> Dict[str, dict]:
+                   near_match_gate: float = 99.9,
+                   scenes: Optional[List[Scene]] = None) -> Dict[str, dict]:
     """Render every scene through *canvas_factory* and pixel-diff against
     goldens.  Returns {scene: {status, stats}}.  A backend that cannot
     save_png must expose read-back another way (CYD uses its capture path).
+
+    A scene flagged ``exact`` passes only when the render is pixel-identical
+    to its golden (``differing_pixels == 0``); every other scene passes at
+    ``near_match_pct >= near_match_gate``.  *scenes* defaults to SCENES.
     """
     sys.path.insert(0, os.path.join(os.path.dirname(__file__),
                                     os.pardir, os.pardir, "scripts"))
@@ -609,9 +644,10 @@ def verify_backend(canvas_factory: Callable[[], Canvas],
 
     import tempfile
     out_dir = out_dir or tempfile.mkdtemp(prefix="cxc_conformance_")
+    os.makedirs(out_dir, exist_ok=True)
     results: Dict[str, dict] = {}
 
-    for scene in SCENES:
+    for scene in (SCENES if scenes is None else scenes):
         missing = scene.requires - capabilities
         if missing:
             results[scene.name] = {"status": "SKIP",
@@ -627,22 +663,31 @@ def verify_backend(canvas_factory: Callable[[], Canvas],
         c.save_png(test_png)
         scene_out = os.path.join(out_dir, scene.name)
         stats = pixel_equivalency(golden, test_png, output_dir=scene_out)
-        status = "PASS" if stats["near_match_pct"] >= near_match_gate else "FAIL"
-        results[scene.name] = {"status": status,
+        differing = _differing_pixels(golden, test_png)
+        if scene.exact:
+            ok = differing == 0
+        else:
+            ok = stats["near_match_pct"] >= near_match_gate
+        results[scene.name] = {"status": "PASS" if ok else "FAIL",
+                               "exact": scene.exact,
+                               "differing_pixels": differing,
                                "near_match_pct": stats["near_match_pct"],
                                "max_delta": stats["max_delta"],
                                "artifacts": scene_out}
     return results
 
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--generate", action="store_true",
                     help="(re)generate golden images from the Skia reference")
     ap.add_argument("--verify", action="store_true",
                     help="verify the Skia raster backend against goldens")
     ap.add_argument("--out-dir", default=None)
-    args = ap.parse_args()
+    ap.add_argument("--golden-dir", default=GOLDEN_DIR,
+                    help="golden directory to verify against (default: the "
+                         "packaged conformance_golden/)")
+    args = ap.parse_args(argv)
 
     if args.generate:
         for p in generate_goldens():
@@ -651,12 +696,15 @@ def main() -> int:
 
     # default / --verify: self-check the reference backend
     from .skia_backend import SkiaCanvas
-    results = verify_backend(SkiaCanvas, CAP_FULL, out_dir=args.out_dir)
+    results = verify_backend(SkiaCanvas, CAP_FULL, golden_dir=args.golden_dir,
+                             out_dir=args.out_dir)
     failed = 0
     for name, r in results.items():
         line = f"  {name:16s} {r['status']}"
         if "near_match_pct" in r:
             line += f"  near-match={r['near_match_pct']:.2f}%  max_delta={r['max_delta']}"
+            if r.get("exact"):
+                line += f"  exact: differing_pixels={r['differing_pixels']}"
         if r["status"] == "FAIL":
             failed += 1
         print(line)

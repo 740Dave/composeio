@@ -278,6 +278,16 @@ class EngineContext:
     def unregister_clocked(self, widget: Any) -> None:
         self._app.unregister_clocked(widget)
 
+    def register_heartbeat(self, widget: Any) -> None:
+        """Register a widget for the bus heartbeat cadence ([CXC-ERR-REGISTER]
+        "fold into the existing 5-second heartbeat cadence rather than adding
+        a new timer"): its on_heartbeat(now) runs on every beat this bus
+        publishes for itself.  Unregister on unmount."""
+        self._app.register_heartbeat(widget)
+
+    def unregister_heartbeat(self, widget: Any) -> None:
+        self._app.unregister_heartbeat(widget)
+
     def publish(self, namespace: str, value: Any, source: str = "widget") -> None:
         self._app.publish(namespace, value, source=source)
 
@@ -411,6 +421,12 @@ class RenderApp:
         # Clock-ticked widgets ([SPEC:CXC-LOTTIE]): receive the same clock
         # as behaviors each frame (deterministic under render_frame_at).
         self._clocked: List[Any] = []
+        # Heartbeat-cadence widgets ([CXC-ERR-REGISTER]): their
+        # on_heartbeat(now) runs on every beat THIS bus publishes on
+        # `_bus/heartbeat` (the liveness plugin's declared 5 s cadence), so a
+        # periodic publication rides the existing beat instead of a new timer.
+        self._heartbeat_widgets: List[Any] = []
+        self._heartbeat_tap_installed = False
         # [CXC-PRIM-STALE] staleness poll: widget -> the namespaces feeding it.
         # Rebuilt lazily when the wiring watermark moves (hot-add / launch
         # mount), so a widget added at runtime is judged like a scene one.
@@ -1139,6 +1155,51 @@ class RenderApp:
     def unregister_clocked(self, widget: Any) -> None:
         self._clocked = [w for w in self._clocked if w is not widget]
 
+    # -- heartbeat-cadence widgets ([CXC-ERR-REGISTER]) -------------------------
+
+    def register_heartbeat(self, widget: Any) -> None:
+        """Idempotent registration for on_heartbeat(now) on this bus's own
+        `_bus/heartbeat` beat.  The tap is a bus monitor installed once; it
+        adds no timer -- the cadence is the liveness plugin's."""
+        if all(widget is not w for w in self._heartbeat_widgets):
+            self._heartbeat_widgets.append(widget)
+        if not self._heartbeat_tap_installed:
+            self.bus.on_message(self._on_bus_heartbeat)
+            self._heartbeat_tap_installed = True
+
+    def unregister_heartbeat(self, widget: Any) -> None:
+        self._heartbeat_widgets = [w for w in self._heartbeat_widgets
+                                   if w is not widget]
+
+    def _remove_heartbeat_tap(self) -> None:
+        if self._heartbeat_tap_installed:
+            self.bus.off_message(self._on_bus_heartbeat)
+            self._heartbeat_tap_installed = False
+        self._heartbeat_widgets = []
+
+    def _on_bus_heartbeat(self, msg: Any) -> None:
+        """Bus monitor: fan THIS bus's own beat out to heartbeat widgets.
+
+        Only the bus's own beat counts (source == bus_id): a proxy beat
+        (`beat_for`) or a peer's beat arriving over a transport is another
+        node's liveness, and must not multiply this node's publications.
+        Runs on whatever thread published the beat (the shared BusClock
+        thread in a live run); a widget's handler only publishes."""
+        if msg.namespace != "_bus/heartbeat":
+            return
+        from composeio.transport import MessageType
+        if msg.type != MessageType.HEARTBEAT:
+            return
+        if msg.source != getattr(self.bus, "bus_id", None):
+            return
+        now = time.monotonic()
+        for w in list(self._heartbeat_widgets):
+            try:
+                w.on_heartbeat(now)
+            except Exception:                        # noqa: BLE001
+                logger.exception("on_heartbeat failed for %s",
+                                 getattr(w, "widget_id", w))
+
     def _tick_clocked(self, now: float) -> bool:
         """Tick every clocked widget at clock *now*.  Returns True while
         any still needs frames (keeps the composition dirty).
@@ -1482,6 +1543,7 @@ class RenderApp:
         except Exception:
             logger.exception("final geometry write failed")
         self.comp.root.on_unmount()
+        self._remove_heartbeat_tap()
         if self._owns_bus:
             self.bus.stop()
         if self.windowed and self.canvas is not None:
