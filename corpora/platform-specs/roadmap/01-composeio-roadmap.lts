@@ -84,3 +84,23 @@ generated-by: factlattice lts_add_node (create=true)
 - paused: re-scope with FactLattice in progress
 - attribution: agent (composeux-architect)
 - decided-in-session: 2026-11-30
+
+## Held queue send failures: the MQTT transport keeps wire order and drops one message that can never be sent, counted and logged, instead of blocking the rest [CIO-0007]
+
+- part-of: [CIO-ROADMAP]
+- stage: concept
+- stage-source: set by composeux-architect, 2026-12-02: a change order is not an evidence stage, and no stage rule maps a not-yet-landed item to a later one
+- workspace: composeio
+- project-name: composeio
+- functional-summary: When a send from the MQTT transport's held queue fails, messages still reach the broker in the order they were sent, a failure that may pass is retried a bounded number of times while the link is up, and one message that can never be sent is dropped, counted and logged without stopping the others.
+- goal: bring the landed spec of the held queue up to defined behaviour for a failed send: R1 order (a new send joins the back of a non-empty queue, link up or down), R2 retry while the link is up without waiting for a reconnect, R3 a permanent failure is dropped, counted and logged once, R4 a transient failure is retried to a limit, R5 the existing cap, do-not-hold, counters and one-warning-per-outage unchanged, R6 the locking rule. It changes no scope or intent of the hold feature (held, flushed in order on connect, never silently lost). Found by the QA review of PR 55 (findings P2-1 and P2-2).
+- change-order-of: intelligence-console:CXC-SOB-PRE-START-HOLD
+- change-kind: unclassified
+- spec-file: 64-console-sources-on-the-bus.lts
+- spec-origin: self-identified
+- approved-by: composeux-architect
+- defect-ref: DEFECT-MQTT-TRANSPORT-SENDS-OUT-OF-638ADC
+- defect-ref: DEFECT-MQTT-TRANSPORT-ONE-UNSERIALISABLE-MESSAGE-C1FFD1
+- spec-nodes: new, in spec 64 beside the node they extend: CXC-SOB-HELD-QUEUE-SEND-FAILURES (parent), CXC-SOB-HQ-R1-ORDER, CXC-SOB-HQ-R1B-REPLAY, CXC-SOB-HQ-R2-RETRY, CXC-SOB-HQ-R3-PERMANENT, CXC-SOB-HQ-R4-TRANSIENT, CXC-SOB-HQ-R5-UNCHANGED, CXC-SOB-HQ-R6-THREADS (requirements); CXC-SOB-IF-SEND-ERROR-MODEL, CXC-SOB-IF-QUEUE-HEALTH-COUNTERS, CXC-SOB-IF-RETRY-POLICY, CXC-SOB-IF-QUEUE-LOCKING (backbone interfaces); CXC-SOB-TEST-HELD-QUEUE-SEND-FAILURES (tests). Changed: CXC-SOB-PRE-START-HOLD (a pointer line and changed-by)
+- status: spec applied on branch spec/co-held-queue-failures, not yet landed on main.
+- open-question: whether a publish that reports failure by RETURN CODE (paho returns a non-zero code for a full client queue or no connection, without raising) is a send failure; today it is ignored. Recommendation: out of this change order (it widens the design); file it as its own defect.
