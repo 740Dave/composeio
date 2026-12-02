@@ -17,6 +17,9 @@
 #      and of the disclosure guard run in the leakcheck job (tools/queue_leakcheck.py), and `merge-queue/tested` is
 #      success only if they pass, the suite passes, and the PR title and body re-read just before posting are the
 #      text the leakcheck job scanned last.
+#   4. The `render` job runs python/tests/render and `conformance --verify` on a hosted runner, PR head, read-only token. Its
+#      gating leg is the ARM runner because the one ratified Linux platform golden is linux-aarch64; the x86_64 leg is advisory
+#      (a new platform key) and only uploads what it saw. `tested` is failure unless `render` succeeded.
 #
 # RUNNER PRECONDITIONS (docs/leakcheck/RUNNER.md): the runner is registered only after tools/runner_preconditions.py passes
 # (interaction limit collaborators_only, fork-PR workflow approval for all outside contributors). Reading those settings
@@ -103,6 +106,77 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet ./python/composebus pytest
           cd python/composebus && "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests
 
+  render:
+    name: render
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    # The exact pattern goldens are per-platform ([conformance.py] platform_key: os, machine, skia-python version). The one
+    # ratified Linux key is linux-aarch64 + skia-python 144.0.post2, so the ARM runner is the leg that gates. The x86_64 leg is
+    # ADVISORY: a new platform key, no golden of its own, so the verifier compares it with the default (macOS) goldens and its
+    # exact pattern scenes may differ. It never fails the job (continue-on-error), but it uploads what it saw.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            advisory: false
+          - runner: ubuntu-latest
+            advisory: true
+    continue-on-error: ${{ matrix.advisory }}
+    env:
+      COMPOSEIO_OVERLAY_ENV: none
+      SDL_VIDEODRIVER: dummy
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.head }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: install composebus, composeio (editable, from this checkout) and the render dependencies
+        # skia-python is pinned EXACTLY: the platform key carries its version, and `>=` in the extra would let a new wheel
+        # change every render. pillow is not in any extra but the conformance verifier needs it; pysdl2-dll carries the SDL2
+        # binaries the dummy video driver loads.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet ./python/composebus
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -e "./python[render,mqtt,terminal,ws,uart,mcp,dev]" \
+            "skia-python==144.0.post2" pillow pysdl2-dll
+          "$RUNNER_TEMP/venv/bin/python" -c "import skia, platform; print('skia-python', skia.__version__, platform.system(), platform.machine())"
+      - name: render test suite (python/tests/render)
+        working-directory: python
+        run: |
+          mkdir -p "$RUNNER_TEMP/render-out"
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/render --basetemp="$RUNNER_TEMP/render-out/pytest" \
+            --junitxml="$RUNNER_TEMP/render-out/render-junit.xml" 2>&1 | tee "$RUNNER_TEMP/render-out/render-suite.txt"; exit "${PIPESTATUS[0]}"
+        shell: bash
+      - name: conformance --verify (every scene; exact pattern goldens stay exact)
+        # Runs even when the suite failed, so one red run shows both results.
+        if: ${{ !cancelled() }}
+        working-directory: python
+        run: |
+          mkdir -p "$RUNNER_TEMP/render-out"
+          "$RUNNER_TEMP/venv/bin/python" -m composeio.render.conformance --verify --out-dir "$RUNNER_TEMP/render-out/conformance" 2>&1 | tee "$RUNNER_TEMP/render-out/conformance-verify.txt"; exit "${PIPESTATUS[0]}"
+        shell: bash
+      - name: the gating leg must have used the platform golden (a silent fall-back to the default goldens is red)
+        if: ${{ !cancelled() && !matrix.advisory }}
+        run: |
+          grep -q '^# platform key: linux-aarch64-skia-python-144.0.post2$' "$RUNNER_TEMP/render-out/conformance-verify.txt" \
+            || { echo "render: the runner's platform key is not the ratified linux-aarch64-skia-python-144.0.post2"; exit 1; }
+          grep -q 'pattern_translucent_xform .*golden=platform/linux-aarch64-skia-python-144.0.post2' "$RUNNER_TEMP/render-out/conformance-verify.txt" \
+            || { echo "render: the ratified platform golden was not the one compared"; exit 1; }
+      - name: upload the results and the diff images (the failing scenes' variance maps and side-by-sides)
+        if: ${{ failure() || matrix.advisory }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: render-${{ matrix.runner }}
+          path: ${{ runner.temp }}/render-out
+          retention-days: 14
+          if-no-files-found: warn
+
   leakcheck:
     name: leakcheck
     needs: plan
@@ -143,7 +217,7 @@ jobs:
 
   tested:
     name: tested
-    needs: [plan, suite, leakcheck]
+    needs: [plan, suite, render, leakcheck]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -188,11 +262,12 @@ jobs:
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ needs.plan.outputs.head }}
           SUITE: ${{ needs.suite.result }}
+          RENDER: ${{ needs.render.result }}
           LEAK: ${{ needs.leakcheck.result }}
           TEXT_SAME: ${{ steps.text.outputs.same }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$SUITE" = success ] && [ "$LEAK" = success ] && [ "$TEXT_SAME" = true ]; then state=success; else state=failure; fi
+          if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$LEAK" = success ] && [ "$TEXT_SAME" = true ]; then state=success; else state=failure; fi
           case "$TEXT_SAME" in
             true) text="unchanged" ;;
             false) text="changed after the scan" ;;
@@ -201,5 +276,5 @@ jobs:
             *) text="no answer" ;;
           esac
           gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f state="$state" -f context=merge-queue/tested \
-            -f description="suite: $SUITE; leakcheck (main's checks): $LEAK; PR text: $text" -f target_url="$RUN_URL"
+            -f description="suite: $SUITE; render: $RENDER; leakcheck (main's checks): $LEAK; PR text: $text" -f target_url="$RUN_URL"
           test "$state" = success
