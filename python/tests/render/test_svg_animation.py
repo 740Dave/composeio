@@ -187,17 +187,29 @@ _DOTS = ('<defs><pattern id="p" patternUnits="userSpaceOnUse" width="10" '
 
 
 def test_c9_circle_pattern_fills_rect_with_100_circles_at_tile_centres():
-    ops = _ops(_doc(_DOTS.format(extra="")))
-    centres = []
-    tx = ty = 0.0
-    for op, args in ops:
-        if op == "translate" and args != (0.0, 0.0):
-            tx, ty = args
-        if op == "fill_circle":
-            centres.append((tx + args[0], ty + args[1]))
-    assert len(centres) == 100
-    assert sorted(centres) == sorted((i * 10 + 5.0, j * 10 + 5.0)
-                                     for i in range(10) for j in range(10))
+    doc = _doc(_DOTS.format(extra=""))
+    ops = _ops(doc)
+    # ONE shader paint: the tile is recorded once, never replayed per cell
+    names = [op for op, _ in ops]
+    assert names.count("begin_pattern") == 1
+    assert names.count("set_pattern_shader") == 1
+    assert names.count("fill_circle") == 1
+    _, a = _render(doc)
+    for i in range(10):
+        for j in range(10):
+            assert _px(a, i * 10 + 5, j * 10 + 5) == (255, 255, 0)
+            assert _px(a, i * 10, j * 10) == (0, 0, 0)
+
+
+def test_c9_lowering_is_save_begin_end_shader_fill_restore():
+    ops = [op for op, _ in _ops(_doc(_DOTS.format(extra="")))]
+    i = ops.index("begin_pattern")
+    j = ops.index("end_pattern")
+    k = ops.index("set_pattern_shader")
+    assert ops[i - 1] == "save" and i < j < k
+    assert ops[k + 1] == "fill_path" and ops[k + 2] == "restore"
+    # no per-cell clip: the only clip_rect is render_svg's viewport clip
+    assert "clip_path" not in ops and "clip_rect" not in ops[i:]
 
 
 def test_c9_pattern_transform_rotated_still_covers_whole_rect():
@@ -206,9 +218,24 @@ def test_c9_pattern_transform_rotated_still_covers_whole_rect():
                '<rect width="10" height="10" fill="#fff"/></pattern></defs>'
                '<rect width="100" height="100" fill="url(#p)"/>')
     _, a = _render(doc)
-    # every pixel is painted (tile seams may be partial, never empty)
-    assert (a[..., :3].max(axis=2) > 0).all()
-    assert any(op == "rotate" for op, _ in _ops(doc))
+    assert (a[..., :3] == 255).all()                  # no seam, no gap
+    shader = next(args for op, args in _ops(doc)
+                  if op == "set_pattern_shader")
+    co, si = math.cos(math.radians(30)), math.sin(math.radians(30))
+    assert shader[3] == pytest.approx([co, si, -si, co, 0.0, 0.0])
+
+
+def test_c18_opaque_tile_rotate_30_scale_1_37_has_zero_seam_pixels():
+    """[CXC-SVG-PATTERN] test, no seam tolerance."""
+    doc = _doc('<defs><pattern id="p" patternUnits="userSpaceOnUse" '
+               'width="10" height="10" '
+               'patternTransform="rotate(30) scale(1.37)">'
+               '<rect width="10" height="10" fill="#ffa726"/></pattern></defs>'
+               '<rect x="10" y="10" width="80" height="80" fill="url(#p)"/>')
+    _, a = _render(doc)
+    inner = a[11:89, 11:89, :3].astype(int)
+    seams = (np.abs(inner - np.array((0xFF, 0xA7, 0x26))).max(axis=2) != 0)
+    assert int(seams.sum()) == 0
 
 
 def test_c9_zero_width_pattern_paints_nothing_and_warns_once(caplog):
@@ -220,11 +247,12 @@ def test_c9_zero_width_pattern_paints_nothing_and_warns_once(caplog):
     assert sum("width/height" in r.getMessage() for r in caplog.records) == 1
 
 
-def test_c9_tile_cap_paints_nothing():
+def test_c9_front_end_imposes_no_cell_cap():
     doc = _doc(_DOTS.format(extra="").replace('width="10" height="10"',
                                               'width="1" height="1"'))
-    ops = _ops(doc)
-    assert not any(op == "fill_circle" for op, _ in ops)
+    ops = [op for op, _ in _ops(doc)]
+    assert ops.count("set_pattern_shader") == 1
+    assert ops.count("fill_circle") == 1
 
 
 def test_c9_missing_paint_url_uses_fallback_colour():
@@ -239,7 +267,8 @@ def test_c9_skew_pattern_transform_is_identity_with_warning(caplog):
     doc = _doc(_DOTS.format(extra=' patternTransform="skewX(20)"'))
     with caplog.at_level(logging.WARNING, logger="composeio.render.svg"):
         ops = _ops(doc)
-    assert sum(op == "fill_circle" for op, _ in ops) == 100
+    shader = next(args for op, args in ops if op == "set_pattern_shader")
+    assert list(shader[3]) == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
     assert any("skewX" in r.getMessage() for r in caplog.records)
 
 
@@ -311,12 +340,112 @@ def test_c11_fill_discrete_holds_each_url():
     assert value_at(a, 1.0) == value_at(a, 1.99) == "url(#b)"
 
 
-def test_c11_fill_colour_values_drop_the_animation(caplog):
+def test_c16_fill_discrete_colour_values_hold_each_colour():
+    d = _anim('<animate attributeName="fill" values="red;blue" dur="2s" '
+              'repeatCount="indefinite"/>', target='<rect width="100" '
+              'height="100" fill="#0f0">')
+    assert len(d.animations) == 1 and d.smil_warnings == []
+    a = d.animations[0]
+    assert value_at(a, 0.0) == value_at(a, 0.99) == "red"
+    assert value_at(a, 1.0) == value_at(a, 1.99) == "blue"
+    _, p0 = _render(d, t=0.5)
+    _, p1 = _render(d, t=1.5)
+    assert _px(p0, 50, 50) == (255, 0, 0)
+    assert _px(p1, 50, 50) == (0, 0, 255)
+
+
+def test_c16_fill_mixed_colour_and_url_values():
+    d = _anim('<animate attributeName="fill" '
+              'values="#00ff00;url(#b);rgb(255,0,0)" dur="3s"/>',
+              target='<rect width="100" height="100" fill="#000">')
+    assert len(d.animations) == 1
+    _, a = _render(d, t=0.5)
+    _, b = _render(d, t=1.5)
+    _, c = _render(d, t=2.5)
+    assert _px(a, 50, 50) == (0, 255, 0)
+    assert _px(b, 50, 50) == (0, 0, 255)
+    assert _px(c, 50, 50) == (255, 0, 0)
+
+
+@pytest.mark.parametrize("mode", ["linear", "spline", "paced"])
+def test_c16_non_discrete_fill_is_dropped_with_one_warning(mode, caplog):
     with caplog.at_level(logging.WARNING, logger="composeio.render.svg"):
         d = _anim('<animate attributeName="fill" values="red;blue" '
-                  'dur="2s"/>')
+                  f'dur="2s" calcMode="{mode}"/>'
+                  '<animate attributeName="fill" values="red;blue" '
+                  f'dur="3s" calcMode="{mode}"/>',
+                  target='<rect width="100" height="100" fill="#0f0">')
     assert d.animations == []
     assert len(d.smil_warnings) == 1
+    assert sum("SMIL" in r.getMessage() for r in caplog.records) == 1
+    _, a = _render(d, t=1.5)
+    assert _px(a, 50, 50) == (0, 255, 0)             # the static fill
+
+
+@pytest.mark.parametrize("values", ["red;notacolour", "red;url(#nope)",
+                                    "url(#a);bogus(1)"])
+def test_c16_invalid_fill_value_drops_the_animation(values):
+    d = _anim(f'<animate attributeName="fill" values="{values}" dur="2s"/>')
+    assert d.animations == []
+    assert len(d.smil_warnings) == 1
+
+
+@pytest.mark.parametrize("mode", ["spline", "paced"])
+def test_c16_spline_and_paced_opacity_act_as_linear(mode):
+    d = _anim('<animate attributeName="opacity" values="0;1" dur="1s" '
+              f'calcMode="{mode}"/>')
+    assert [a.calc for a in d.animations] == ["linear"]
+    assert value_at(d.animations[0], 0.25) == 0.25
+
+
+def test_c16_discrete_opacity_is_accepted():
+    d = _anim('<animate attributeName="opacity" values="1;0" '
+              'calcMode="discrete" dur="2s"/>')
+    a = d.animations[0]
+    assert value_at(a, 0.5) == 1.0 and value_at(a, 1.5) == 0.0
+
+
+# ===========================================================================
+# C15 — ignored timing attributes ([CXC-SVG-SMIL-IGNORED-TIMING])
+# ===========================================================================
+
+def test_c15_end_is_ignored_with_exactly_one_warning(caplog):
+    with caplog.at_level(logging.WARNING, logger="composeio.render.svg"):
+        d = _anim('<animate attributeName="opacity" values="1;0" dur="2s" '
+                  'repeatCount="indefinite" end="5s"/>'
+                  '<animate attributeName="opacity" values="1;0" dur="2s" '
+                  'end="1s"/>')
+        for i in range(30):
+            _render(d, t=i * 0.25)
+    a = d.animations[0]
+    # linear 1 -> 0 over 2 s (the spec's example says 0.0 at t = 1; under
+    # linear interpolation that instant is 0.5: recorded as a spec-text item)
+    assert value_at(a, 0.0) == 1.0 and value_at(a, 1.0) == 0.5
+    assert value_at(a, 5.5) == 0.25 and value_at(a, 7.0) == 0.5
+    msgs = [r.getMessage() for r in caplog.records]
+    assert sum("'end'" in m for m in msgs) == 1
+    assert len(d.animations) == 2
+
+
+def test_c15_each_ignored_attribute_warns_once_per_name(caplog):
+    with caplog.at_level(logging.WARNING, logger="composeio.render.svg"):
+        d = _anim('<animate attributeName="opacity" values="1;0" dur="2s" '
+                  'end="5s" restart="never" min="1s" max="9s" '
+                  'repeatDur="3s"/>'
+                  '<animate attributeName="opacity" values="1;0" dur="2s" '
+                  'restart="never" min="1s"/>')
+    assert len(d.animations) == 2
+    msgs = [r.getMessage() for r in caplog.records]
+    for name in ("end", "restart", "min", "max", "repeatDur"):
+        assert sum(f"'{name}'" in m for m in msgs) == 1, name
+    # repeatDur ignored: repeatCount absent means 1 -> static after 2 s
+    assert value_at(d.animations[0], 2.5) is None
+
+
+def test_c15_event_begin_is_still_dropped():
+    d = _anim('<animate attributeName="opacity" values="1;0" dur="2s" '
+              'begin="click" end="5s"/>')
+    assert d.animations == []
 
 
 def test_c11_translate_and_additive_scale():
@@ -595,10 +724,173 @@ def test_c13_reduced_motion_swaps_to_calm_variant_or_freezes():
     assert ("set_fill_color", (255, 255, 255, 255)) in ops   # opacity 1
 
 
-def test_c13_unparseable_document_draws_nothing_and_warns_once(caplog):
+# ===========================================================================
+# C19 — document failure is never silent ([CXC-SVG-DOC-FAILURE])
+# ===========================================================================
+
+class _BusCtx(_Ctx):
+    """_Ctx plus a bus: records state publishes and event publishes."""
+
+    def __init__(self, files):
+        super().__init__(files)
+        self.states = []
+        self.events = []
+
+    def publish(self, namespace, value, source="widget"):
+        self.states.append((namespace, value))
+
+    def publish_event(self, namespace, event_type, data=None, source=""):
+        self.events.append((namespace, event_type, data))
+
+
+def _bus_mounted(src, files, **kw):
+    ctx = _BusCtx(files)
+    w = SvgWidget("logo", src=src, width=10, height=10, **kw)
+    w.on_mount(ctx)
+    return w, ctx
+
+
+def _skia_draw(w):
+    c = SkiaCanvas()
+    c.create_surface(10, 10)
+    w.draw(c, Rect(0, 0, 10, 10))
+    c.present()
+    return surface_to_array(c)
+
+
+def _err_events(ctx):
+    return [d for ns, _t, d in ctx.events if ns == "_error/logo/event"]
+
+
+def _register(ctx):
+    vals = [v for ns, v in ctx.states if ns == "_error/logo/register"]
+    return vals[-1] if vals else None
+
+
+def test_c19_missing_document_draws_nothing_warns_once_publishes_once(caplog):
     with caplog.at_level(logging.WARNING, logger="composeio.render.svg"):
-        w, ctx = _mounted("bad.svg", {"bad.svg": b"not svg"})
-        assert _draw(w).ops == []
-        assert _draw(w).ops == []
-    assert sum("bad.svg" in r.getMessage() for r in caplog.records) == 1
+        w, ctx = _bus_mounted("doc://logos/missing.svg", {})
+        for _ in range(60):
+            assert not _skia_draw(w).any()            # no pixels at all
+            w.on_clock_tick(0.1)
+    msgs = [r.getMessage() for r in caplog.records
+            if "missing.svg" in r.getMessage()]
+    assert len(msgs) == 1
+    ev = _err_events(ctx)
+    # NEGATIVE CONTROL: the channel is OBSERVED carrying an event here
+    assert len(ev) == 1
+    assert ev[0]["code"] == 0x60 and ev[0]["severity"] == "warning"
+    assert ev[0]["source"] == "doc://logos/missing.svg"
+    assert ev[0]["occurrence_count"] == 1 and "ts" in ev[0]
+    assert _register(ctx) == 1 << 5                   # resource class bit
     assert ctx.clocked == []
+
+
+def test_c19_malformed_document_is_config_invalid(caplog):
+    with caplog.at_level(logging.WARNING, logger="composeio.render.svg"):
+        w, ctx = _bus_mounted("bad.svg", {"bad.svg": b"<svg><rect</svg"})
+        for _ in range(10):
+            assert _draw(w).ops == []
+    assert sum("bad.svg" in r.getMessage() for r in caplog.records) == 1
+    ev = _err_events(ctx)
+    assert len(ev) == 1
+    assert ev[0]["code"] == 0x20 and ev[0]["severity"] == "critical"
+    assert _register(ctx) == 1 << 1                   # config class bit
+    assert ctx.clocked == []
+
+
+def test_c19_switch_to_a_valid_document_draws_and_clears_the_bit():
+    files = {"ok.svg": _STATIC}
+    w, ctx = _bus_mounted("gone.svg", files)
+    _draw(w)
+    assert _register(ctx) == 1 << 5
+    w.src = "ok.svg"
+    assert _skia_draw(w)[5, 5, 1] == 255              # green drawn
+    assert _register(ctx) == 0
+    assert len(_err_events(ctx)) == 1                 # no new event
+
+
+def test_c19_absent_src_is_not_a_failure(caplog):
+    with caplog.at_level(logging.WARNING, logger="composeio.render.svg"):
+        w, ctx = _bus_mounted("", {})
+        for _ in range(5):
+            assert _draw(w).ops == []
+    assert ctx.events == [] and _register(ctx) in (None, 0)
+    assert not caplog.records
+
+
+def test_c19_same_uri_new_error_warns_and_publishes_again(caplog):
+    files = {"x.svg": b"not svg", "y.svg": _STATIC}
+    with caplog.at_level(logging.WARNING, logger="composeio.render.svg"):
+        w, ctx = _bus_mounted("x.svg", files)
+        _draw(w)
+        del files["x.svg"]                            # now unfetchable
+        w.src = "y.svg"
+        w.src = "x.svg"
+        _draw(w)
+    codes = [e["code"] for e in _err_events(ctx)]
+    assert codes == [0x20, 0x60]
+    assert sum("x.svg" in r.getMessage() for r in caplog.records) == 2
+
+
+# ===========================================================================
+# C17 — radial gradientTransform and the single-stop gradient
+# ===========================================================================
+
+def _radial(gt, cx=50, cy=50, r=10):
+    return _doc('<defs><radialGradient id="g" gradientUnits="userSpaceOnUse" '
+                f'cx="{cx}" cy="{cy}" r="{r}" gradientTransform="{gt}">'
+                '<stop offset="0" stop-color="#000"/>'
+                '<stop offset="1" stop-color="#fff"/></radialGradient></defs>'
+                '<rect width="100" height="100" fill="url(#g)"/>')
+
+
+def _radial_call(doc):
+    return next(a for op, a in _ops(doc) if op == "set_radial_gradient")
+
+
+def test_c17_translate_moves_the_centre():
+    cx, cy, r, _ = _radial_call(_radial("translate(10 0)"))
+    assert (cx, cy, r) == pytest.approx((60.0, 50.0, 10.0))
+
+
+def test_c17_uniform_scale_doubles_the_radius():
+    cx, cy, r, _ = _radial_call(_radial("scale(2)", cx=20, cy=20))
+    assert (cx, cy, r) == pytest.approx((40.0, 40.0, 20.0))
+
+
+def test_c17_rotate_about_origin_moves_an_off_origin_centre_only():
+    cx, cy, r, _ = _radial_call(_radial("rotate(45)", cx=50, cy=0))
+    s = 50 / math.sqrt(2)
+    assert (cx, cy, r) == pytest.approx((s, s, 10.0))
+    cx, cy, r, _ = _radial_call(_radial("rotate(45)", cx=0, cy=0))
+    assert (cx, cy, r) == pytest.approx((0.0, 0.0, 10.0))
+
+
+@pytest.mark.parametrize("gt", ["scale(2 1)", "skewX(20)",
+                                "matrix(1 0 0.5 1 0 0)"])
+def test_c17_non_uniform_falls_back_to_no_transform_with_one_warning(
+        gt, caplog):
+    with caplog.at_level(logging.WARNING, logger="composeio.render.svg"):
+        with_t = _radial_call(_radial(gt, cx=30, cy=40))
+        _radial_call(_radial(gt, cx=30, cy=40))
+    assert with_t[:3] == pytest.approx((30.0, 40.0, 10.0))
+    assert sum("gradientTransform" in r.getMessage()
+               for r in caplog.records) == 1
+
+
+def test_c17_non_invertible_transform_paints_the_last_stop():
+    doc = _radial("scale(0)")
+    assert not any(op == "set_radial_gradient" for op, _ in _ops(doc))
+    _, a = _render(doc)
+    assert _px(a, 50, 50) == (255, 255, 255)
+
+
+def test_c17_single_stop_radial_paints_a_flat_colour():
+    doc = _doc('<defs><radialGradient id="g"><stop offset="0.3" '
+               'stop-color="#ff0000"/></radialGradient></defs>'
+               '<rect width="50" height="50" fill="url(#g)"/>')
+    assert not any(op in ("set_radial_gradient", "set_linear_gradient")
+                   for op, _ in _ops(doc))
+    _, a = _render(doc)
+    assert (a[:50, :50, :3] == np.array((255, 0, 0))).all()

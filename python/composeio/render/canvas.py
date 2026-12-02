@@ -179,6 +179,96 @@ def path_bounds(commands: List["PathCommand"]
     return (min(xs), min(ys), max(xs), max(ys))
 
 
+
+# ---------------------------------------------------------------------------
+# Pattern shader helpers ([CXC-R-DRAW-PATTERN-SHADER])
+# ---------------------------------------------------------------------------
+
+#: the degraded path paints nothing above this many cells per fill
+MAX_PATTERN_CELLS = 4096
+
+
+def pattern_size_ok(w: Any, h: Any) -> bool:
+    """``begin_pattern`` size check: both numbers, finite and > 0."""
+    try:
+        fw, fh = float(w), float(h)
+    except (TypeError, ValueError):
+        return False
+    return (fw > 0.0 and fh > 0.0 and fw != float("inf")
+            and fh != float("inf"))
+
+
+def pattern_matrix(matrix: Any) -> Optional[Tuple[float, ...]]:
+    """The six-number pattern matrix as floats, or None when a member is
+    non-numeric / non-finite or the matrix is not invertible."""
+    try:
+        m = tuple(float(v) for v in matrix)
+    except (TypeError, ValueError):
+        return None
+    if len(m) != 6 or any(v != v or v in (float("inf"), float("-inf"))
+                          for v in m):
+        return None
+    if m[0] * m[3] - m[1] * m[2] == 0.0:
+        return None
+    return m
+
+
+@dataclass
+class DegradedPattern:
+    """The handle the ABC's degraded ``end_pattern`` returns: the recorded
+    tile (contract calls in tile space) and its size."""
+    ops: List[Tuple[str, tuple]]
+    w: float
+    h: float
+
+
+def _circle_cmds(cx: float, cy: float, r: float) -> List["PathCommand"]:
+    k = 0.5522847498307936 * r
+    return [MoveTo(cx + r, cy),
+            CurveTo(cx + r, cy + k, cx + k, cy + r, cx, cy + r),
+            CurveTo(cx - k, cy + r, cx - r, cy + k, cx - r, cy),
+            CurveTo(cx - r, cy - k, cx - k, cy - r, cx, cy - r),
+            CurveTo(cx + k, cy - r, cx + r, cy - k, cx + r, cy),
+            Close()]
+
+
+def _sector_cmds(cx: float, cy: float, r: float, a0: float, a1: float
+                 ) -> List["PathCommand"]:
+    import math
+    n = max(2, int(abs(a1 - a0) / (math.pi / 32)) + 1)
+    out: List[PathCommand] = [MoveTo(cx, cy)]
+    for i in range(n + 1):
+        a = a0 + (a1 - a0) * i / n
+        out.append(LineTo(cx + r * math.cos(a), cy + r * math.sin(a)))
+    out.append(Close())
+    return out
+
+
+def _svd_ops(m: Tuple[float, ...]) -> List[Tuple[str, tuple]]:
+    """translate / rotate / scale / rotate calls equal to the affine *m*
+    (x' = a*x + c*y + e, y' = b*x + d*y + f): the contract has no matrix
+    call, and any 2x2 linear part is R(t1) * S(s1, s2) * R(t2)."""
+    import math
+    a, b, c, d, e, f = m
+    # linear part [[a, c], [b, d]]
+    E, F = (a + d) / 2.0, (a - d) / 2.0
+    G, H = (b - c) / 2.0, (b + c) / 2.0
+    q, r = math.hypot(E, G), math.hypot(F, H)
+    s1, s2 = q + r, q - r
+    a1, a2 = math.atan2(H, F), math.atan2(G, E)
+    t1, t2 = (a2 + a1) / 2.0, (a2 - a1) / 2.0
+    ops: List[Tuple[str, tuple]] = []
+    if e or f:
+        ops.append(("translate", (e, f)))
+    if t1:
+        ops.append(("rotate", (t1,)))
+    if s1 != 1.0 or s2 != 1.0:
+        ops.append(("scale", (s1, s2)))
+    if t2:
+        ops.append(("rotate", (t2,)))
+    return ops
+
+
 # ---------------------------------------------------------------------------
 # Abstract drawing canvas
 # ---------------------------------------------------------------------------
@@ -368,6 +458,236 @@ class Canvas(ABC):
             self.clip_rect(0.0, 0.0, 0.0, 0.0)          # empty clip
             return
         self.clip_rect(x0, y0, x1 - x0, y1 - y0)
+
+
+    # -- Pattern shader ([CXC-R-DRAW-PATTERN-SHADER]) -------------------------
+    #
+    # These concrete bodies are the DECLARED DEGRADATION
+    # ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]) for a backend that has not
+    # implemented the primitive.  Recording is done by shadowing the
+    # instance's contract methods with a RecordingCanvas's for the span
+    # begin_pattern .. end_pattern; the pattern paint is done by shadowing
+    # the fill calls with a per-cell replay (each cell inside save, the
+    # matrix as translate/rotate/scale, clip_rect on the cell, restore),
+    # capped at MAX_PATTERN_CELLS cells per fill.  Hairline seams at cell
+    # edges are the known cost.  The Skia backend overrides all three.
+
+    _PATTERN_REC_NAMES = (
+        "fill_rect", "stroke_rect", "fill_round_rect", "stroke_round_rect",
+        "fill_circle", "stroke_circle", "fill_arc", "stroke_arc",
+        "draw_line", "draw_path", "fill_path", "set_fill_color",
+        "set_stroke_color", "set_stroke_width", "set_linear_gradient",
+        "set_radial_gradient", "set_shadow", "clear_shadow", "set_opacity",
+        "save", "restore", "save_layer", "translate", "rotate", "scale",
+        "clip_rect", "clip_round_rect", "clip_path", "draw_text",
+        "draw_image", "set_pattern_shader")
+    _PATTERN_FILL_NAMES = ("fill_path", "fill_rect", "fill_round_rect",
+                           "fill_circle", "fill_arc")
+    _PATTERN_RESET_NAMES = ("set_fill_color", "set_linear_gradient",
+                            "set_radial_gradient")
+
+    def begin_pattern(self, w: float, h: float) -> None:
+        """Start recording the calls that follow into ONE pattern tile of
+        w x h units, tile origin (0, 0) at the top left
+        ([CXC-R-DRAW-PATTERN-SHADER]).  Recorded calls are not drawn.
+        ``w`` or ``h`` <= 0 / non-numeric records nothing and the matching
+        ``end_pattern()`` returns None (warn once).  A ``begin_pattern``
+        while another is recording is ignored with its ``end_pattern``
+        (warn once)."""
+        d = self.__dict__
+        st = d.get("_cxc_pat_rec")
+        if st is not None:
+            warn_once("pattern-nested",
+                      "nested begin_pattern ignored (and its end_pattern)")
+            st["depth"] += 1
+            return
+        ok = pattern_size_ok(w, h)
+        if not ok:
+            warn_once("pattern-size",
+                      f"begin_pattern({w!r}, {h!r}): size <= 0 or "
+                      "non-numeric; records nothing, fills paint nothing")
+        from .record import RecordingCanvas
+        rec = RecordingCanvas()
+        saved = {n: d[n] for n in self._PATTERN_REC_NAMES + ("present",)
+                 if n in d}
+        for n in self._PATTERN_REC_NAMES:
+            d[n] = getattr(rec, n)
+        cls_present = type(self).present
+
+        def present_closing() -> None:
+            warn_once("pattern-open-at-present",
+                      "pattern recording left open at present(); closed "
+                      "by the backend")
+            Canvas._pattern_close(self)
+            self.present()
+        d["present"] = present_closing
+        d["_cxc_pat_rec"] = {"rec": rec, "w": w, "h": h, "ok": ok,
+                             "depth": 0, "saved": saved,
+                             "present": cls_present}
+
+    def _pattern_close(self) -> Optional[Any]:
+        d = self.__dict__
+        st = d.pop("_cxc_pat_rec")
+        for n in self._PATTERN_REC_NAMES + ("present",):
+            d.pop(n, None)
+        d.update(st["saved"])
+        if not st["ok"]:
+            return None
+        return DegradedPattern(list(st["rec"].ops), float(st["w"]),
+                               float(st["h"]))
+
+    def end_pattern(self) -> Optional[Any]:
+        """Stop recording and return the pattern handle (None for a null
+        handle).  Without a matching ``begin_pattern``: None, warn once."""
+        st = self.__dict__.get("_cxc_pat_rec")
+        if st is None:
+            warn_once("pattern-end-without-begin",
+                      "end_pattern without begin_pattern: null handle")
+            return None
+        if st["depth"] > 0:
+            st["depth"] -= 1
+            return None
+        return Canvas._pattern_close(self)
+
+    def set_pattern_shader(self, pattern: Any, x: float, y: float,
+                           matrix: Any) -> None:
+        """Make *pattern* the current fill paint, as ``set_linear_gradient``
+        does: style state, popped by ``restore()``.  Cell (i, j) has its
+        origin at pattern-space (x + i*w, y + j*h); *matrix* is the six
+        numbers [a, b, c, d, e, f] of SVG ``matrix()`` mapping pattern space
+        to the user space current at the fill.  A null handle or a
+        non-invertible / non-numeric matrix: fills paint nothing (warn
+        once).  Fills only; strokes keep the stroke colour."""
+        warn_degraded("pattern_shader",
+                      "pattern shader degraded to one tile replay per cell "
+                      "(hairline seams at cell edges)")
+        d = self.__dict__
+        if "_cxc_pat_paint" not in d:
+            d["_cxc_pat_stack"] = []
+            self._pattern_install()
+        m = pattern_matrix(matrix)
+        if m is None:
+            warn_once("pattern-matrix",
+                      "set_pattern_shader matrix is not invertible or not "
+                      "numeric: fills paint nothing")
+        d["_cxc_pat_paint"] = (pattern, x, y, m)
+
+    def _pattern_install(self) -> None:
+        d = self.__dict__
+        cls = type(self)
+        for n in self._PATTERN_FILL_NAMES:
+            d[n] = (lambda name: lambda *a: Canvas._pattern_fill(
+                self, name, a))(n)
+        for n in self._PATTERN_RESET_NAMES:
+            def reset(*a, _n=n):
+                d["_cxc_pat_paint"] = None
+                getattr(cls, _n)(self, *a)
+            d[n] = reset
+
+        def save_w(*a, _n="save"):
+            d["_cxc_pat_stack"].append(d["_cxc_pat_paint"])
+            getattr(cls, _n)(self, *a)
+
+        def save_layer_w(*a):
+            d["_cxc_pat_stack"].append(d["_cxc_pat_paint"])
+            cls.save_layer(self, *a)
+
+        def restore_w():
+            stack = d["_cxc_pat_stack"]
+            d["_cxc_pat_paint"] = stack.pop() if stack else None
+            cls.restore(self)
+            if not stack and d["_cxc_pat_paint"] is None:
+                Canvas._pattern_uninstall(self)
+        d["save"] = save_w
+        d["save_layer"] = save_layer_w
+        d["restore"] = restore_w
+        d["_cxc_pat_paint"] = None
+
+    def _pattern_uninstall(self) -> None:
+        d = self.__dict__
+        for n in (self._PATTERN_FILL_NAMES + self._PATTERN_RESET_NAMES
+                  + ("save", "save_layer", "restore", "_cxc_pat_paint",
+                     "_cxc_pat_stack")):
+            d.pop(n, None)
+
+    def _pattern_fill(self, name: str, args: tuple) -> None:
+        """A fill under a degraded pattern paint: the tile replayed once
+        per cell covering the shape, clipped to the shape and the cell."""
+        import math
+        d = self.__dict__
+        paint = d.get("_cxc_pat_paint")
+        cls = type(self)
+        if paint is None:                       # paint was reset: plain fill
+            getattr(cls, name)(self, *args)
+            return
+        pattern, x, y, m = paint
+        if not isinstance(pattern, DegradedPattern) or m is None:
+            return                              # null handle / bad matrix
+        if name == "fill_path":
+            cmds = list(args[0])
+            rule = args[1] if len(args) > 1 else FILL_NONZERO
+        elif name == "fill_rect":
+            rx, ry, rw, rh = args
+            cmds = [MoveTo(rx, ry), LineTo(rx + rw, ry),
+                    LineTo(rx + rw, ry + rh), LineTo(rx, ry + rh), Close()]
+            rule = FILL_NONZERO
+        elif name == "fill_round_rect":
+            rx, ry, rw, rh, _rad = args
+            cmds = [MoveTo(rx, ry), LineTo(rx + rw, ry),
+                    LineTo(rx + rw, ry + rh), LineTo(rx, ry + rh), Close()]
+            rule = FILL_NONZERO
+        elif name == "fill_circle":
+            cmds = _circle_cmds(*args)
+            rule = FILL_NONZERO
+        else:
+            cmds = _sector_cmds(*args)
+            rule = FILL_NONZERO
+        if not cmds:
+            return
+        x0, y0, x1, y1 = path_bounds(cmds)
+        a, b, c, dd, e, f = m
+        det = a * dd - b * c
+        inv = (dd / det, -b / det, -c / det, a / det,
+               (c * f - dd * e) / det, (b * e - a * f) / det)
+        us, vs = [], []
+        for px, py in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+            us.append(inv[0] * px + inv[2] * py + inv[4])
+            vs.append(inv[1] * px + inv[3] * py + inv[5])
+        w, h = pattern.w, pattern.h
+        i0 = math.floor((min(us) - x) / w)
+        i1 = max(i0, math.ceil((max(us) - x) / w) - 1)
+        j0 = math.floor((min(vs) - y) / h)
+        j1 = max(j0, math.ceil((max(vs) - y) / h) - 1)
+        if (i1 - i0 + 1) * (j1 - j0 + 1) > MAX_PATTERN_CELLS:
+            warn_once("pattern-cell-cap",
+                      f"degraded pattern fill needs more than "
+                      f"{MAX_PATTERN_CELLS} cells: paints nothing")
+            return
+        # replay against the class methods (the shadows stay parked)
+        parked = {n: d.pop(n) for n in list(self._PATTERN_FILL_NAMES
+                                            + self._PATTERN_RESET_NAMES
+                                            + ("save", "save_layer",
+                                               "restore")) if n in d}
+        mops = _svd_ops(m)
+        try:
+            self.save()
+            if name == "fill_round_rect":
+                self.clip_round_rect(*args)
+            else:
+                self.clip_path(cmds, rule)
+            for j in range(j0, j1 + 1):
+                for i in range(i0, i1 + 1):
+                    self.save()
+                    for op, oa in mops:
+                        getattr(self, op)(*oa)
+                    self.translate(x + i * w, y + j * h)
+                    self.clip_rect(0.0, 0.0, w, h)
+                    for op, oa in pattern.ops:
+                        getattr(self, op)(*oa)
+                    self.restore()
+            self.restore()
+        finally:
+            d.update(parked)
 
     # -- Text ---------------------------------------------------------------
 

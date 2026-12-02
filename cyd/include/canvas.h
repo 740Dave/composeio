@@ -241,6 +241,28 @@ public:
         if (alpha < 1.0f) set_opacity(base * alpha);
     }
 
+    /* -- Pattern shader ([CXC-R-DRAW-PATTERN-SHADER]) ------------------
+     * Python ABC parity: begin_pattern(w, h) records the following calls
+     * into one w x h tile; end_pattern() returns a handle;
+     * set_pattern_shader(handle, x, y, m[6]) makes it the fill paint
+     * (m = SVG matrix(a b c d e f) order, pattern space -> user space).
+     * The embedded tiers carry NO display-list recorder, so the DEFAULT
+     * here is a null pattern: begin_pattern warns once and records
+     * nothing, end_pattern returns nullptr, and set_pattern_shader is a
+     * no-op (fills keep the current colour).  NOT the per-cell replay
+     * degradation the spec states (that needs a recorder): a known gap
+     * of these tiers, and no CYD front-end emits a pattern today. */
+    virtual void begin_pattern(float w, float h) {
+        static bool warned = false;
+        (void)w; (void)h;
+        cxc_warn_once(warned, "pattern shader not available on this tier");
+    }
+    virtual const void* end_pattern() { return nullptr; }
+    virtual void set_pattern_shader(const void* pattern, float x, float y,
+                                    const float m[6]) {
+        (void)pattern; (void)x; (void)y; (void)m;
+    }
+
     /* -- Text ------------------------------------------------------ */
 
     virtual void set_font(const char* family, float size, const char* weight = "regular") = 0;

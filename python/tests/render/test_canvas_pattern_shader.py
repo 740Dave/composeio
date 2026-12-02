@@ -1,0 +1,345 @@
+"""
+The pattern-shader primitive of the Canvas contract
+([CXC-R-DRAW-PATTERN-SHADER], spec 12; evidence [CXC-R-DRAW-PATTERN-SHADER-EVIDENCE]).
+
+  begin_pattern(w, h) ... end_pattern() -> handle
+  set_pattern_shader(handle, x, y, matrix)   -> the current fill paint
+
+  * the Skia backend IMPLEMENTS it with one repeating picture shader;
+  * the ABC's concrete bodies are the DECLARED DEGRADATION (replay the tile
+    once per cell under a clip, 4096-cell cap, warn once);
+  * the RecordingCanvas records it verbatim and re-binds handles on replay.
+
+The seam golden carries NO seam tolerance: the pixels are compared exactly
+and pinned by hash.  Its negative control is the degraded path, RUN (not
+assumed) and seen to show seams.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import math
+import os
+import sys
+
+import numpy as np
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PY_ROOT = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir))
+if PY_ROOT not in sys.path:
+    sys.path.insert(0, PY_ROOT)
+
+from composeio.render import canvas as canvas_mod
+from composeio.render import conformance as cf
+from composeio.render.canvas import Canvas
+from composeio.render.record import RecordingCanvas
+from composeio.render.skia_backend import SkiaCanvas
+
+from .conftest import surface_to_array
+
+#: sha256 of the RGBA pixels of each pattern golden.  A change here is a
+#: change of the golden.  (Filled when the goldens were first generated.)
+GOLDEN_SHA256 = {
+    "pattern_seam":
+        "8005ea2fd3af9319462526a537222eb371db795d3f8549cfbdc0b978e3190138",
+    "pattern_circles":
+        "a52422b1f3532d026025a15fa9ca25741fef540aa812fcbdea5fd04ef593ad94",
+}
+
+TILE = (0xFF, 0xA7, 0x26)
+BG = (0x1E, 0x1E, 0x2E)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_warnings():
+    canvas_mod._contract_warned.clear()
+    yield
+    canvas_mod._contract_warned.clear()
+
+
+class DegradedSkia(SkiaCanvas):
+    """Skia with the three pattern calls taken from the ABC: what a backend
+    without the primitive draws (the declared degradation)."""
+    begin_pattern = Canvas.begin_pattern
+    end_pattern = Canvas.end_pattern
+    set_pattern_shader = Canvas.set_pattern_shader
+
+
+def _surface(cls=SkiaCanvas, w=120, h=120):
+    c = cls()
+    c.create_surface(w, h)
+    c.set_fill_color(*BG)
+    c.fill_rect(0, 0, w, h)
+    return c
+
+
+def _arr(c):
+    c.present()
+    return surface_to_array(c)
+
+
+def _px(a, x, y):
+    return tuple(int(v) for v in a[y, x, :3])
+
+
+def _rot_scale(deg, s):
+    co, si = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return [co * s, si * s, -si * s, co * s, 0.0, 0.0]
+
+
+def _opaque_tile(c):
+    c.begin_pattern(10, 10)
+    c.set_fill_color(*TILE)
+    c.fill_rect(0, 0, 10, 10)
+    return c.end_pattern()
+
+
+def _seam_case(c):
+    """Test (1): an opaque full-cell tile under rotate(30)*scale(1.37)
+    filling the 100 x 100 rect at (10, 10)."""
+    h = _opaque_tile(c)
+    c.save()
+    c.set_pattern_shader(h, 0.0, 0.0, _rot_scale(30, 1.37))
+    c.fill_rect(10, 10, 100, 100)
+    c.restore()
+
+
+def _seam_pixels(a):
+    inner = a[11:109, 11:109, :3].astype(int)
+    return int((np.abs(inner - np.array(TILE)).max(axis=2) != 0).sum())
+
+
+# ---------------------------------------------------------------------------
+# Test (1): zero seam pixels on Skia; the degraded path shows seams
+# ---------------------------------------------------------------------------
+
+def test_1_opaque_tile_rotated_scaled_has_zero_seam_pixels_on_skia():
+    c = _surface()
+    _seam_case(c)
+    assert _seam_pixels(_arr(c)) == 0
+
+
+def test_1_negative_control_degraded_path_shows_seams(caplog):
+    with caplog.at_level(logging.WARNING, logger="composeio.render.canvas"):
+        c = _surface(DegradedSkia)
+        _seam_case(c)
+        _seam_case(c)
+    assert _seam_pixels(_arr(c)) > 0
+    assert sum("pattern" in r.getMessage() and "degraded" in r.getMessage()
+               for r in caplog.records) == 1
+
+
+# ---------------------------------------------------------------------------
+# Tests (2) - (6)
+# ---------------------------------------------------------------------------
+
+def _circle_tile(c):
+    c.begin_pattern(10, 10)
+    c.set_fill_color(*TILE)
+    c.fill_circle(5, 5, 3)
+    return c.end_pattern()
+
+
+@pytest.mark.parametrize("cls", [SkiaCanvas, DegradedSkia])
+def test_2_circle_tile_fills_100_circles_at_cell_centres(cls):
+    c = _surface(cls, 100, 100)
+    h = _circle_tile(c)
+    c.set_pattern_shader(h, 0, 0, [1, 0, 0, 1, 0, 0])
+    c.fill_rect(0, 0, 100, 100)
+    a = _arr(c)
+    for i in range(10):
+        for j in range(10):
+            assert _px(a, i * 10 + 5, j * 10 + 5) == TILE
+            assert _px(a, i * 10, j * 10) == BG
+
+
+def test_3_origin_shifts_circle_centres_by_5_5():
+    c = _surface(SkiaCanvas, 100, 100)
+    h = _circle_tile(c)
+    c.set_pattern_shader(h, 5, 5, [1, 0, 0, 1, 0, 0])
+    c.fill_rect(0, 0, 100, 100)
+    a = _arr(c)
+    assert _px(a, 10, 10) == TILE and _px(a, 50, 90) == TILE
+    assert _px(a, 5, 5) == BG and _px(a, 45, 45) == BG
+
+
+def test_4_zero_width_records_nothing_paints_nothing_warns_once(caplog):
+    with caplog.at_level(logging.WARNING, logger="composeio.render.canvas"):
+        c = _surface(SkiaCanvas, 50, 50)
+        for _ in range(2):
+            c.begin_pattern(0, 10)
+            c.set_fill_color(255, 0, 0)
+            c.fill_rect(0, 0, 50, 50)          # recorded, never drawn
+            h = c.end_pattern()
+            assert h is None
+            c.set_pattern_shader(h, 0, 0, [1, 0, 0, 1, 0, 0])
+            c.fill_rect(0, 0, 50, 50)
+    a = _arr(c)
+    assert (a[..., :3] == np.array(BG)).all()
+    assert sum("begin_pattern" in r.getMessage()
+               for r in caplog.records) == 1
+
+
+def test_5_non_invertible_matrix_paints_nothing_warns_once(caplog):
+    with caplog.at_level(logging.WARNING, logger="composeio.render.canvas"):
+        c = _surface(SkiaCanvas, 50, 50)
+        h = _opaque_tile(c)
+        for _ in range(2):
+            c.set_pattern_shader(h, 0, 0, [1, 2, 2, 4, 0, 0])
+            c.fill_rect(0, 0, 50, 50)
+    assert (_arr(c)[..., :3] == np.array(BG)).all()
+    assert sum("matrix" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_6_restore_brings_back_the_previous_paint():
+    c = _surface(SkiaCanvas, 50, 50)
+    h = _opaque_tile(c)
+    c.set_fill_color(0, 255, 0)
+    c.save()
+    c.set_pattern_shader(h, 0, 0, [1, 0, 0, 1, 0, 0])
+    c.restore()
+    c.fill_rect(0, 0, 50, 50)
+    assert _px(_arr(c), 25, 25) == (0, 255, 0)
+
+
+def test_set_fill_color_replaces_the_pattern_paint():
+    c = _surface(SkiaCanvas, 50, 50)
+    h = _opaque_tile(c)
+    c.set_pattern_shader(h, 0, 0, [1, 0, 0, 1, 0, 0])
+    c.set_fill_color(0, 0, 255)
+    c.fill_rect(0, 0, 50, 50)
+    assert _px(_arr(c), 25, 25) == (0, 0, 255)
+
+
+def test_recorded_calls_do_not_reach_the_surface():
+    c = _surface(SkiaCanvas, 50, 50)
+    c.begin_pattern(10, 10)
+    c.set_fill_color(255, 0, 0)
+    c.fill_rect(0, 0, 50, 50)
+    c.end_pattern()
+    assert (_arr(c)[..., :3] == np.array(BG)).all()
+
+
+def test_nested_begin_and_unmatched_end_warn_and_are_ignored(caplog):
+    with caplog.at_level(logging.WARNING, logger="composeio.render.canvas"):
+        c = _surface(SkiaCanvas, 20, 20)
+        assert c.end_pattern() is None
+        c.begin_pattern(10, 10)
+        c.begin_pattern(5, 5)                 # ignored
+        c.set_fill_color(*TILE)
+        c.fill_rect(0, 0, 10, 10)
+        assert c.end_pattern() is None        # the inner one: ignored
+        h = c.end_pattern()
+        assert h is not None
+        c.set_pattern_shader(h, 0, 0, [1, 0, 0, 1, 0, 0])
+        c.fill_rect(0, 0, 20, 20)
+    assert _px(_arr(c), 15, 15) == TILE
+    msgs = [r.getMessage() for r in caplog.records]
+    assert sum("end_pattern" in m and "without" in m for m in msgs) == 1
+    assert sum("nested" in m for m in msgs) == 1
+
+
+def test_recording_open_at_present_is_closed_with_a_warning(caplog):
+    with caplog.at_level(logging.WARNING, logger="composeio.render.canvas"):
+        c = _surface(SkiaCanvas, 20, 20)
+        c.begin_pattern(10, 10)
+        c.present()
+        c.set_fill_color(0, 255, 0)
+        c.fill_rect(0, 0, 20, 20)             # drawn: recording was closed
+    assert _px(_arr(c), 10, 10) == (0, 255, 0)
+    assert any("present" in r.getMessage() for r in caplog.records)
+
+
+def test_degraded_cell_cap_paints_nothing():
+    c = _surface(DegradedSkia, 100, 100)
+    c.begin_pattern(1, 1)
+    c.set_fill_color(*TILE)
+    c.fill_rect(0, 0, 1, 1)
+    h = c.end_pattern()
+    c.set_pattern_shader(h, 0, 0, [1, 0, 0, 1, 0, 0])
+    c.fill_rect(0, 0, 100, 100)               # 10,000 cells > 4096
+    assert (_arr(c)[..., :3] == np.array(BG)).all()
+
+
+def test_degraded_path_on_a_non_skia_backend_issues_per_cell_calls(caplog):
+    """The declared degradation run on a backend that is not Skia (a
+    contract recorder that inherits the ABC's bodies)."""
+    class Plain(RecordingCanvas):
+        begin_pattern = Canvas.begin_pattern
+        end_pattern = Canvas.end_pattern
+        set_pattern_shader = Canvas.set_pattern_shader
+    with caplog.at_level(logging.WARNING, logger="composeio.render.canvas"):
+        c = Plain()
+        h = _circle_tile(c)
+        c.set_pattern_shader(h, 0, 0, [1, 0, 0, 1, 0, 0])
+        c.fill_rect(0, 0, 100, 100)
+    ops = [op for op, _ in c.ops]
+    assert ops.count("fill_circle") == 100
+    assert ops.count("clip_rect") == 100
+    assert "begin_pattern" not in ops
+    assert sum("degraded" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_recording_canvas_replays_the_primitive_identically():
+    rec = RecordingCanvas()
+    _seam_case(rec)
+    names = [op for op, _ in rec.ops]
+    assert names[:1] == ["begin_pattern"] and "end_pattern" in names
+    assert "set_pattern_shader" in names
+    direct = _surface()
+    _seam_case(direct)
+    replayed = _surface()
+    rec.replay(replayed)
+    assert np.array_equal(_arr(direct), _arr(replayed))
+
+
+# ---------------------------------------------------------------------------
+# Goldens: pinned by hash, NO seam tolerance; negative control can fail them
+# ---------------------------------------------------------------------------
+
+def _render_scene(name, cls=SkiaCanvas):
+    scene = next(s for s in cf.SCENES if s.name == name)
+    c = cls()
+    c.create_surface(cf.SCENE_W, cf.SCENE_H)
+    scene.draw(c)
+    c.present()
+    return surface_to_array(c)
+
+
+def _golden(name):
+    import skia
+    img = skia.Image.open(os.path.join(cf.GOLDEN_DIR, f"{name}.png"))
+    return img.toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
+
+
+@pytest.mark.parametrize("name", ["pattern_seam", "pattern_circles"])
+def test_pattern_golden_exact_and_pinned_by_hash(name):
+    actual = _render_scene(name)
+    assert np.array_equal(actual, _golden(name)), name
+    digest = hashlib.sha256(np.ascontiguousarray(actual).tobytes()).hexdigest()
+    assert digest == GOLDEN_SHA256[name], (name, digest)
+
+
+def test_pattern_seam_golden_itself_has_zero_seam_pixels():
+    g = _golden("pattern_seam")[21:219, 21:299, :3].astype(int)
+    assert int((np.abs(g - np.array(TILE)).max(axis=2) != 0).sum()) == 0
+
+
+def test_pattern_seam_negative_control_differs_from_golden():
+    golden = _golden("pattern_seam").astype(int)
+    degraded = _render_scene("pattern_seam", DegradedSkia).astype(int)
+    diff = np.abs(golden - degraded)[..., :3].max(axis=2)
+    assert int((diff > 2).sum()) > 0
+    assert np.array_equal(_render_scene("pattern_seam", DegradedSkia),
+                          surface_to_array_of(cf.NEGATIVE_CONTROLS[
+                              "pattern_seam"]))
+
+
+def surface_to_array_of(draw):
+    c = SkiaCanvas()
+    c.create_surface(cf.SCENE_W, cf.SCENE_H)
+    draw(c)
+    c.present()
+    return surface_to_array(c)

@@ -166,6 +166,40 @@ async function main() {
     eq(warned.filter((m) => /rule/.test(m)).length, 1, "fill rule warned once");
   });
 
+  await test("Declared degradation: pattern shader -> tile replayed once per cell under a clip, warned once ([CXC-R-DRAW-PATTERN-SHADER])", () => {
+    const doc = new Document();
+    const c = new DomCanvas({ document: doc, parent: doc.body });
+    c.create_surface(100, 100);
+    const warned = [];
+    const prev = console.warn; console.warn = (m) => warned.push(String(m));
+    try {
+      c.begin_pattern(10, 10);
+      c.set_fill_color(255, 255, 0, 255);
+      c.fill_circle(5, 5, 3);
+      const h = c.end_pattern();
+      assert(h, "end_pattern returns a handle");
+      eq(c.root.querySelectorAll('[data-prim="fill_circle"]').length, 0, "recorded, not drawn");
+      c.save();
+      c.set_pattern_shader(h, 0, 0, [1, 0, 0, 1, 0, 0]);
+      c.fill_rect(0, 0, 40, 30);
+      c.restore();
+      eq(c.root.querySelectorAll('[data-prim="fill_circle"]').length, 12, "one tile per cell (4 x 3)");
+      c.set_fill_color(0, 0, 255, 255);
+      c.fill_rect(0, 0, 10, 10);
+      eq(c.root.querySelectorAll('[data-prim="fill_circle"]').length, 12, "restore popped the pattern paint");
+      c.begin_pattern(1, 1); c.fill_rect(0, 0, 1, 1);
+      const tiny = c.end_pattern();
+      c.save(); c.set_pattern_shader(tiny, 0, 0, [1, 0, 0, 1, 0, 0]);
+      const before = c.root.querySelectorAll('[data-prim="fill_rect"]').length;
+      c.fill_rect(0, 0, 100, 100);
+      eq(c.root.querySelectorAll('[data-prim="fill_rect"]').length, before, "4096-cell cap: paints nothing");
+      c.restore();
+      c.begin_pattern(0, 10);
+      eq(c.end_pattern(), null, "w = 0 -> null handle");
+    } finally { console.warn = prev; }
+    eq(warned.filter((m) => /pattern shader degraded/.test(m)).length, 1, "degradation warned once");
+  });
+
   await test("V5 measure_text: headless fallback flags approximate (glass covers real)", () => {
     const doc = new Document();
     const c = new DomCanvas({ document: doc, parent: doc.body });

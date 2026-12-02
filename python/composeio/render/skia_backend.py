@@ -27,6 +27,8 @@ import numpy as np
 import skia
 
 from .canvas import (
+    pattern_matrix,
+    pattern_size_ok,
     ArcTo,
     Canvas,
     Close,
@@ -120,6 +122,17 @@ def _make_typeface(family: str, weight: str) -> skia.Typeface:
     return tf if tf is not None else skia.Typeface.MakeDefault()
 
 
+
+class SkiaPattern:
+    """A recorded pattern tile on the Skia backend (end_pattern's handle)."""
+    __slots__ = ("picture", "w", "h")
+
+    def __init__(self, picture: "skia.Picture", w: float, h: float) -> None:
+        self.picture = picture
+        self.w = w
+        self.h = h
+
+
 class SkiaCanvas(Canvas):
     """Skia raster backend.
 
@@ -166,6 +179,14 @@ class SkiaCanvas(Canvas):
         # Gradient paint (replaces fill paint when set)
         self._gradient_paint: Optional[skia.Paint] = None
 
+        # Pattern paint ([CXC-R-DRAW-PATTERN-SHADER]): style state popped by
+        # restore() (one entry per open save in _pattern_stack); wins over
+        # the gradient and the colour until a set_fill_color / gradient.
+        self._pattern_paint: Optional[skia.Paint] = None
+        self._pattern_stack: List[Optional[skia.Paint]] = []
+        # the open begin_pattern recording, if any (see begin_pattern)
+        self._pattern_rec: Optional[dict] = None
+
         # Bitmap font atlas (opt-in via enable_bitmap_atlas)
         self._bitmap_atlas: Optional[BitmapFontAtlas] = None
         self._font_size: float = 14.0  # tracked for atlas mode
@@ -193,7 +214,7 @@ class SkiaCanvas(Canvas):
         Skia composites with the shader's stop alphas.  This avoids having
         to rebuild the gradient shader when opacity changes.
         """
-        paint = self._gradient_paint if self._gradient_paint else self._fill_paint
+        paint = self._pattern_paint or self._gradient_paint or self._fill_paint
         if self._opacity < 1.0:
             paint = skia.Paint(paint)
             # For both solid and gradient paints, setting the paint alpha
@@ -237,6 +258,9 @@ class SkiaCanvas(Canvas):
         self._surface = skia.Surface.MakeRaster(info)
         self._canvas = self._surface.getCanvas()
         self._save_kinds = []
+        self._pattern_stack = []
+        self._pattern_paint = None
+        self._pattern_rec = None
 
     def _close_open_layers(self) -> None:
         """Close any save_layer left open at present() (one-time warning,
@@ -252,6 +276,7 @@ class SkiaCanvas(Canvas):
 
     def present(self) -> None:
         # Raster backend: nothing to flush.  Use save_png() to persist.
+        self._close_open_pattern()
         self._close_open_layers()
 
     def get_surface_size(self) -> Size:
@@ -333,8 +358,9 @@ class SkiaCanvas(Canvas):
 
     def set_fill_color(self, r: int, g: int, b: int, a: int = 255) -> None:
         self._fill_paint.setColor(_color(r, g, b, a))
-        # Clear gradient override when an explicit fill color is set
+        # Clear gradient / pattern override when an explicit fill color is set
         self._gradient_paint = None
+        self._pattern_paint = None
 
     def set_stroke_color(self, r: int, g: int, b: int, a: int = 255) -> None:
         self._stroke_paint.setColor(_color(r, g, b, a))
@@ -357,6 +383,7 @@ class SkiaCanvas(Canvas):
         paint.setStyle(skia.Paint.kFill_Style)
         paint.setShader(shader)
         self._gradient_paint = paint
+        self._pattern_paint = None
 
     def set_radial_gradient(self, cx: float, cy: float, r: float,
                             stops: List[GradientStop]) -> None:
@@ -373,6 +400,7 @@ class SkiaCanvas(Canvas):
         paint.setStyle(skia.Paint.kFill_Style)
         paint.setShader(shader)
         self._gradient_paint = paint
+        self._pattern_paint = None
 
     def set_shadow(self, offset_x: float, offset_y: float,
                    blur: float,
@@ -397,11 +425,105 @@ class SkiaCanvas(Canvas):
     def set_opacity(self, a: float) -> None:
         self._opacity = max(0.0, min(1.0, a))
 
+
+    # -- Pattern shader ([CXC-R-DRAW-PATTERN-SHADER]) -------------------------
+    #
+    # IMPLEMENTED with Skia's repeating picture shader: the tile is recorded
+    # into an SkPicture, and a fill under the pattern is ONE draw whose
+    # shader tiles the plane, so adjacent cells never clip separately and no
+    # hairline appears on a shared cell edge.
+
+    _STYLE_FIELDS = ("_fill_paint", "_stroke_paint", "_opacity", "_shadow",
+                     "_gradient_paint", "_pattern_paint", "_pattern_stack",
+                     "_save_kinds", "_canvas")
+
+    def begin_pattern(self, w: float, h: float) -> None:
+        if self._pattern_rec is not None:
+            warn_once("pattern-nested",
+                      "nested begin_pattern ignored (and its end_pattern)")
+            self._pattern_rec["depth"] += 1
+            return
+        ok = pattern_size_ok(w, h)
+        if not ok:
+            warn_once("pattern-size",
+                      f"begin_pattern({w!r}, {h!r}): size <= 0 or "
+                      "non-numeric; records nothing, fills paint nothing")
+        fw, fh = (float(w), float(h)) if ok else (1.0, 1.0)
+        recorder = skia.PictureRecorder()
+        rec_canvas = recorder.beginRecording(skia.Rect.MakeWH(fw, fh))
+        rec_canvas.clipRect(skia.Rect.MakeWH(fw, fh))
+        # the tile's calls must neither draw on the surface nor leak style
+        # state out of the recording: park the outer state, start clean
+        saved = {k: getattr(self, k) for k in self._STYLE_FIELDS}
+        self._fill_paint = skia.Paint(self._fill_paint)
+        self._stroke_paint = skia.Paint(self._stroke_paint)
+        self._opacity = 1.0
+        self._shadow = None
+        self._gradient_paint = None
+        self._pattern_paint = None
+        self._pattern_stack = []
+        self._save_kinds = []
+        self._canvas = rec_canvas
+        self._pattern_rec = {"recorder": recorder, "saved": saved,
+                             "ok": ok, "w": fw, "h": fh, "depth": 0}
+
+    def _finish_pattern(self) -> Optional["SkiaPattern"]:
+        rec = self._pattern_rec
+        self._pattern_rec = None
+        picture = rec["recorder"].finishRecordingAsPicture()
+        for k, v in rec["saved"].items():
+            setattr(self, k, v)
+        if not rec["ok"]:
+            return None
+        return SkiaPattern(picture, rec["w"], rec["h"])
+
+    def end_pattern(self) -> Optional["SkiaPattern"]:
+        if self._pattern_rec is None:
+            warn_once("pattern-end-without-begin",
+                      "end_pattern without begin_pattern: null handle")
+            return None
+        if self._pattern_rec["depth"] > 0:
+            self._pattern_rec["depth"] -= 1
+            return None
+        return self._finish_pattern()
+
+    def _close_open_pattern(self) -> None:
+        if self._pattern_rec is None:
+            return
+        warn_once("pattern-open-at-present",
+                  "pattern recording left open at present(); closed by the "
+                  "backend")
+        self._pattern_rec["depth"] = 0
+        self._finish_pattern()
+
+    def set_pattern_shader(self, pattern: Any, x: float, y: float,
+                           matrix: Any) -> None:
+        m = pattern_matrix(matrix)
+        if m is None:
+            warn_once("pattern-matrix",
+                      "set_pattern_shader matrix is not invertible or not "
+                      "numeric: fills paint nothing")
+        paint = skia.Paint()
+        paint.setAntiAlias(True)
+        paint.setStyle(skia.Paint.kFill_Style)
+        if m is None or not isinstance(pattern, SkiaPattern):
+            paint.setColor(skia.ColorTRANSPARENT)       # paints nothing
+        else:
+            a, b, c, d, e, f = m
+            local = skia.Matrix.MakeAll(a, c, e, b, d, f, 0.0, 0.0, 1.0)
+            local.preTranslate(float(x), float(y))
+            paint.setShader(pattern.picture.makeShader(
+                skia.TileMode.kRepeat, skia.TileMode.kRepeat,
+                skia.FilterMode.kLinear, local,
+                skia.Rect.MakeWH(pattern.w, pattern.h)))
+        self._pattern_paint = paint
+
     # -- Transform & Clip ---------------------------------------------------
 
     def save(self) -> None:
         self._canvas.save()
         self._save_kinds.append(False)
+        self._pattern_stack.append(self._pattern_paint)
 
     def save_layer(self, alpha: float) -> None:
         """[CXC-R-DRAW-SAVE-LAYER] implemented: an offscreen layer bounded
@@ -413,6 +535,7 @@ class SkiaCanvas(Canvas):
         else:
             self._canvas.saveLayerAlpha(None, int(round(a * 255.0)))
         self._save_kinds.append(a < 1.0)
+        self._pattern_stack.append(self._pattern_paint)
 
     def restore(self) -> None:
         if self._canvas.getSaveCount() <= 1:
@@ -422,6 +545,8 @@ class SkiaCanvas(Canvas):
         self._canvas.restore()
         if self._save_kinds:
             self._save_kinds.pop()
+        if self._pattern_stack:
+            self._pattern_paint = self._pattern_stack.pop()
 
     def translate(self, dx: float, dy: float) -> None:
         self._canvas.translate(dx, dy)

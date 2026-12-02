@@ -11,7 +11,8 @@ no randomness, so any T can be evaluated directly, in any order.
 The subset ([CXC-SVG-SMIL-ANIMATE], [CXC-SVG-SMIL-TRANSFORM]):
 
   <animate attributeName="opacity">        calcMode linear (default)
-  <animate attributeName="fill">           calcMode discrete, url(#id) values
+  <animate attributeName="fill">           calcMode discrete; url(#id) and
+                                            colour values (may be mixed)
   <animateTransform type="translate|scale"> calcMode linear (default) or
                                             discrete; additive replace|sum
 
@@ -54,7 +55,8 @@ AnimKey = Tuple[int, str]
 @dataclass(frozen=True)
 class Animation:
     """One validated animation.  ``values`` are already typed: floats for
-    opacity, ``"url(#id)"`` strings for fill, (x, y) pairs for transforms."""
+    opacity, ``"url(#id)"`` or colour strings for fill, (x, y) pairs for
+    transforms."""
     target: Any                   # the SvgNode the animation drives
     attr: str                     # "opacity" | "fill" | "transform"
     kind: str                     # "opacity" | "fill" | "translate" | "scale"
@@ -121,6 +123,23 @@ def _strict_float(s: str) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return v if math.isfinite(v) else None
+
+
+def _fill_value(raw: str, ids: Dict[str, Any]) -> Optional[str]:
+    """A `fill` animation value: ``url(#id)`` naming an existing paint
+    server, or a colour in any syntax the static `fill` attribute accepts
+    (the static fill parser decides).  None when it is neither."""
+    m = _URL.match(raw)
+    if m:
+        node = ids.get(m.group(1))
+        if node is None or node.tag not in _PAINT_SERVER_TAGS:
+            return None
+        return f"url(#{m.group(1)})"
+    v = raw.strip()
+    if v.lower() == "currentcolor":
+        return v
+    from .canvas_renderer import _parse_color     # the static fill parser
+    return v if _parse_color(v, None) is not None else None
 
 
 # ---------------------------------------------------------------------------
@@ -195,18 +214,24 @@ def _parse_one(el: Any, parent: Any, ids: Dict[str, Any],
         return None
 
     # -- calcMode -----------------------------------------------------------
+    # fill: discrete only; ANY other calcMode (linear, spline, paced, or an
+    # unknown one) drops the animation with ONE warning per document
+    # ([CXC-SVG-SMIL-ANIMATE] fill / other-calc-mode).  opacity and the
+    # transforms: spline / paced warn once and act as linear.
     default_calc = "discrete" if kind == "fill" else "linear"
     calc = (a.get("calcMode") or default_calc).strip()
-    if calc in ("spline", "paced"):
-        w.warn(f"calcMode={calc}")
-        calc = default_calc
     if kind == "fill":
         if calc != "discrete":
-            w.warn(f"fill animation with calcMode={calc}")
+            w.warn("fill animation with a calcMode other than discrete "
+                   "(dropped; the static fill applies)")
             return None
-    elif calc not in ("linear", "discrete"):
-        w.warn(f"calcMode={calc!r}")
-        return None
+    else:
+        if calc in ("spline", "paced"):
+            w.warn(f"calcMode={calc} (treated as linear)")
+            calc = "linear"
+        elif calc not in ("linear", "discrete"):
+            w.warn(f"calcMode={calc!r}")
+            return None
 
     # -- values ---------------------------------------------------------------
     raw_vals = _split_list(a.get("values") or "")
@@ -222,12 +247,12 @@ def _parse_one(el: Any, parent: Any, ids: Dict[str, Any],
                 return None
             values.append(0.0 if v < 0.0 else 1.0 if v > 1.0 else v)
         elif kind == "fill":
-            m = _URL.match(rv)
-            node = ids.get(m.group(1)) if m else None
-            if node is None or node.tag not in _PAINT_SERVER_TAGS:
-                w.warn("fill animation value that is not url(#paint-server)")
+            fv = _fill_value(rv, ids)
+            if fv is None:
+                w.warn("fill animation value that is neither "
+                       "url(#paint-server) nor a colour")
                 return None
-            values.append(f"url(#{m.group(1)})")
+            values.append(fv)
         else:
             nums = _floats(rv)
             if len(nums) == 1:

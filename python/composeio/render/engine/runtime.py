@@ -281,6 +281,13 @@ class EngineContext:
     def publish(self, namespace: str, value: Any, source: str = "widget") -> None:
         self._app.publish(namespace, value, source=source)
 
+    def publish_event(self, namespace: str, event_type: str,
+                      data: Optional[dict] = None,
+                      source: str = "widget") -> None:
+        """An EVENT publish (e.g. an error on `_error/<id>/event`,
+        [CXC-ERR-EVENT]).  Never raises out of a draw pass."""
+        self._app.publish_event(namespace, event_type, data, source=source)
+
     def schedule_update(self, fn: Callable[[], None],
                         *, target: Optional[Any] = None) -> None:
         """Thread-safe handoff: run *fn* on the render thread before the
@@ -1357,6 +1364,17 @@ class RenderApp:
             self.bus.publish_state(namespace, value, source=source)
         except ValueError as exc:
             logger.warning(f"Value rejected on '{namespace}': {exc}")
+
+    def publish_event(self, namespace: str, event_type: str,
+                      data: Optional[dict] = None,
+                      source: str = "render") -> None:
+        """Publish an EVENT on *namespace* (the bus's event mode).  Same
+        log-and-drop boundary as publish()."""
+        try:
+            self.bus.ensure_namespace(namespace, engine_config="json")
+            self.bus.publish_event(namespace, event_type, data, source=source)
+        except Exception as exc:                     # noqa: BLE001
+            logger.warning(f"Event rejected on '{namespace}': {exc}")
 
     # -- lifecycle ---------------------------------------------------------------
 

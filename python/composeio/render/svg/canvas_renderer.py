@@ -21,7 +21,8 @@ Element -> primitive map (per [CXC-R-DRAW-SVG]):
     use/defs  -> parse-time id lookup + inline expansion
     linear/radialGradient -> set_linear/radial_gradient (radial
                              spreadMethod="repeat" -> repeated stops)
-    pattern   -> save + clip_path(shape) + tiles + restore
+    pattern   -> save + begin_pattern/end_pattern + set_pattern_shader
+                 + fill_path(shape) + restore (one shader paint)
     clipPath  -> clip_path(commands, clip-rule)
     fill-rule -> fill_path(commands, rule)
     opacity   -> save_layer(opacity) ... restore (per-paint alpha only
@@ -793,15 +794,16 @@ class SvgRenderer:
 
     # -- pattern paint servers ([CXC-SVG-PATTERN]) ---------------------------
 
-    _MAX_PATTERN_TILES = 4096
-
     def _fill_pattern(self, pnode: SvgNode, cmds: List[PathCommand],
                       style: Dict[str, str], alpha: float,
                       rule: str = FILL_NONZERO) -> bool:
-        """Lower a pattern fill: save, clip_path(shape, rule), the tiles
-        row by row, restore.  Each tile is save; the patternTransform calls;
-        translate to the tile origin; clip_rect(0, 0, w, h); the pattern's
-        children; restore.  Returns True if it painted."""
+        """Lower a pattern fill to the contract's pattern shader
+        ([CXC-SVG-PATTERN], [CXC-R-DRAW-PATTERN-SHADER]): save,
+        begin_pattern(w, h), the pattern's children in tile coordinates,
+        end_pattern(), set_pattern_shader(handle, x, y, matrix),
+        fill_path(shape, rule), restore.  ONE shader paint: the front-end
+        draws no per-cell calls, computes no cell range and imposes no cell
+        cap; it never tests the backend.  Returns True if it painted."""
         if not cmds or id(pnode) in self._pattern_stack:
             if cmds:
                 _warn_once("pattern that references itself")
@@ -828,25 +830,9 @@ class SvgRenderer:
             _warn_once("<pattern> width/height <= 0 (paints nothing)")
             return False
 
-        ops, pmat = _pattern_transform(a.get("patternTransform"))
-        inv = mat_inverse(pmat)
-        if inv is None:
+        _ops, pmat = _pattern_transform(a.get("patternTransform"))
+        if mat_inverse(pmat) is None:
             _warn_once("<pattern> singular patternTransform")
-            return False
-        corners = [mat_apply(inv, x, y) for x, y in
-                   ((bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1))]
-        u0 = min(c[0] for c in corners)
-        u1 = max(c[0] for c in corners)
-        v0 = min(c[1] for c in corners)
-        v1 = max(c[1] for c in corners)
-        i0 = math.floor((u0 - px) / pw)
-        i1 = max(i0, math.ceil((u1 - px) / pw) - 1)
-        j0 = math.floor((v0 - py) / ph)
-        j1 = max(j0, math.ceil((v1 - py) / ph) - 1)
-        count = (i1 - i0 + 1) * (j1 - j0 + 1)
-        if count > self._MAX_PATTERN_TILES:
-            _warn_once(f"<pattern> tile count above "
-                       f"{self._MAX_PATTERN_TILES} (paints nothing)")
             return False
 
         content_obb = a.get("patternContentUnits", "userSpaceOnUse").strip() \
@@ -859,19 +845,17 @@ class SvgRenderer:
         c = self.c
         c.save()
         try:
-            c.clip_path(cmds, rule)
-            for j in range(j0, j1 + 1):
-                ty = py + j * ph
-                for i in range(i0, i1 + 1):
-                    c.save()
-                    for name, args in ops:
-                        getattr(c, name)(*args)
-                    c.translate(px + i * pw, ty)
-                    c.clip_rect(0.0, 0.0, pw, ph)
-                    if content_obb:
-                        c.scale(bw, bh)
-                    tile.replay(c)
-                    c.restore()
+            c.begin_pattern(pw, ph)
+            if content_obb:
+                c.save()
+                c.scale(bw, bh)
+                tile.replay(c)
+                c.restore()
+            else:
+                tile.replay(c)
+            handle = c.end_pattern()
+            c.set_pattern_shader(handle, px, py, list(pmat))
+            self._fill_path_rule(cmds, rule)
         finally:
             c.restore()
         return True
@@ -1768,19 +1752,27 @@ def _pattern_transform(value: Optional[str]):
 
 def _radial_through(transform: str, cx: float, cy: float, r: float
                     ) -> Tuple[float, float, float]:
-    """Apply a radial gradientTransform: the centre maps exactly; the
-    radius scales by the transform's scale.  Exact for translate / rotate /
-    uniform scale; a non-uniform or skewing transform cannot be expressed
-    by the contract's circular gradient and is approximated (warn once)."""
+    """Apply a radial gradientTransform ([CXC-SVG-RADIAL-TRANSFORM]): the
+    centre maps through the transform and the radius scales by its uniform
+    scale factor.  Exact for translate / rotate / uniform scale (each maps
+    a circle to a circle).  A transform that is not invertible returns a
+    zero radius (the caller paints the last stop, as for r <= 0).  A
+    non-uniform scale, a skew or any other matrix cannot be expressed by
+    the contract's circular gradient: warn once and return the gradient
+    WITHOUT the transform."""
     m = parse_transform(transform)
-    ncx, ncy = mat_apply(m, cx, cy)
-    sim = _similarity(m)
+    a, b, c, d, _e, _f = m
+    if a * d - b * c == 0.0:
+        return cx, cy, 0.0
+    # parse_transform drops skewX / skewY, so look at the source as well
+    sim = None if "skew" in transform else _similarity(m)
     if sim is not None and abs(abs(sim[3]) - abs(sim[4])) <= \
             1e-9 * max(1.0, abs(sim[3])):
+        ncx, ncy = mat_apply(m, cx, cy)
         return ncx, ncy, r * abs(sim[3])
-    _warn_once("non-uniform radial gradientTransform (approximated)")
-    a, b, c, d, _e, _f = m
-    return ncx, ncy, r * math.sqrt(abs(a * d - b * c))
+    _warn_once("radial gradientTransform with non-uniform scale or skew "
+               "(drawn without the transform)")
+    return cx, cy, r
 
 
 _MAX_SPREAD_REPEATS = 256

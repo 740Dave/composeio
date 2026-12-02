@@ -44,6 +44,12 @@ from ..widget import Constraints, Rect, Widget
 
 logger = logging.getLogger("composeio.render.svg")
 
+# Document failure ([CXC-SVG-DOC-FAILURE]) on the common error namespace
+# ([SPEC:CXC-ERR-NAMESPACE]): codes from the v1 seed set [CXC-ERR-SEED-V1]
+# (this widget allocates none): (code, class bit, severity, fmi).
+ERR_CONFIG_INVALID = (0x20, 1 << 1, "critical", 13)      # unparsable
+ERR_DEPENDENCY_MISSING = (0x60, 1 << 5, "warning", 31)   # unfetchable
+
 # Parse cache ([CXC-SVG-SMIL] parse-time): a document is parsed ONCE per
 # (source, content hash); a re-fetch of unchanged bytes reuses the tree and
 # its validated animation list.
@@ -89,7 +95,9 @@ class SvgWidget(Widget):
         # state exists BEFORE super().__init__ so property setters invoked
         # via base-class kwargs find their fields (the Lottie convention).
         self._docs: Dict[str, Optional[SvgDocument]] = {}
-        self._warned_load: set = set()
+        self._warned_load: set = set()          # (uri, error text) pairs
+        self._err_register = 0                  # active error class bits
+        self._err_counts: Dict[int, int] = {}   # code -> occurrence_count
         self._src = ""
         # -- animation clock ([CXC-SVG-WIDGET-CLOCK] / [CXC-SVG-SMIL-EVAL]) --
         self._playing = True
@@ -332,29 +340,80 @@ class SvgWidget(Widget):
         if src in self._docs:                    # loaded, failed, or installed
             return self._docs[src]
         if not src:
-            return None
+            return None                          # not configured: no error
         data: Optional[bytes] = None
+        fetch_error = "not found"
         assets = getattr(self._ctx, "assets", None) if self._ctx else None
-        if assets is not None:
-            data = assets.get_bytes(src)
-        else:                                        # unmounted fallback (dev)
-            try:
+        try:
+            if assets is not None:
+                data = assets.get_bytes(src)
+            else:                                    # unmounted fallback (dev)
                 from composeio import resolve as _resolve
                 data = _resolve.resolve_bytes(src)
-            except Exception:
-                data = None
+        except Exception as exc:                     # noqa: BLE001
+            data, fetch_error = None, f"{type(exc).__name__}: {exc}"
         doc: Optional[SvgDocument] = None
-        if data is not None:
+        if data is None:
+            self._doc_failed(src, ERR_DEPENDENCY_MISSING,
+                             f"could not be fetched ({fetch_error})")
+        else:
             try:
                 doc = parse_cached(src, data)
-            except SvgError:
-                doc = None
-        if doc is None and src not in self._warned_load:
-            self._warned_load.add(src)
-            logger.warning("[CXC-SVG-WIDGET] svg %s: %r could not be fetched "
-                           "or parsed; drawing nothing", self.widget_id, src)
+            except Exception as exc:                 # noqa: BLE001
+                # SvgError for malformed XML / not SVG; anything else a
+                # parser raises is the same config defect, never a crash
+                self._doc_failed(src, ERR_CONFIG_INVALID,
+                                 f"could not be parsed ({exc})")
+        if doc is not None:
+            self._doc_loaded()
         self._docs[src] = doc
         return doc
+
+    def _doc_failed(self, src: str, err: Tuple[int, int, str, int],
+                    text: str) -> None:
+        """[CXC-SVG-DOC-FAILURE]: draw nothing (the caller), warn ONCE per
+        (uri, error), and publish ONE error event per failed load on
+        `_error/<widget-id>/event` plus the class bit on
+        `_error/<widget-id>/register`."""
+        code, bit, severity, fmi = err
+        if (src, text) not in self._warned_load:
+            self._warned_load.add((src, text))
+            logger.warning("[CXC-SVG-DOC-FAILURE] svg %s: %r %s; drawing "
+                           "nothing", self.widget_id, src, text)
+        if self._ctx is None:
+            return
+        n = self._err_counts.get(code, 0) + 1
+        self._err_counts[code] = n
+        payload = {"code": code, "fmi": fmi, "severity": severity,
+                   "source": src,
+                   # receiver-side per the convention: the bus envelope
+                   # carries the stamp; the publisher sends no clock
+                   "ts": None,
+                   "occurrence_count": n, "error": text}
+        ns = f"_error/{self.widget_id}/event"
+        pub_event = getattr(self._ctx, "publish_event", None)
+        try:
+            if pub_event is not None:
+                pub_event(ns, "error", payload, source=self.widget_id)
+            else:
+                self.publish(ns, payload)
+            self._set_register(self._err_register | bit)
+        except Exception as exc:                     # noqa: BLE001
+            logger.warning("[CXC-SVG-DOC-FAILURE] svg %s: error publish "
+                           "failed: %s", self.widget_id, exc)
+
+    def _doc_loaded(self) -> None:
+        """A clean load clears the register bits this widget set."""
+        if self._err_register:
+            try:
+                self._set_register(0)
+            except Exception as exc:                 # noqa: BLE001
+                logger.warning("[CXC-SVG-DOC-FAILURE] svg %s: register "
+                               "publish failed: %s", self.widget_id, exc)
+
+    def _set_register(self, bits: int) -> None:
+        self._err_register = bits
+        self.publish(f"_error/{self.widget_id}/register", bits)
 
     # ------------------------------------------------------------------
     # Pan / zoom interaction ([CXC-SVG-C6])
@@ -414,7 +473,7 @@ class SvgWidget(Widget):
         doc = self._ensure_loaded()
         if doc is None:
             # an absent, unfetchable or unparseable document draws nothing
-            # ([CXC-SVG-WIDGET-CLOCK] attributes; warned once at load)
+            # ([CXC-SVG-DOC-FAILURE]; warned once and published at load)
             return
         values = self._frame_values(doc)
         self._drawn = values

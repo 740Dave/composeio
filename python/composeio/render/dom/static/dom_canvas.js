@@ -45,6 +45,14 @@
       m[1] * n[4] + m[3] * n[5] + m[5],
     ];
   }
+  // Pattern shader degradation ([CXC-R-DRAW-PATTERN-SHADER]).
+  const PATTERN_MAX_CELLS = 4096;
+  const PATTERN_REC_NAMES = ["fill_rect", "stroke_rect", "fill_round_rect", "stroke_round_rect",
+    "fill_circle", "stroke_circle", "fill_arc", "stroke_arc", "draw_line", "draw_path", "fill_path",
+    "set_fill_color", "set_stroke_color", "set_stroke_width", "set_linear_gradient",
+    "set_radial_gradient", "set_shadow", "clear_shadow", "set_opacity", "save", "restore",
+    "save_layer", "translate", "rotate", "scale", "clip_rect", "clip_round_rect", "clip_path",
+    "draw_text", "draw_image", "set_pattern_shader"];
   // One-time contract warnings ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]): a missing
   // primitive DEGRADES and warns once per process; it never throws.
   const _warned = new Set();
@@ -96,6 +104,7 @@
         opacity: 1.0,
         shadow: null,               // {css} or null
         gradient: null,             // {css} background fill or null
+        pattern: null,              // {handle, x, y, m} degraded pattern paint
         transform: IDENTITY.slice(),
         font: { family: "sans-serif", size: 16.0, weight: "regular" },
         parent: null,               // current clip container (null => root)
@@ -143,9 +152,15 @@
         : (radius ? "stroke_round_rect" : "stroke_rect"));
       return this._append(el);
     }
-    fill_rect(x, y, w, h) { return this._rect(x, y, w, h, 0, true); }
+    fill_rect(x, y, w, h) {
+      if (this._state.pattern) return this._patternFill([x, y, x + w, y + h], () => this.clip_rect(x, y, w, h));
+      return this._rect(x, y, w, h, 0, true);
+    }
     stroke_rect(x, y, w, h) { return this._rect(x, y, w, h, 0, false); }
-    fill_round_rect(x, y, w, h, radius) { return this._rect(x, y, w, h, radius, true); }
+    fill_round_rect(x, y, w, h, radius) {
+      if (this._state.pattern) return this._patternFill([x, y, x + w, y + h], () => this.clip_round_rect(x, y, w, h, radius));
+      return this._rect(x, y, w, h, radius, true);
+    }
     stroke_round_rect(x, y, w, h, radius) { return this._rect(x, y, w, h, radius, false); }
 
     _circle(cx, cy, r, filled) {
@@ -158,7 +173,10 @@
       el.setAttribute("data-prim", filled ? "fill_circle" : "stroke_circle");
       return this._append(el);
     }
-    fill_circle(cx, cy, r) { return this._circle(cx, cy, r, true); }
+    fill_circle(cx, cy, r) {
+      if (this._state.pattern) return this._patternFill([cx - r, cy - r, cx + r, cy + r], () => this.clip_round_rect(cx - r, cy - r, 2 * r, 2 * r, r));
+      return this._circle(cx, cy, r, true);
+    }
     stroke_circle(cx, cy, r) { return this._circle(cx, cy, r, false); }
 
     // arc/path/line -> inline SVG (no pure-CSS primitive for arbitrary beziers)
@@ -180,6 +198,7 @@
       return d;
     }
     fill_arc(cx, cy, r, a0, a1) {
+      if (this._state.pattern) return this._patternFill([cx - r, cy - r, cx + r, cy + r], () => this.clip_rect(cx - r, cy - r, 2 * r, 2 * r));
       const svg = this._svgWrap("fill_arc");
       const p = this.doc.createElementNS(SVG_NS, "path");
       p.setAttribute("d", this._arcPathD(cx, cy, r, a0, a1, true));
@@ -235,6 +254,10 @@
     // rule; requesting evenodd warns once.  Treated as degraded until this
     // backend passes the conformance golden ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]).
     fill_path(commands, rule) {
+      if (this._state.pattern) {
+        const b = pathBounds(commands || []);
+        return this._patternFill(b, () => this.clip_path(commands, rule));
+      }
       if (rule !== undefined && rule !== "nonzero") warnOnce("fill_rule", "fill_path rule '" + rule + "' ignored (native nonzero)");
       const svg = this._svgWrap("fill_path");
       const p = this.doc.createElementNS(SVG_NS, "path");
@@ -245,7 +268,7 @@
     }
 
     // -- Style state ------------------------------------------------------
-    set_fill_color(r, g, b, a) { this._state.fillColor = rgbaStr(r, g, b, a); this._state.gradient = null; }
+    set_fill_color(r, g, b, a) { this._state.fillColor = rgbaStr(r, g, b, a); this._state.gradient = null; this._state.pattern = null; }
     set_stroke_color(r, g, b, a) { this._state.strokeColor = rgbaStr(r, g, b, a); }
     set_stroke_width(w) { this._state.strokeWidth = w; }
     _gradStops(stops) {
@@ -253,9 +276,11 @@
     }
     set_linear_gradient(x1, y1, x2, y2, stops) {
       const ang = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI + 90;
+      this._state.pattern = null;
       this._state.gradient = "linear-gradient(" + ang + "deg, " + this._gradStops(stops) + ")";
     }
     set_radial_gradient(cx, cy, r, stops) {
+      this._state.pattern = null;
       this._state.gradient = "radial-gradient(circle at " + cx + "px " + cy + "px, " + this._gradStops(stops) + ")";
     }
     set_shadow(ox, oy, blur, color) {
@@ -312,6 +337,81 @@
       const b = pathBounds(commands || []);
       if (b[2] <= b[0] || b[3] <= b[1]) return this._clip(0, 0, 0, 0, 0);
       return this._clip(b[0], b[1], b[2] - b[0], b[3] - b[1], 0);
+    }
+
+
+    // -- Pattern shader ([CXC-R-DRAW-PATTERN-SHADER]) -----------------------
+    // DECLARED DEGRADATION: begin_pattern .. end_pattern RECORD the calls
+    // (instance methods shadowed by a recorder); a fill under the pattern
+    // replays the tile once per cell (save, the matrix, translate to the
+    // cell, clip_rect on the cell, the tile, restore) inside a clip to the
+    // shape, capped at 4096 cells.  Seams at cell edges are the known cost.
+    begin_pattern(w, h) {
+      if (this._patRec) {
+        warnOnce("pattern_nested", "nested begin_pattern ignored (and its end_pattern)");
+        this._patRec.depth += 1;
+        return;
+      }
+      const fw = Number(w), fh = Number(h);
+      const ok = isFinite(fw) && isFinite(fh) && fw > 0 && fh > 0;
+      if (!ok) warnOnce("pattern_size", "begin_pattern size <= 0 or non-numeric; records nothing, fills paint nothing");
+      const rec = { ops: [], w: fw, h: fh, ok: ok, depth: 0 };
+      for (const n of PATTERN_REC_NAMES) this[n] = (...a) => { rec.ops.push([n, a]); };
+      this._patRec = rec;
+    }
+    end_pattern() {
+      const rec = this._patRec;
+      if (!rec) { warnOnce("pattern_end", "end_pattern without begin_pattern: null handle"); return null; }
+      if (rec.depth > 0) { rec.depth -= 1; return null; }
+      for (const n of PATTERN_REC_NAMES) delete this[n];
+      this._patRec = null;
+      return rec.ok ? { ops: rec.ops, w: rec.w, h: rec.h } : null;
+    }
+    set_pattern_shader(handle, x, y, matrix) {
+      warnOnce("pattern_shader", "pattern shader degraded to one tile replay per cell (hairline seams at cell edges)");
+      let m = null;
+      if (matrix && matrix.length === 6 && matrix.every((v) => isFinite(Number(v)))) {
+        m = matrix.map(Number);
+        if (m[0] * m[3] - m[1] * m[2] === 0) m = null;
+      }
+      if (!m) warnOnce("pattern_matrix", "set_pattern_shader matrix is not invertible or not numeric: fills paint nothing");
+      this._state.pattern = { handle: handle, x: Number(x), y: Number(y), m: m };
+    }
+    _patternFill(bounds, clip) {
+      const p = this._state.pattern;
+      if (!p.handle || !p.m) return null;
+      const [a, b, c, d, e, f] = p.m;
+      const det = a * d - b * c;
+      const inv = [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
+      const us = [], vs = [];
+      for (const [px, py] of [[bounds[0], bounds[1]], [bounds[2], bounds[1]], [bounds[2], bounds[3]], [bounds[0], bounds[3]]]) {
+        us.push(inv[0] * px + inv[2] * py + inv[4]);
+        vs.push(inv[1] * px + inv[3] * py + inv[5]);
+      }
+      const w = p.handle.w, h = p.handle.h;
+      const i0 = Math.floor((Math.min(...us) - p.x) / w);
+      const i1 = Math.max(i0, Math.ceil((Math.max(...us) - p.x) / w) - 1);
+      const j0 = Math.floor((Math.min(...vs) - p.y) / h);
+      const j1 = Math.max(j0, Math.ceil((Math.max(...vs) - p.y) / h) - 1);
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) > PATTERN_MAX_CELLS) {
+        warnOnce("pattern_cells", "degraded pattern fill needs more than " + PATTERN_MAX_CELLS + " cells: paints nothing");
+        return null;
+      }
+      this.save();
+      this._state.pattern = null;
+      clip();
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          this.save();
+          this._state.transform = matMul(this._state.transform, p.m);
+          this.translate(p.x + i * w, p.y + j * h);
+          this.clip_rect(0, 0, w, h);
+          for (const [n, args] of p.handle.ops) this[n](...args);
+          this.restore();
+        }
+      }
+      this.restore();
+      return null;
     }
 
     // -- Text -------------------------------------------------------------

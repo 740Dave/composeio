@@ -39,6 +39,18 @@ from typing import Any, List, Optional, Tuple
 from .canvas import Canvas, PathCommand, Size, TextMetrics
 
 
+class RecordedPattern:
+    """The handle a RecordingCanvas's ``end_pattern`` returns: a token that
+    replay binds to the target canvas's own pattern handle."""
+    __slots__ = ("index",)
+
+    def __init__(self, index: int) -> None:
+        self.index = index
+
+    def __repr__(self) -> str:
+        return f"RecordedPattern({self.index})"
+
+
 class RecordingCanvas(Canvas):
     """Canvas implementation that captures calls for later replay."""
 
@@ -60,9 +72,22 @@ class RecordingCanvas(Canvas):
         return len(self._ops)
 
     def replay(self, target: Canvas) -> None:
-        """Issue every recorded call, in order, against *target*."""
+        """Issue every recorded call, in order, against *target*.  A pattern
+        handle recorded by ``end_pattern`` is a token; replay binds it to
+        the handle the TARGET's ``end_pattern`` returns, so the recorded
+        ``set_pattern_shader`` uses the target's own pattern
+        ([CXC-R-DRAW-PATTERN-SHADER])."""
+        handles: dict = {}
         for name, args in self._ops:
-            getattr(target, name)(*args)
+            if name == "end_pattern":
+                handles[args[0]] = target.end_pattern()
+            elif name == "set_pattern_shader":
+                tok = args[0]
+                pat = handles.get(tok) if isinstance(tok, RecordedPattern) \
+                    else tok
+                target.set_pattern_shader(pat, *args[1:])
+            else:
+                getattr(target, name)(*args)
 
     # -- recording core -------------------------------------------------------
 
@@ -134,6 +159,21 @@ class RecordingCanvas(Canvas):
 
     def set_opacity(self, a):
         self._rec("set_opacity", a)
+
+    # -- Pattern shader ([CXC-R-DRAW-PATTERN-SHADER]) -------------------------
+    # recorded verbatim: the REPLAY target implements or degrades it
+
+    def begin_pattern(self, w, h):
+        self._rec("begin_pattern", w, h)
+
+    def end_pattern(self):
+        tok = RecordedPattern(len(self._ops))
+        self._rec("end_pattern", tok)
+        return tok
+
+    def set_pattern_shader(self, pattern, x, y, matrix):
+        self._rec("set_pattern_shader", pattern, x, y, list(matrix)
+                  if isinstance(matrix, (list, tuple)) else matrix)
 
     # -- Transform & Clip ---------------------------------------------------
 
@@ -217,4 +257,4 @@ class RecordingCanvas(Canvas):
         return Size(0, 0)
 
 
-__all__ = ["RecordingCanvas"]
+__all__ = ["RecordedPattern", "RecordingCanvas"]

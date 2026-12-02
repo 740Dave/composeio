@@ -46,7 +46,8 @@ SCENE_W, SCENE_H = 320, 240
 # Capability tags a backend may lack (mirrors the CYD subset gap list)
 CAP_FULL = {"fill_arc", "paths", "transforms", "draw_image", "opacity",
             "round_rect", "gradients", "shadow", "clip_round_rect",
-            "vector_text", "fill_rule", "clip_path", "save_layer"}
+            "vector_text", "fill_rule", "clip_path", "save_layer",
+            "pattern_shader"}
 # fill_rule / clip_path / save_layer ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]):
 # only Skia implements them; every other backend DECLARES the degradation
 # (native fill rule, bounding-box clip, per-paint alpha), so their scenes
@@ -417,11 +418,56 @@ def scene_save_layer_degraded(c: Canvas) -> None:
     c.fill_rect(240, 130, 60, 80)
 
 
+def _seam_tile_fill(c: Canvas, begin, end, shader) -> None:
+    """[CXC-R-DRAW-PATTERN-SHADER] test (1): one opaque rectangle filling
+    the whole 10 x 10 cell, matrix rotate(30) * scale(1.37), filling a
+    rectangle.  A seam pixel inside the rectangle is a failure."""
+    import math
+    _bg(c)
+    begin(10, 10)
+    c.set_fill_color(0xFF, 0xA7, 0x26)
+    c.fill_rect(0, 0, 10, 10)
+    h = end()
+    co, si = math.cos(math.radians(30)), math.sin(math.radians(30))
+    c.save()
+    shader(h, 0.0, 0.0, [co * 1.37, si * 1.37, -si * 1.37, co * 1.37,
+                         0.0, 0.0])
+    c.fill_rect(20, 20, 280, 200)
+    c.restore()
+
+
+def scene_pattern_seam(c: Canvas) -> None:
+    _seam_tile_fill(c, c.begin_pattern, c.end_pattern, c.set_pattern_shader)
+
+
+def scene_pattern_seam_degraded(c: Canvas) -> None:
+    """Negative control: the same fill through the ABC's declared
+    degradation (one tile replay per cell): hairline seams."""
+    _seam_tile_fill(c, lambda w, h: Canvas.begin_pattern(c, w, h),
+                    lambda: Canvas.end_pattern(c),
+                    lambda *a: Canvas.set_pattern_shader(c, *a))
+
+
+def scene_pattern_circles(c: Canvas) -> None:
+    """[CXC-R-DRAW-PATTERN-SHADER] test (2): a circle in a 10 x 10 cell,
+    identity matrix: circle centres at the cell centres."""
+    _bg(c)
+    c.begin_pattern(10, 10)
+    c.set_fill_color(0x42, 0xA5, 0xF5)
+    c.fill_circle(5, 5, 3)
+    h = c.end_pattern()
+    c.save()
+    c.set_pattern_shader(h, 0.0, 0.0, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+    c.fill_rect(20, 20, 280, 200)
+    c.restore()
+
+
 #: golden scene -> its degraded negative control
 NEGATIVE_CONTROLS = {
     "fill_rule": scene_fill_rule_degraded,
     "clip_path": scene_clip_path_degraded,
     "save_layer": scene_save_layer_degraded,
+    "pattern_seam": scene_pattern_seam_degraded,
 }
 
 
@@ -507,6 +553,9 @@ SCENES: List[Scene] = [
     Scene("fill_rule", scene_fill_rule, frozenset({"paths", "fill_rule"})),
     Scene("clip_path", scene_clip_path, frozenset({"paths", "clip_path"})),
     Scene("save_layer", scene_save_layer, frozenset({"save_layer"})),
+    Scene("pattern_seam", scene_pattern_seam, frozenset({"pattern_shader"})),
+    Scene("pattern_circles", scene_pattern_circles,
+          frozenset({"pattern_shader"})),
     Scene("svg_simple", scene_svg_simple),
     Scene("svg_complex", scene_svg_complex,
           frozenset({"paths", "transforms", "gradients", "opacity"})),
