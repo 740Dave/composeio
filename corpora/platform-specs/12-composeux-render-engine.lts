@@ -159,6 +159,9 @@ The platform backend implements these drawing functions. All coordinates are in 
 | `set_radial_gradient(cx, cy, r, stops)` | Center + radius + stops | Radial gradient |
 | `set_shadow(offset_x, offset_y, blur, color)` | Shadow parameters | Drop shadow for subsequent draws |
 | `set_opacity(a)` | 0.0 - 1.0 | Global opacity multiplier |
+| `begin_pattern(w, h)` | Tile size, logical px | Start recording the following calls into one pattern tile ([CXC-R-DRAW-PATTERN-SHADER]) |
+| `end_pattern()` | — | Stop recording; returns a pattern handle |
+| `set_pattern_shader(pattern, x, y, matrix)` | Handle, cell origin, six-number affine | Repeating-pattern paint for subsequent fills, one shader, no per-cell seams ([CXC-R-DRAW-PATTERN-SHADER]) |
 
 #### Transform and Clip
 
@@ -244,9 +247,12 @@ The platform backend implements these drawing functions. All coordinates are in 
 - definition: `clip_path(commands, rule)` intersects the current clip region with the interior of the path `commands` under `rule` (`nonzero` or `evenodd`, default `nonzero`). The path is interpreted in the CURRENT transform, exactly as `clip_rect` is. The clip persists until the enclosing `restore()` pops it, and clips only ever narrow (intersect), never widen.
 - requirement: with a backend that implements it, drawing outside the path interior MUST leave no pixels, and the clip edge SHOULD be anti-aliased on backends whose paths are anti-aliased.
 - boundary: an EMPTY command list yields an EMPTY clip (nothing draws until `restore()`); it does not mean "no clip". A degenerate path (zero area) likewise yields an empty clip. An invalid `rule` is handled as in [CXC-R-DRAW-FILL-RULE].
-- degradation: a backend that does not implement it intersects the clip with the axis-aligned bounding box of the path (as transformed by the current transform) via `clip_rect`, and warns once per process. This is the behaviour an SVG `clipPath` had before this primitive existed.
+- degradation: a backend that does not implement it intersects the clip with the axis-aligned bounding box of the path, taken in the CURRENT USER SPACE (the space the path is authored in), applied with `clip_rect` under the current transform, and warns once per process. Under a rotation the clip is therefore the ROTATED box: it can over-include, and never cuts content that the true path clip would keep. This is the behaviour an SVG `clipPath` had before this primitive existed.
 - test: a star path used as a clip over a filled rectangle leaves only the star's pixels filled; a nested second `clip_path` leaves only the intersection; after `restore()` the full rectangle draws again.
 - part-of: [CXC-R-DRAW-CONTRACT]
+- known-limit: a degraded path clip is a box in user space, so under rotation its edges are rotated with the content; it over-includes and is never tighter than the true clip.
+- known-limit-test: on a backend that degrades, a group rotated by 30 degrees whose clipPath is a star: every pixel the true (Skia) clip keeps is also drawn on the degraded backend; extra pixels inside the rotated box are expected and not a failure.
+- architect-ruling: [A] architect ruling 2026-12-02 #6 (fallback clip under rotation): accepted as a stated limit; the box is taken in current user space, so under rotation the clip is the rotated box.
 
 ### [CXC-R-DRAW-SAVE-LAYER] Group opacity: save_layer / restore
 
@@ -277,7 +283,7 @@ The platform backend implements these drawing functions. All coordinates are in 
   - counter_response: "The contract defines the seam, not the capability inventory (the decode_image precedent above): a constrained tier degrades visibly, with a one-time warning, rather than omitting the entry point silently. The degradations are the behaviour those tiers already had."
   - invalidating_assumption: "That a bounding-box clip, per-paint alpha and a native fill rule are acceptable degradations on the constrained tiers. If a deployed constrained-tier screen needs a true path clip or group fade as load-bearing UI, that tier's implementation moves up the priority list."
   - implication: "A backend author reading only the contract learns three new seams and their stated degradations. The SVG and Lottie front-ends emit the primitives unconditionally and never test for the backend."
-- see-also: [CXC-SVG-PARSER], [CXC-SVG-PATTERN], [CXC-LOT-RENDER]
+- see-also: [CXC-SVG-PARSER], [CXC-SVG-PATTERN], [CXC-LOT-RENDER], [CXC-R-DRAW-PATTERN-SHADER]
 - part-of: [CXC-R-DRAW-CONTRACT]
 
 ### [CXC-R-DRAW-PRIMITIVES-EVIDENCE] Evidence slots: fill rule, path clip and group opacity
@@ -290,6 +296,35 @@ The platform backend implements these drawing functions. All coordinates are in 
 - degraded-backend-test: EMPTY
 - degraded-backend-shape: on ONE non-Skia backend the degradation is exercised and matches the stated behaviour: bounding-box clip, per-paint alpha, native fill rule, with the one-time warning observed. Backend and result are recorded here when run.
 - part-of: [CXC-R-DRAW-PRIMITIVES-ENVELOPE]
+
+### [CXC-R-DRAW-PATTERN-SHADER] Pattern shader: begin_pattern / end_pattern / set_pattern_shader
+
+- definition: Three Canvas calls add a repeating-pattern paint. `begin_pattern(w, h)` starts recording the drawing calls that follow into one tile of w x h logical units (tile space, origin (0, 0) at the top left) and `end_pattern()` stops recording and returns a pattern handle. `set_pattern_shader(pattern, x, y, matrix)` makes the pattern the current paint, as `set_linear_gradient` does: it is style state, popped by `restore()`, and it applies to fills (`fill_path`, `fill_rect`, `fill_round_rect`, `fill_circle`, `fill_arc`) under the same rule as a gradient ([CXC-R-DRAW-FILL-RULE] scope).
+- signature-begin-pattern: `begin_pattern(w, h)`: w and h are numbers > 0 in tile units. Calls made until the matching `end_pattern()` are recorded, not drawn; they use the tile's own coordinates, with the tile's top-left corner at (0, 0). Recording is clipped to the cell (0, 0, w, h).
+- signature-end-pattern: `end_pattern()` returns a pattern handle for the tile just recorded. The handle is valid for the draw pass in which it was returned; a front-end records again on the next pass, and a backend MAY cache by content.
+- signature-set-pattern-shader: `set_pattern_shader(pattern, x, y, matrix)`: `x`, `y` are the pattern-space origin of cell (0, 0); `matrix` is six numbers [a, b, c, d, e, f] in the order of SVG `matrix(a b c d e f)` (x' = a*x + c*y + e, y' = b*x + d*y + f) mapping pattern space to the USER space current at the time of the fill (the transform in force at the fill then maps user space to the device).
+- semantics: Cell (i, j), for every integer i and j, has its origin at pattern-space (x + i * w, y + j * h), w and h being the recorded tile's size, and shows the recorded content clipped to the cell. The cells cover the whole plane, so a fill shows exactly the part of that plane under the filled shape.
+- seamless: The pattern is ONE paint. Adjacent cells are not drawn as separate clipped calls, so no hairline appears on a shared cell edge at any matrix, scale or fractional offset. A device pixel whose coverage lies wholly inside opaque recorded content, on either side of a cell edge, MUST come out exactly the content colour.
+- boundary: `w` or `h` <= 0 or non-numeric: `begin_pattern` records nothing, `end_pattern()` returns a null handle, and a fill under a null handle paints nothing; warn once per process. A `matrix` that is not invertible (a*d - b*c = 0) or has a non-numeric member: fills under it paint nothing; warn once. `end_pattern()` without a `begin_pattern`: returns a null handle; warn once. A `begin_pattern` while another is recording is a caller error: the inner `begin_pattern` and its `end_pattern` are ignored; warn once. A recording left open at `present()` is closed by the backend; warn once.
+- stroke: A pattern paints fills only. A stroke uses the stroke colour state; a pattern is not a stroke paint.
+- skia: The Skia backend IMPLEMENTS the primitive with its repeating picture shader, so tiling is one draw per fill, not one per cell.
+- degradation: A backend without the primitive replays the recorded tile once per cell at each fill, with the fill's shape as a clip, each cell inside `save`, the matrix as `translate`/`rotate`/`scale`, `clip_rect` on the cell and `restore`; the number of cells needed to cover the shape is capped at 4096 per fill, above which the fill paints nothing. It warns once per process that the pattern shader was degraded. Hairline seams at cell edges are the known cost of this path and are exactly what the seamless requirement above forbids on a backend that implements the primitive.
+- test: (1) a tile that is one opaque rectangle covering the whole 10 x 10 cell, set with matrix [cos30, sin30, -sin30, cos30, 0, 0] times a scale of 1.37, filling a 100 x 100 rectangle: every pixel at least one pixel inside the rectangle's edge equals the tile colour exactly (zero seam pixels); (2) a tile holding one circle, cell 10 x 10, identity matrix, fills 100 x 100 with the circle centres at the cell centres (100 circles); (3) `x = 5, y = 5` shifts the circle centres by (5, 5) modulo the cell; (4) `w = 0` paints nothing and warns once; (5) a non-invertible matrix paints nothing and warns once; (6) after `restore()` the previous paint is back.
+- negative-control: The degraded path rendering of test (1) MUST show seam pixels (verified by running it, not assumed); if the degraded path happens to show none for the chosen case, the case is changed until it does, so test (1) can fail.
+- architect-ruling: [A] architect ruling 2026-12-02 #7 (tile seams): build the pattern-shader primitive now; do NOT widen the golden tolerance to hide the seam. Backends are extended to meet the contract; the SVG front-end lowers `<pattern>` to it ([CXC-SVG-PATTERN]).
+- part-of: [CXC-R-DRAW-CONTRACT]
+- see-also: [CXC-SVG-PATTERN], [CXC-R-DRAW-PRIMITIVES-ENVELOPE], [CXC-R-DRAW-PATTERN-SHADER-EVIDENCE]
+
+### [CXC-R-DRAW-PATTERN-SHADER-EVIDENCE] Evidence slots: pattern shader
+
+- slot-purpose: per [DX-SPEC-CARRIES-ITS-EVIDENCE], every slot stays `EMPTY` until a real run fills it. `EMPTY` is the record that it has not run.
+- golden-skia-pattern-seam: EMPTY
+- golden-shape: test (1) of [CXC-R-DRAW-PATTERN-SHADER] rendered by the Skia backend at a fixed size and pinned by hash, plus a second golden for test (2).
+- seam-tolerance: NONE. These goldens carry NO allowance for tile seams: a seam pixel is a failure, and the comparison tolerance is the same one every other golden of this contract uses. A tolerance widened to hide a seam is an instrument that can only report success.
+- negative-control: EMPTY (the degraded-path rendering of test (1), run and seen to differ from the golden by more than the comparison tolerance)
+- degraded-backend-test: EMPTY (the per-cell degraded path exercised on one non-Skia backend, with the one-time warning observed)
+- builder-measurement: EMPTY (the 1.8 percent differing-pixel seam measured on the tile-by-tile path at one animation frame before this primitive existed; to be re-measured on the shader path, expected 0)
+- part-of: [CXC-R-DRAW-PATTERN-SHADER]
 
 ### [CXC-R-DRAW-FONT] Font Strategy
 
@@ -337,7 +372,7 @@ The engine includes a platform-independent SVG parser that converts SVG elements
 | `<linearGradient>` | `set_linear_gradient` |
 | `<radialGradient>` | `set_radial_gradient` |
 | `<clipPath>` | `clip_path` (arbitrary path clip, [CXC-R-DRAW-CLIP-PATH]); a rectangle-only clipPath MAY lower to `clip_rect` / `clip_round_rect` |
-| `<pattern>` | `save` + `clip_path` + tiled child drawing + `restore` ([CXC-SVG-PATTERN]) |
+| `<pattern>` | `save` + `begin_pattern` / `end_pattern` + `set_pattern_shader` + `fill_path` + `restore` ([CXC-SVG-PATTERN], [CXC-R-DRAW-PATTERN-SHADER]) |
 | `opacity` on a group | `save_layer` ([CXC-R-DRAW-SAVE-LAYER]) |
 | `fill-rule` | `fill_path(commands, rule)` ([CXC-R-DRAW-FILL-RULE]) |
 | SMIL `<animate>`, `<animateTransform>` | Evaluated as a pure function of time, lowered to the calls above per frame ([CXC-SVG-SMIL]) |
@@ -1241,6 +1276,8 @@ Each phase is independently useful. Phase 1 replaces CTk widget rendering. Phase
 | CXC-R-C39 | Designer-family window resize parity ([CXC-R-WINDOW-RESIZE]) | Each Designer-family standalone viewer scene (console, decisions, doc, dsd) opens resizable with content reflow — headless geometry test asserts zero widget overlap / out-of-bounds clip across ≥3 client sizes — AND persists + restores its `window_key` geometry, OR its scene/spec records a `fixed-size:` reason |
 | CXC-R-C40 | Fill rule, path clip and group opacity on Skia ([CXC-R-DRAW-PRIMITIVES-ENVELOPE]) | The three goldens of [CXC-R-DRAW-PRIMITIVES-EVIDENCE] pass on Skia and each differs from its degraded negative control |
 | CXC-R-C41 | Declared degradation of the three primitives | On one non-Skia backend, a bounding-box clip, per-paint alpha and native fill rule are produced with a one-time warning and no crash |
+| CXC-R-C42 | Pattern shader on Skia ([CXC-R-DRAW-PATTERN-SHADER]) | The goldens of [CXC-R-DRAW-PATTERN-SHADER-EVIDENCE] pass on Skia with NO seam tolerance and the degraded-path negative control differs from them |
+| CXC-R-C43 | Declared degradation of the pattern shader | On one non-Skia backend the per-cell path is produced with a one-time warning, a 4096-cell cap, and no crash |
 
 ---
 
