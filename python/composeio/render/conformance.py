@@ -29,6 +29,19 @@ Scene is flagged ``exact`` (the pattern-shader goldens, per
 [CXC-R-DRAW-PATTERN-SHADER-EVIDENCE] seam-tolerance), which must be
 pixel-identical.
 
+Per-platform exact goldens (spec 12 known limit: linear-filtered image
+sampling under rotation is not bit-identical across Skia builds).  The
+verifier looks up a golden by scene AND platform key -- ``platform_key()``,
+``<os>-<machine>-skia-python-<version>`` (e.g.
+``linux-aarch64-skia-python-144.0.post2``).  When
+``conformance_golden/platform/<key>/<scene>.png`` exists it replaces the
+default golden for that key only, and is still compared with the scene's
+own criterion (exact stays exact).  It is ADMITTED only when its diff image
+``<scene>.diff.png`` (vs the default golden) and its diagnosis
+``<scene>.diagnosis.json`` sit beside it and the diagnosis describes exactly
+those bytes (see ``resolve_golden``); otherwise the scene FAILS as refused.
+A refused platform golden never falls back to the default silently.
+
 The C++/CYD side runs the same scenes via cyd/ (scene list mirrored in
 firmware); its captures are compared with the same goldens through
 pixel_comparison.py / cyd_dashboard_crosscheck.py.
@@ -37,11 +50,14 @@ pixel_comparison.py / cyd_dashboard_crosscheck.py.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import math
 import os
+import platform
 import sys
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .canvas import (ArcTo, Canvas, Close, CurveTo, GradientStop, LineTo,
                      MoveTo, QuadTo)
@@ -621,6 +637,112 @@ SCENES: List[Scene] = [
 ]
 
 GOLDEN_DIR = os.path.join(os.path.dirname(__file__), "conformance_golden")
+#: platform goldens live in GOLDEN_DIR/<this>/<platform key>/
+PLATFORM_GOLDEN_SUBDIR = "platform"
+#: keys a platform golden's diagnosis must carry
+DIAGNOSIS_KEYS = ("scene", "platform_key", "platform_golden_sha256",
+                  "default_golden_sha256", "differing_pixels", "diff_image",
+                  "cause", "evidence", "ratified_by")
+
+
+def _skia_python_version() -> str:
+    try:
+        import importlib.metadata
+        return importlib.metadata.version("skia-python")
+    except Exception:  # not installed as a distribution: ask the module
+        import skia
+        return skia.__version__
+
+
+def platform_key() -> str:
+    """This host's golden key: OS, machine architecture, skia-python version
+    -- the three things a Skia rasteriser build is identified by here."""
+    return (f"{platform.system().lower()}-{platform.machine().lower()}"
+            f"-skia-python-{_skia_python_version()}")
+
+
+def _sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _refusal(golden_dir: str, scene_name: str, key: str,
+             pdir: str, pgolden: str) -> Optional[str]:
+    """Why the platform golden *pgolden* is NOT admitted, or None."""
+    default = os.path.join(golden_dir, f"{scene_name}.png")
+    diag_path = os.path.join(pdir, f"{scene_name}.diagnosis.json")
+    diff_path = os.path.join(pdir, f"{scene_name}.diff.png")
+    if not os.path.isfile(default):
+        return "no default golden to diagnose against"
+    if not os.path.isfile(diag_path):
+        return f"no diagnosis file beside it ({scene_name}.diagnosis.json)"
+    if not os.path.isfile(diff_path):
+        return f"no diff image beside it ({scene_name}.diff.png)"
+    try:
+        with open(diag_path) as fh:
+            diag = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return f"diagnosis unreadable: {exc}"
+    if not isinstance(diag, dict):
+        return "diagnosis is not a JSON object"
+    missing = [k for k in DIAGNOSIS_KEYS if k not in diag]
+    if missing:
+        return f"diagnosis lacks {', '.join(missing)}"
+    for k in ("cause", "ratified_by"):
+        if not str(diag[k]).strip():
+            return f"diagnosis {k} is empty"
+    if not diag["evidence"]:
+        return "diagnosis evidence is empty"
+    if diag["scene"] != scene_name:
+        return f"diagnosis scene is {diag['scene']!r}, not {scene_name!r}"
+    if diag["platform_key"] != key:
+        return f"diagnosis platform_key is {diag['platform_key']!r}, not {key!r}"
+    if diag["diff_image"] != f"{scene_name}.diff.png":
+        return f"diagnosis diff_image is {diag['diff_image']!r}"
+    if diag["platform_golden_sha256"] != _sha256(pgolden):
+        return "diagnosis platform_golden_sha256 does not match the golden"
+    if diag["default_golden_sha256"] != _sha256(default):
+        return ("diagnosis default_golden_sha256 does not match the default "
+                "golden (regenerated since the diagnosis?)")
+    measured = _differing_pixels(default, pgolden)
+    if diag["differing_pixels"] != measured:
+        return (f"diagnosis differing_pixels is {diag['differing_pixels']}, "
+                f"measured {measured}")
+    from PIL import Image
+    try:
+        with Image.open(diff_path) as d, Image.open(default) as g:
+            if d.size != g.size:
+                return f"diff image is {d.size}, golden is {g.size}"
+            marked = d.size[0] * d.size[1] - d.convert("L").histogram()[0]
+    except OSError as exc:
+        return f"diff image unreadable: {exc}"
+    if marked != measured:
+        return (f"diff image marks {marked} px, the goldens differ in "
+                f"{measured}")
+    return None
+
+
+def resolve_golden(golden_dir: str, scene_name: str,
+                   key: Optional[str] = None
+                   ) -> Tuple[str, str, Optional[str]]:
+    """Return (golden path, source, refusal) for *scene_name* on *key*
+    (default: this host's ``platform_key()``).
+
+    source is ``"default"`` or ``"platform/<key>"``.  refusal is None when
+    the returned golden may be used; otherwise it names why the platform
+    golden for this key was refused (the path is then the refused file and
+    the caller must FAIL the scene, not fall back)."""
+    key = platform_key() if key is None else key
+    default = os.path.join(golden_dir, f"{scene_name}.png")
+    pdir = os.path.join(golden_dir, PLATFORM_GOLDEN_SUBDIR, key)
+    pgolden = os.path.join(pdir, f"{scene_name}.png")
+    if not os.path.isfile(pgolden):
+        return default, "default", None
+    return (pgolden, f"{PLATFORM_GOLDEN_SUBDIR}/{key}",
+            _refusal(golden_dir, scene_name, key, pdir, pgolden))
 
 
 # ---------------------------------------------------------------------------
@@ -664,12 +786,16 @@ def _differing_pixels(golden_png: str, test_png: str) -> int:
         return a.size[0] * a.size[1] - m.histogram()[0]
 
 
+_host_platform_key = platform_key  # verify_backend's parameter shadows it
+
+
 def verify_backend(canvas_factory: Callable[[], Canvas],
                    capabilities: set = CAP_FULL,
                    golden_dir: str = GOLDEN_DIR,
                    out_dir: str | None = None,
                    near_match_gate: float = 99.9,
-                   scenes: Optional[List[Scene]] = None) -> Dict[str, dict]:
+                   scenes: Optional[List[Scene]] = None,
+                   platform_key: Optional[str] = None) -> Dict[str, dict]:
     """Render every scene through *canvas_factory* and pixel-diff against
     goldens.  Returns {scene: {status, stats}}.  A backend that cannot
     save_png must expose read-back another way (CYD uses its capture path).
@@ -677,7 +803,13 @@ def verify_backend(canvas_factory: Callable[[], Canvas],
     A scene flagged ``exact`` passes only when the render is pixel-identical
     to its golden (``differing_pixels == 0``); every other scene passes at
     ``near_match_pct >= near_match_gate``.  *scenes* defaults to SCENES.
+
+    Each scene's golden is ``resolve_golden(golden_dir, scene, platform_key)``
+    (*platform_key* defaults to this host's); the result's ``golden`` names
+    which one was used.  A refused platform golden FAILS the scene with the
+    reason in ``refused``.
     """
+    key = _host_platform_key() if platform_key is None else platform_key
     sys.path.insert(0, os.path.join(os.path.dirname(__file__),
                                     os.pardir, os.pardir, "scripts"))
     try:
@@ -699,7 +831,12 @@ def verify_backend(canvas_factory: Callable[[], Canvas],
             results[scene.name] = {"status": "SKIP",
                                    "missing": sorted(missing)}
             continue
-        golden = os.path.join(golden_dir, f"{scene.name}.png")
+        golden, source, refused = resolve_golden(golden_dir, scene.name, key)
+        if refused is not None:
+            results[scene.name] = {"status": "FAIL", "exact": scene.exact,
+                                   "golden": source, "golden_path": golden,
+                                   "refused": refused}
+            continue
         if not os.path.isfile(golden):
             results[scene.name] = {"status": "NO_GOLDEN"}
             continue
@@ -716,6 +853,8 @@ def verify_backend(canvas_factory: Callable[[], Canvas],
             ok = stats["near_match_pct"] >= near_match_gate
         results[scene.name] = {"status": "PASS" if ok else "FAIL",
                                "exact": scene.exact,
+                               "golden": source,
+                               "golden_path": golden,
                                "differing_pixels": differing,
                                "near_match_pct": stats["near_match_pct"],
                                "max_delta": stats["max_delta"],
@@ -742,6 +881,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # default / --verify: self-check the reference backend
     from .skia_backend import SkiaCanvas
+    print(f"# platform key: {platform_key()}")
     results = verify_backend(SkiaCanvas, CAP_FULL, golden_dir=args.golden_dir,
                              out_dir=args.out_dir)
     failed = 0
@@ -751,6 +891,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             line += f"  near-match={r['near_match_pct']:.2f}%  max_delta={r['max_delta']}"
             if r.get("exact"):
                 line += f"  exact: differing_pixels={r['differing_pixels']}"
+        if r.get("golden", "default") != "default":
+            line += f"  golden={r['golden']}"
+        if "refused" in r:
+            line += f"  refused platform golden: {r['refused']}"
         if r["status"] == "FAIL":
             failed += 1
         print(line)

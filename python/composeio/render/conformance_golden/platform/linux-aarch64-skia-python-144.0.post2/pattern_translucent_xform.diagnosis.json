@@ -1,0 +1,38 @@
+{
+ "scene": "pattern_translucent_xform",
+ "platform_key": "linux-aarch64-skia-python-144.0.post2",
+ "platform_golden_sha256": "a06db500c8b39d71ec1fb935dc77fa4c4e337c88a29194e6e04778dd8f02aa97",
+ "default_golden_sha256": "6b02f2bcfec6a1a0de94261ab2ee834afded61c02050cc2d5ab7d59073ddb058",
+ "differing_pixels": 1,
+ "diff_image": "pattern_translucent_xform.diff.png",
+ "pixels": [
+  {
+   "xy": [
+    269,
+    164
+   ],
+   "default_rgba": [
+    30,
+    34,
+    50,
+    255
+   ],
+   "platform_rgba": [
+    29,
+    32,
+    48,
+    255
+   ]
+  }
+ ],
+ "source": "Raspberry Pi 5 render of the scene by `python -m composeio.render.conformance --verify` at a17866e (skia-python 144.0.post2, Linux aarch64); the default golden is the macOS arm64 render, same skia-python version.",
+ "cause": "Skia's linear-filtered image sampling under rotation differs between the macOS arm64 and linux aarch64 skia-python 144.0.post2 wheels. The pattern tile rasters are identical on both hosts (12x12 tile 3114ae1aeddc9328, 17x17 scaled tile b20e5d6dd5be0333, truncated sha256 of the premultiplied RGBA bytes); the scene differs only in the image-shader sample at (269,164). Nearest sampling is identical on both; cubic (Mitchell) also differs by 1 px. Across 10 pattern matrices only rot30*s1.37 with a fractional origin differs under linear sampling. A plain rotated drawImage (no pattern) differs in 12 of 18 transforms, 1-37 px, max delta 4, from a byte-identical source PNG, so this is an engine-wide per-build sampling difference (spec 12 known limit), not a pattern defect. Root cause inside Skia not confirmed.",
+ "evidence": [
+  "g14/svg-pi-fix/pi-out/conformance-verify-pi-green.txt (Pi verify at a17866e: 1 px, max delta 2)",
+  "g14/svg-pi-fix/pi-out/diag/diag-xform-mac.json and diag-xform-pi.json (tile hashes, per-sampling pixel)",
+  "g14/svg-pi-fix/pi-out/diag/pattern_translucent_xform-green-diff.json and -diff-mask.png (this diff image)",
+  "g14/svg-pi-fix/evidence-sampling-sweep-mac-vs-pi.txt (10 matrices x 3 samplings)",
+  "g14/svg-pi-fix/evidence-drawimage-rotated-mac-vs-pi.txt (plain rotated drawImage, 12 of 18 differ)"
+ ],
+ "ratified_by": "composeux-architect, RULINGS-PI-FIX-2026-12-02 ruling 2: pattern_translucent_xform gets a Pi golden (linux-aarch64, skia-python 144.0.post2) from the Pi render, with pi-out/diag as its diagnosis; it stays exact."
+}
