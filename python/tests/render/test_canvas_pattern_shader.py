@@ -52,6 +52,13 @@ GOLDEN_SHA256 = {
     "pattern_translucent_xform":
         "1918991da545f92b33016a92490bfab5f5c0bf3bfb61d549564a03a031bbf8d1",
 }
+#: per-platform pins, for the platform goldens the conformance verifier
+#: admits (conformance.resolve_golden; architect ruling 2,
+#: RULINGS-PI-FIX-2026-12-02).  (scene, platform key) -> sha256.
+PLATFORM_GOLDEN_SHA256 = {
+    ("pattern_translucent_xform", "linux-aarch64-skia-python-144.0.post2"):
+        "628a624dec1655a5ea1188cc2fd14ffc7d182730548a810a0e23c0d215dd7485",
+}
 
 TILE = (0xFF, 0xA7, 0x26)
 BG = (0x1E, 0x1E, 0x2E)
@@ -314,8 +321,12 @@ def _render_scene(name, cls=SkiaCanvas):
 
 
 def _golden(name):
+    """The golden the shared verifier uses on this host (platform golden
+    when one is admitted for this key, else the default)."""
     import skia
-    img = skia.Image.open(os.path.join(cf.GOLDEN_DIR, f"{name}.png"))
+    path, _, refused = cf.resolve_golden(cf.GOLDEN_DIR, name)
+    assert refused is None, (name, refused)
+    img = skia.Image.open(path)
     return img.toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
 
 
@@ -324,7 +335,22 @@ def test_pattern_golden_exact_and_pinned_by_hash(name):
     actual = _render_scene(name)
     assert np.array_equal(actual, _golden(name)), name
     digest = hashlib.sha256(np.ascontiguousarray(actual).tobytes()).hexdigest()
-    assert digest == GOLDEN_SHA256[name], (name, digest)
+    want = PLATFORM_GOLDEN_SHA256.get((name, cf.platform_key()),
+                                      GOLDEN_SHA256[name])
+    assert digest == want, (name, cf.platform_key(), digest)
+
+
+@pytest.mark.parametrize("scene,key", sorted(PLATFORM_GOLDEN_SHA256))
+def test_platform_golden_pins_match_the_packaged_platform_goldens(scene, key):
+    """The per-platform pin is the pixel hash of the admitted platform
+    golden for that key (checked on every host, not only on that key)."""
+    import skia
+    path, source, refused = cf.resolve_golden(cf.GOLDEN_DIR, scene, key)
+    assert (source, refused) == (f"platform/{key}", None)
+    px = skia.Image.open(path).toarray(
+        colorType=skia.ColorType.kRGBA_8888_ColorType)
+    digest = hashlib.sha256(np.ascontiguousarray(px).tobytes()).hexdigest()
+    assert digest == PLATFORM_GOLDEN_SHA256[(scene, key)]
 
 
 def test_pattern_seam_golden_itself_has_zero_seam_pixels():
