@@ -17,7 +17,8 @@ from PIL import Image
 from composeio.render import conformance as conf
 from composeio.render.skia_backend import SkiaCanvas
 
-EXACT_SCENES = {"pattern_seam", "pattern_circles"}
+EXACT_SCENES = {"pattern_seam", "pattern_circles", "pattern_translucent",
+                "pattern_translucent_xform"}
 
 
 def _plant_seam(png_path: str, npix: int, row: int = 100, col0: int = 60):
