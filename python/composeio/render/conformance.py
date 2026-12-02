@@ -474,6 +474,48 @@ def scene_pattern_circles(c: Canvas) -> None:
     c.restore()
 
 
+def _translucent_tile(c: Canvas):
+    """A 12 x 12 tile whose content is partially transparent and
+    anti-aliased: a circle at alpha 0xA0 and a rectangle at alpha 0x60 on
+    fractional edges.  Unlike the opaque seam tile, every edge pixel here
+    carries a premultiplied colour whose 8-bit rounding is visible, so a
+    backend whose tile precision differs by platform cannot pass it."""
+    c.begin_pattern(12, 12)
+    c.set_fill_color(0x26, 0xA6, 0x9A, 0xA0)
+    c.fill_circle(6, 6, 3.5)
+    c.set_fill_color(0xEF, 0x53, 0x50, 0x60)
+    c.fill_rect(1.5, 7.25, 9, 3)
+    return c.end_pattern()
+
+
+def scene_pattern_translucent(c: Canvas) -> None:
+    """[CXC-R-DRAW-PATTERN-SHADER] tile-precision golden: the translucent
+    anti-aliased tile, identity matrix.  Exact on every platform
+    (rule-pattern-goldens-exact-every-platform): this is the case the
+    Raspberry Pi 5 picture-shader tile (float precision) failed while the
+    macOS one (8-bit) passed."""
+    _bg(c)
+    h = _translucent_tile(c)
+    c.save()
+    c.set_pattern_shader(h, 0.0, 0.0, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+    c.fill_rect(20, 20, 280, 200)
+    c.restore()
+
+
+def scene_pattern_translucent_xform(c: Canvas) -> None:
+    """The same translucent tile under rotate(30) * scale(1.37) at a
+    fractional cell origin: the tile is rasterised at device scale and
+    sampled with filtering, so this pins the scaled tile path exactly."""
+    _bg(c)
+    h = _translucent_tile(c)
+    co, si = math.cos(math.radians(30)), math.sin(math.radians(30))
+    c.save()
+    c.set_pattern_shader(h, 0.5, 0.25, [co * 1.37, si * 1.37, -si * 1.37,
+                                        co * 1.37, 0.0, 0.0])
+    c.fill_rect(20, 20, 280, 200)
+    c.restore()
+
+
 #: golden scene -> its degraded negative control
 NEGATIVE_CONTROLS = {
     "fill_rule": scene_fill_rule_degraded,
@@ -568,6 +610,10 @@ SCENES: List[Scene] = [
     Scene("pattern_seam", scene_pattern_seam, frozenset({"pattern_shader"}),
           exact=True),
     Scene("pattern_circles", scene_pattern_circles,
+          frozenset({"pattern_shader"}), exact=True),
+    Scene("pattern_translucent", scene_pattern_translucent,
+          frozenset({"pattern_shader"}), exact=True),
+    Scene("pattern_translucent_xform", scene_pattern_translucent_xform,
           frozenset({"pattern_shader"}), exact=True),
     Scene("svg_simple", scene_svg_simple),
     Scene("svg_complex", scene_svg_complex,

@@ -46,6 +46,10 @@ GOLDEN_SHA256 = {
         "8005ea2fd3af9319462526a537222eb371db795d3f8549cfbdc0b978e3190138",
     "pattern_circles":
         "a52422b1f3532d026025a15fa9ca25741fef540aa812fcbdea5fd04ef593ad94",
+    "pattern_translucent":
+        "880d01af228c132e2556310e8250561741faaff9188f2702e0b3e31d35dc590a",
+    "pattern_translucent_xform":
+        "1918991da545f92b33016a92490bfab5f5c0bf3bfb61d549564a03a031bbf8d1",
 }
 
 TILE = (0xFF, 0xA7, 0x26)
@@ -314,7 +318,7 @@ def _golden(name):
     return img.toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
 
 
-@pytest.mark.parametrize("name", ["pattern_seam", "pattern_circles"])
+@pytest.mark.parametrize("name", sorted(GOLDEN_SHA256))
 def test_pattern_golden_exact_and_pinned_by_hash(name):
     actual = _render_scene(name)
     assert np.array_equal(actual, _golden(name)), name
@@ -343,3 +347,48 @@ def surface_to_array_of(draw):
     draw(c)
     c.present()
     return surface_to_array(c)
+
+
+# ---------------------------------------------------------------------------
+# Tile precision is the ENGINE's, never the wheel's
+# ---------------------------------------------------------------------------
+#
+# Raspberry Pi 5 finding (skia-python 144.0.post2, linux aarch64): Skia's
+# picture shader rasterised its cached tile at float precision there and at
+# 8-bit on macOS, so pattern_circles differed by blue +1 on 6720 edge pixels.
+# The backend now rasterises the tile itself into an 8-bit N32 premultiplied
+# image.  This test reproduces the platform difference on ANY machine: a
+# float (F16) destination makes Skia's picture shader choose a float tile,
+# exactly what the Pi's build did; the engine-owned tile must stay 8-bit.
+
+def test_cxc_pattern_tile_is_8bit_n32_whatever_the_destination_precision():
+    import skia
+
+    def render(color_type):
+        c = SkiaCanvas()
+        c.create_surface(24, 24)
+        info = skia.ImageInfo.Make(24, 24, color_type,
+                                   skia.AlphaType.kPremul_AlphaType)
+        surf = skia.Surface.MakeRaster(info)
+        c._surface, c._canvas = surf, surf.getCanvas()
+        c._canvas.clear(skia.ColorTRANSPARENT)
+        c.begin_pattern(10, 10)
+        c.set_fill_color(0x42, 0xA5, 0xF5)
+        c.fill_circle(5, 5, 3)
+        h = c.end_pattern()
+        c.set_pattern_shader(h, 0.0, 0.0, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+        c.fill_rect(0, 0, 24, 24)
+        a = surf.makeImageSnapshot().toarray(
+            colorType=skia.ColorType.kRGBA_F32_ColorType,
+            alphaType=skia.AlphaType.kPremul_AlphaType)
+        return np.rint(np.asarray(a, dtype=np.float64) * 255.0).astype(int)
+
+    eight_bit = render(skia.ColorType.kN32_ColorType)
+    float_dst = render(skia.ColorType.kRGBA_F16_ColorType)
+    # the circle's anti-aliased edge pixels are where premultiply rounding
+    # shows (245 * 162 / 255 = 155.6: 155 at 8-bit, 156 at float)
+    assert int((eight_bit[..., 3] % 255 != 0).sum()) > 0
+    diff = np.abs(eight_bit - float_dst).max(axis=2)
+    assert int((diff != 0).sum()) == 0, (
+        f"{int((diff != 0).sum())} px differ: the pattern tile precision "
+        "follows the destination (Skia picture-shader cache), not the engine")
