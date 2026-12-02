@@ -169,3 +169,28 @@ def test_warm_canvas_frames_equal_cold_canvas_frames():
         _frame(cold, doc, i)
         assert np.array_equal(surface_to_array(warm),
                               surface_to_array(cold)), i
+
+
+def test_pattern_fill_paint_holds_the_built_shader_not_a_copy(monkeypatch):
+    """The direct form of the no-copy rule, independent of WHICH binding
+    call sets the shader: the paint a pattern fill draws with must hold the
+    very shader object the backend built from the tile.  A serialise /
+    deserialise copy (what Paint.setShader does) is a different object."""
+    built = []
+    orig = skia.Image.makeShader
+
+    def recording(self, *a, **k):
+        sh = orig(self, *a, **k)
+        built.append(sh)
+        return sh
+    monkeypatch.setattr(skia.Image, "makeShader", recording)
+    c = SkiaCanvas()
+    c.create_surface(60, 60)
+    c.begin_pattern(10, 10)
+    c.set_fill_color(0xC8, 0x0A, 0x0A, 0xA0)
+    c.fill_circle(5, 5, 3)
+    h = c.end_pattern()
+    c.set_pattern_shader(h, 0.0, 0.0, [1.37, 0.0, 0.0, 1.37, 0.0, 0.0])
+    paint = c._active_fill()
+    assert built, "the pattern paint built no image shader"
+    assert paint.getShader() is built[-1]
