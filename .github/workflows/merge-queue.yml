@@ -136,6 +136,14 @@ jobs:
           ref: ${{ needs.plan.outputs.head }}
           persist-credentials: false
           fetch-depth: 0
+      - name: system libraries the skia-python wheel needs and does not bundle
+        # Read from the wheel's ELF DT_NEEDED entries (cp312/cp314, manylinux_2_28, aarch64 and x86_64): libEGL.so.1 (libegl1),
+        # libGL.so.1 (libgl1), libexpat.so.1 (libexpat1), libz.so.1 (zlib1g). The wheel bundles fontconfig, freetype, png, bz2
+        # and uuid itself, so no libfontconfig1 is needed. libexpat1 and zlib1g are normally present already; listed so the
+        # list matches what the binary needs. No recommends: the mesa drivers are not needed to import skia.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libexpat1 zlib1g
       - name: install composebus, composeio (editable, from this checkout) and the render dependencies
         # skia-python is pinned EXACTLY: the platform key carries its version, and `>=` in the extra would let a new wheel
         # change every render. pillow is not in any extra but the conformance verifier needs it; pysdl2-dll carries the SDL2
@@ -146,6 +154,9 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet -e "./python[render,mqtt,terminal,ws,uart,mcp,dev]" \
             "skia-python==144.0.post2" pillow pysdl2-dll
           "$RUNNER_TEMP/venv/bin/python" -c "import skia, platform; print('skia-python', skia.__version__, platform.system(), platform.machine())"
+      - name: skia imports (prints the installed skia-python version)
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -c "import skia; print(skia.__version__)"
       - name: render test suite (python/tests/render)
         working-directory: python
         run: |
