@@ -46,8 +46,8 @@ SYNTH_DENY = "# synthetic\n(?i)\\bexample corp\\b\tExample Corp\tsynthetic\tsynt
 
 def _engine_importable() -> bool:
     try:
-        import factlattice.registry  # noqa: F401
-        import factlattice_engine.config  # noqa: F401
+        for name in ("factlattice.registry", "factlattice_engine.config", "factlattice_engine.privacy"):
+            importlib.import_module(name)
     except Exception:  # noqa: BLE001
         return False
     return True
