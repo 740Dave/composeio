@@ -5,7 +5,8 @@ The pattern-shader primitive of the Canvas contract
   begin_pattern(w, h) ... end_pattern() -> handle
   set_pattern_shader(handle, x, y, matrix)   -> the current fill paint
 
-  * the Skia backend IMPLEMENTS it with one repeating picture shader;
+  * the Skia backend IMPLEMENTS it with one repeating image shader over an
+    engine-rasterised 8-bit N32 tile (not Skia's picture shader);
   * the ABC's concrete bodies are the DECLARED DEGRADATION (replay the tile
     once per cell under a clip, 4096-cell cap, warn once);
   * the RecordingCanvas records it verbatim and re-binds handles on replay.
@@ -392,3 +393,32 @@ def test_cxc_pattern_tile_is_8bit_n32_whatever_the_destination_precision():
     assert int((diff != 0).sum()) == 0, (
         f"{int((diff != 0).sum())} px differ: the pattern tile precision "
         "follows the destination (Skia picture-shader cache), not the engine")
+
+
+def test_cxc_pattern_tile_resolution_follows_the_transform_at_the_fill():
+    """The engine-owned tile is rasterised at the DEVICE scale in force at
+    the fill (SkPictureShader's rule), not at the unit scale end_pattern
+    used: a 3x user transform and a 3x pattern matrix give the same pixels,
+    and both are sharp (more distinct colours than a 3x-upsampled tile)."""
+    def draw(ctm_scale, mat_scale):
+        c = _surface(w=90, h=90)
+        c.begin_pattern(10, 10)
+        c.set_fill_color(0x42, 0xA5, 0xF5, 0xC0)
+        c.fill_circle(5, 5, 3)
+        h = c.end_pattern()
+        c.save()
+        c.scale(ctm_scale, ctm_scale)
+        c.set_pattern_shader(h, 0.0, 0.0,
+                             [mat_scale, 0.0, 0.0, mat_scale, 0.0, 0.0])
+        c.fill_rect(0, 0, 90.0 / ctm_scale, 90.0 / ctm_scale)
+        c.restore()
+        return _arr(c)
+
+    by_ctm, by_matrix = draw(3.0, 1.0), draw(1.0, 3.0)
+    assert np.array_equal(by_ctm, by_matrix)
+    cell = by_ctm[30:60, 30:60, :3].reshape(-1, 3)
+    # a sharp 30 px circle edge: a crisp disc interior plus a thin AA ring;
+    # a 10 px tile bilinearly upsampled 3x smears a ~6 px ramp instead
+    ramp = int(((cell != cell[0]).any(axis=1)
+                & (cell != by_ctm[45, 45, :3]).any(axis=1)).sum())
+    assert ramp < 120, ramp

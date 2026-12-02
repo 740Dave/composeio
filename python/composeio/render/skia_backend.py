@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import math
 import os
-from typing import Any, List, Optional, Tuple, TYPE_CHECKING
+import struct
+from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 import numpy as np
 import skia
@@ -123,14 +124,93 @@ def _make_typeface(family: str, weight: str) -> skia.Typeface:
 
 
 
+def _f32(v: float) -> float:
+    """Round a Python float to the nearest float32 (Skia's SkScalar)."""
+    return struct.unpack("f", struct.pack("f", v))[0]
+
+
+#: Skia's own cap on a rasterised pattern tile (SkPictureShader: ~4M px)
+_PATTERN_MAX_TILE_AREA = 2048.0 * 2048.0
+
+
 class SkiaPattern:
-    """A recorded pattern tile on the Skia backend (end_pattern's handle)."""
-    __slots__ = ("picture", "w", "h")
+    """A recorded pattern tile on the Skia backend (end_pattern's handle).
+
+    The tile is rasterised BY THE ENGINE into an 8-bit N32 premultiplied
+    image (``tile_image``) and filled through an image shader.  Skia's
+    picture shader made that choice itself, by build: the linux aarch64
+    wheel rasterised its cached tile at float precision, the macOS wheel at
+    8-bit, so translucent anti-aliased tile pixels differed by one level
+    (Raspberry Pi 5 finding, 2026-12-02).  ``end_pattern`` rasterises at
+    unit scale; a fill whose device scale differs rasterises once more at
+    that scale (same sizing rule as SkPictureShader, so tiles stay sharp
+    and cell edges stay exact), cached per tile pixel size."""
+    __slots__ = ("picture", "w", "h", "_tiles")
 
     def __init__(self, picture: "skia.Picture", w: float, h: float) -> None:
         self.picture = picture
         self.w = w
         self.h = h
+        self._tiles: Dict[Tuple[int, int], "skia.Image"] = {}
+
+    def tile_size(self, sx: float, sy: float) -> Tuple[int, int]:
+        """Tile pixel size for device scale (sx, sy): SkPictureShader's
+        rule (scale x tile size, area capped at 2048^2, ceil), in float32."""
+        fw = _f32(_f32(sx) * _f32(self.w))
+        fh = _f32(_f32(sy) * _f32(self.h))
+        area = _f32(fw * fh)
+        if area > _PATTERN_MAX_TILE_AREA:
+            k = _f32(math.sqrt(_f32(_PATTERN_MAX_TILE_AREA / area)))
+            fw, fh = _f32(fw * k), _f32(fh * k)
+        return max(1, math.ceil(fw)), max(1, math.ceil(fh))
+
+    def tile_image(self, tw: int, th: int) -> "skia.Image":
+        """The tile rasterised into a tw x th 8-bit N32 premultiplied image
+        (no colour space: the destination surface has none either)."""
+        img = self._tiles.get((tw, th))
+        if img is None:
+            surf = skia.Surface.MakeRaster(
+                skia.ImageInfo.MakeN32Premul(tw, th))
+            cv = surf.getCanvas()
+            cv.clear(skia.ColorTRANSPARENT)
+            cv.scale(_f32(tw / _f32(self.w)), _f32(th / _f32(self.h)))
+            cv.drawPicture(self.picture)
+            img = surf.makeImageSnapshot()
+            self._tiles[(tw, th)] = img
+        return img
+
+
+class _PatternFill:
+    """The pattern paint as style state: the handle plus its pattern-to-
+    user matrix.  The image shader is built at fill time, because the tile's
+    raster resolution depends on the transform in force AT THE FILL."""
+    __slots__ = ("pattern", "local")
+
+    def __init__(self, pattern: SkiaPattern, local: "skia.Matrix") -> None:
+        self.pattern = pattern
+        self.local = local
+
+    def paint_for(self, ctm: "skia.Matrix") -> skia.Paint:
+        pat = self.pattern
+        total = skia.Matrix.Concat(ctm, self.local)
+        size = skia.Size(1.0, 1.0)
+        if not total.decomposeScale(size, skia.Matrix()):
+            det = abs(total.getScaleX() * total.getScaleY()
+                      - total.getSkewX() * total.getSkewY())
+            r = math.sqrt(det) if det > 0.0 and math.isfinite(det) else 1.0
+            size = skia.Size(r, r)
+        tw, th = pat.tile_size(size.width(), size.height())
+        img = pat.tile_image(tw, th)
+        lm = skia.Matrix.Concat(self.local, skia.Matrix.Scale(
+            _f32(1.0 / _f32(tw / _f32(pat.w))),
+            _f32(1.0 / _f32(th / _f32(pat.h)))))
+        paint = skia.Paint()
+        paint.setAntiAlias(True)
+        paint.setStyle(skia.Paint.kFill_Style)
+        paint.setShader(img.makeShader(
+            skia.TileMode.kRepeat, skia.TileMode.kRepeat,
+            skia.SamplingOptions(skia.FilterMode.kLinear), lm))
+        return paint
 
 
 class SkiaCanvas(Canvas):
@@ -182,8 +262,8 @@ class SkiaCanvas(Canvas):
         # Pattern paint ([CXC-R-DRAW-PATTERN-SHADER]): style state popped by
         # restore() (one entry per open save in _pattern_stack); wins over
         # the gradient and the colour until a set_fill_color / gradient.
-        self._pattern_paint: Optional[skia.Paint] = None
-        self._pattern_stack: List[Optional[skia.Paint]] = []
+        self._pattern_paint: Any = None   # skia.Paint | _PatternFill | None
+        self._pattern_stack: List[Any] = []
         # the open begin_pattern recording, if any (see begin_pattern)
         self._pattern_rec: Optional[dict] = None
 
@@ -215,6 +295,8 @@ class SkiaCanvas(Canvas):
         to rebuild the gradient shader when opacity changes.
         """
         paint = self._pattern_paint or self._gradient_paint or self._fill_paint
+        if isinstance(paint, _PatternFill):
+            paint = paint.paint_for(self._canvas.getTotalMatrix())
         if self._opacity < 1.0:
             paint = skia.Paint(paint)
             # For both solid and gradient paints, setting the paint alpha
@@ -428,10 +510,14 @@ class SkiaCanvas(Canvas):
 
     # -- Pattern shader ([CXC-R-DRAW-PATTERN-SHADER]) -------------------------
     #
-    # IMPLEMENTED with Skia's repeating picture shader: the tile is recorded
-    # into an SkPicture, and a fill under the pattern is ONE draw whose
-    # shader tiles the plane, so adjacent cells never clip separately and no
-    # hairline appears on a shared cell edge.
+    # IMPLEMENTED with ONE repeating image shader per fill: the tile is
+    # recorded into an SkPicture, rasterised by the engine into an 8-bit N32
+    # premultiplied image (SkiaPattern.tile_image) at the fill's device
+    # scale, and a fill under the pattern is ONE draw whose shader tiles the
+    # plane, so adjacent cells never clip separately and no hairline appears
+    # on a shared cell edge.  Skia's picture shader is NOT used: it chose the
+    # tile's precision per build (float on linux aarch64, 8-bit on macOS),
+    # which broke the exact pattern goldens on the Raspberry Pi 5.
 
     _STYLE_FIELDS = ("_fill_paint", "_stroke_paint", "_opacity", "_shadow",
                      "_gradient_paint", "_pattern_paint", "_pattern_stack",
@@ -475,7 +561,11 @@ class SkiaCanvas(Canvas):
             setattr(self, k, v)
         if not rec["ok"]:
             return None
-        return SkiaPattern(picture, rec["w"], rec["h"])
+        pattern = SkiaPattern(picture, rec["w"], rec["h"])
+        # rasterise the tile now, at unit scale (the common identity case);
+        # a fill at another device scale rasterises at that scale
+        pattern.tile_image(*pattern.tile_size(1.0, 1.0))
+        return pattern
 
     def end_pattern(self) -> Optional["SkiaPattern"]:
         if self._pattern_rec is None:
@@ -503,20 +593,17 @@ class SkiaCanvas(Canvas):
             warn_once("pattern-matrix",
                       "set_pattern_shader matrix is not invertible or not "
                       "numeric: fills paint nothing")
-        paint = skia.Paint()
-        paint.setAntiAlias(True)
-        paint.setStyle(skia.Paint.kFill_Style)
         if m is None or not isinstance(pattern, SkiaPattern):
+            paint = skia.Paint()
+            paint.setAntiAlias(True)
+            paint.setStyle(skia.Paint.kFill_Style)
             paint.setColor(skia.ColorTRANSPARENT)       # paints nothing
-        else:
-            a, b, c, d, e, f = m
-            local = skia.Matrix.MakeAll(a, c, e, b, d, f, 0.0, 0.0, 1.0)
-            local.preTranslate(float(x), float(y))
-            paint.setShader(pattern.picture.makeShader(
-                skia.TileMode.kRepeat, skia.TileMode.kRepeat,
-                skia.FilterMode.kLinear, local,
-                skia.Rect.MakeWH(pattern.w, pattern.h)))
-        self._pattern_paint = paint
+            self._pattern_paint = paint
+            return
+        a, b, c, d, e, f = m
+        local = skia.Matrix.MakeAll(a, c, e, b, d, f, 0.0, 0.0, 1.0)
+        local.preTranslate(float(x), float(y))
+        self._pattern_paint = _PatternFill(pattern, local)
 
     # -- Transform & Clip ---------------------------------------------------
 
