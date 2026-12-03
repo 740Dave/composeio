@@ -395,16 +395,17 @@ def test_a_failed_publish_is_not_cached_and_so_never_replayed(world):
     """The entry is recorded only after publish returned without raising: a send
     that failed was never on the wire, so it is not a value to restore."""
     world.connect()
+    # One attempt only: the failed message is dropped at once ([CXC-SOB-HQ-R4-TRANSIENT]),
+    # so after the restart nothing is queued for the topic and only a wrong replay of
+    # it could reach the broker.
+    world.t.FLUSH_RETRY_MAX_ATTEMPTS = 1
     world.client.fail_publish = True
-    # A transient failure of the first attempt queues the message and does not raise
-    # ([CXC-SOB-HQ-R4-TRANSIENT]); it is not on the wire, so it is not cached.
     world.t.send(_state())
-    assert world.t.health()["pending"] == 1
-    assert TOPIC not in world.t._retained_cache
-    # The publish keeps failing across the restart: the replay has nothing to
-    # restore, and the queued message is never published as a replay.
-    world.outage_and_restart()
     world.client.fail_publish = False
+    assert world.t.health()["pending"] == 0
+    assert world.t.health()["send_dropped_transient"] == 1
+    assert TOPIC not in world.t._retained_cache
+    world.outage_and_restart()
     assert TOPIC not in world.t._retained_cache
     assert world.broker.read(TOPIC) is None, "a send that failed was replayed"
     assert world.broker.count(TOPIC) == 0

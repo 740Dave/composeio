@@ -10,6 +10,7 @@ import logging
 import threading
 import time
 
+import composeio.transport_mqtt as transport_module
 from composeio.transport_mqtt import MQTTTransport
 
 from .held_queue_adapter import (
@@ -270,3 +271,309 @@ def test_health_does_not_take_the_queue_lock():
         finally:
             release.set()
         assert not join_all([holder]), "the lock holder did not finish"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The retry thread's start and stop, and the guards of the retry loop.
+# ---------------------------------------------------------------------------------------------------------------
+RETRY_THREAD = "mqtt-held-retry"
+
+
+def _retry_threads():
+    return [t for t in threading.enumerate() if t.name == RETRY_THREAD and t.is_alive()]
+
+
+def _patch_thread_start(monkeypatch, behaviour):
+    """Wrap Thread.start for the retry thread only: `behaviour(real_start, thread)` decides what happens."""
+    real = threading.Thread.start
+
+    def start(self):
+        if self.name == RETRY_THREAD:
+            return behaviour(real, self)
+        return real(self)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+
+
+def _warnings_with(cap, text):
+    return [r for r in cap.records if r.levelno == logging.WARNING and text in r.getMessage()]
+
+
+def test_stop_between_registering_and_starting_the_retry_thread_does_not_raise(monkeypatch):
+    """[CXC-SOB-HQ-R2-RETRY] / [CXC-SOB-NETWORK-LOOP-SURVIVES] Wrong implementation: the thread is registered before it
+    is started, so stop() in that window joins a thread that has not started and raises, before the network loop is
+    stopped. Expected: stop() returns None, the link is down after it, and no retry thread is left."""
+    in_window = threading.Event()
+    go = threading.Event()
+
+    def behaviour(real, thread):
+        in_window.set()
+        go.wait(DEADLINE_S)
+        return real(thread)
+
+    _patch_thread_start(monkeypatch, behaviour)
+    with running(limit=100, interval=30.0) as h:
+        h.link_up()
+        h.client.fail_always[topic_of("m1")] = OSError("planted")
+        sender = start_thread(lambda: h.send(event("m1")))
+        assert in_window.wait(DEADLINE_S), "the retry thread was never started"
+        results = []
+        stopper = start_thread(lambda: results.append(h.stop()))
+        try:
+            stopper.join(0.3)   # the stated window: stop() either fails at once or waits for the start
+        finally:
+            go.set()
+        assert not join_all([stopper, sender]), "stop() or send() did not return"
+        assert results == [None], f"stop() raised: {results}"
+        assert h.transport._connected is False, "stop() returned with the link still up"
+        assert wait_until(lambda: not _retry_threads()), "a retry thread was left running after stop()"
+
+
+def test_no_retry_thread_starts_after_stop_has_set_its_flag(monkeypatch):
+    """[CXC-SOB-HQ-R2-RETRY] Wrong implementation: the stop flag is checked before the registration but not under the
+    lock that registers, so a thread starts after stop() has set the flag. The test holds that lock, sets the flag as
+    stop() does, and lets a failed send go on. Expected: no thread is started and none is registered."""
+    started = []
+    _patch_thread_start(monkeypatch, lambda real, thread: started.append(thread) or real(thread))
+    with running(limit=100, interval=30.0) as h:
+        h.link_up()
+        h.client.fail_always[topic_of("m1")] = OSError("planted")
+        ctl = h.transport._retry_ctl
+        ctl.acquire()
+        try:
+            sender = start_thread(lambda: h.send(event("m1")))
+            time.sleep(0.2)     # the stated window: the sender is at the registration, waiting for the lock
+            h.transport._stopped = True
+        finally:
+            ctl.release()
+        assert not join_all([sender]), "send() did not return"
+        assert started == [], "a retry thread was started after the stop flag was set"
+        assert h.transport._retry_threads == {}, "a thread was registered after the stop flag was set"
+        assert h.transport._retry_active is None
+
+
+def test_a_retry_thread_that_cannot_start_is_not_raised_from_send(monkeypatch):
+    """[CXC-SOB-IF-SEND-ERROR-MODEL] Wrong implementation: send() raises when the thread cannot start (the message is
+    queued, so a caller that sends again puts it on the wire twice), and the failed thread stays recorded as the
+    running retry. Expected: send() returns None, nothing records a retry as running, ONE WARNING says it could not
+    start, and the next send starts one that drains the queue in order."""
+    failing = [True]
+
+    def behaviour(real, thread):
+        if failing[0]:
+            raise RuntimeError("can't start new thread")
+        return real(thread)
+
+    _patch_thread_start(monkeypatch, behaviour)
+    with running(limit=LIMIT, interval=0.05) as h, transport_log() as cap:
+        h.link_up()
+        h.client.fail_once[topic_of("m1")] = [OSError("planted")]
+        assert h.send(event("m1")) is None, "send() raised although the message is queued"
+        assert h.pending() == 1
+        assert h.transport._retry_active is None, "a retry is recorded as running"
+        assert h.transport._retry_threads == {}, "the thread that did not start is registered"
+        assert len(_warnings_with(cap, "could not start")) == 1, [r.getMessage() for r in cap.records]
+        failing[0] = False
+        assert h.send(event("m2")) is None
+        assert wait_until(lambda: h.pending() == 0), f"the queue did not drain: pending={h.pending()}"
+        assert h.wire_topics() == [topic_of("m1"), topic_of("m2")]
+        assert len(_warnings_with(cap, "could not start")) == 1
+
+
+def test_a_retry_thread_that_cannot_start_is_not_raised_from_the_connect_callback(monkeypatch):
+    """[CXC-SOB-HQ-R5-UNCHANGED] (e) Wrong implementation: the connect callback ends with the start error, so the
+    flush that failed is never retried. Expected: the connect returns None, ONE WARNING says the retry could not
+    start, nothing records a retry as running, and the next connect delivers the message."""
+    failing = [True]
+
+    def behaviour(real, thread):
+        if failing[0]:
+            raise RuntimeError("can't start new thread")
+        return real(thread)
+
+    _patch_thread_start(monkeypatch, behaviour)
+    with running(limit=LIMIT, interval=0.05) as h, transport_log() as cap:
+        assert h.send(event("m1")) is None, "queueing m1 with the link down raised"
+        h.client.fail_once[topic_of("m1")] = [OSError("planted")]
+        assert h.connect() is None, "the connect callback raised"
+        assert h.pending() == 1
+        assert h.transport._retry_active is None, "a retry is recorded as running"
+        assert len(_warnings_with(cap, "could not start")) == 1, [r.getMessage() for r in cap.records]
+        failing[0] = False
+        assert h.connect() is None
+        assert wait_until(lambda: h.pending() == 0 and len(h.wire_topics()) == 1), (
+            f"m1 was not delivered: pending={h.pending()}")
+
+
+def _block_second_publish(h, seen, entered, release):
+    """The first publish fails (the connect's attempt); the second (the retry's) blocks until released."""
+    def hook(topic):
+        seen.append(topic)
+        if len(seen) == 1:
+            raise OSError("planted")
+        if len(seen) == 2:
+            entered.set()
+            release.wait(DEADLINE_S)
+
+    h.client.hook = hook
+
+
+def test_after_a_stop_that_timed_out_the_retry_publishes_no_more_than_the_one_in_flight():
+    """[CXC-SOB-HQ-R2-RETRY] Wrong implementation: the drain does not look for the stop between messages, so a retry
+    that was blocked in a publish when stop() timed out goes on publishing the whole queue. Expected: the message in
+    flight is the last one published after stop() returns, and the other four stay queued and pending."""
+    seen, entered, release = [], threading.Event(), threading.Event()
+    with running(limit=100, interval=0.05) as h:
+        h.transport.STOP_JOIN_TIMEOUT_S = 0.2
+        for i in range(5):
+            assert h.send(event(f"m{i}")) is None
+        _block_second_publish(h, seen, entered, release)
+        assert h.connect() is None
+        assert entered.wait(DEADLINE_S), "the retry never published"
+        try:
+            assert h.stop() is None
+            at_stop = len(seen)
+        finally:
+            release.set()
+        assert wait_until(lambda: not _retry_threads()), "the retry thread did not end"
+        # `seen` counts a publish as it begins, so the one in flight is already in `at_stop`.
+        assert len(seen) == at_stop, f"{len(seen) - at_stop} publishes began after stop() returned; expected none"
+        assert h.pending() == 4, f"pending={h.pending()}; the four messages not sent must stay queued"
+
+
+def test_an_old_retry_thread_does_not_survive_a_stop_and_a_start():
+    """[CXC-SOB-HQ-R2-RETRY] Wrong implementation: the thread looks only at the transport's stop flag, which start()
+    clears, so a thread whose stop timed out goes on after the restart. The test holds the queue lock so that stop()
+    and start() both run before the waiting thread can look again. Expected: the old thread ends and the new run
+    starts its own thread when something is sent."""
+    with running(limit=100, interval=30.0) as h:
+        h.transport.STOP_JOIN_TIMEOUT_S = 0.2
+        h.link_up()
+        h.client.fail_always[topic_of("m1")] = OSError("planted")
+        assert h.send(event("m1")) is None
+        assert wait_until(lambda: len(_retry_threads()) == 1)
+        old = _retry_threads()[0]
+        time.sleep(0.2)     # the stated window: the thread is in its wait, not before it
+        with h.transport._pending_lock:
+            assert h.stop() is None     # sets the thread's event; the join times out, the thread waits for the lock
+            h.transport.start()         # clears the stop flag
+            h.link_up()                 # stop() took the link down; the old thread must end for the stop, not for that
+        assert not join_all([old], timeout=2.0), "the old retry thread survived the stop and the start"
+        assert h.pending() == 1
+        assert len(h.calls_for(topic_of("m1"))) == 1, "the old thread made a further attempt after the restart"
+
+
+def test_a_send_on_a_link_whose_network_loop_is_dead_is_queued_not_published(monkeypatch):
+    """[CXC-SOB-NETWORK-LOOP-SURVIVES] Wrong implementation: the link-up signal is the flag alone, so a send publishes
+    through a client whose loop is dead. Expected: with the flag up and the loop reported dead nothing is published,
+    the message is queued, and no retry thread is started."""
+    monkeypatch.setattr(transport_module, "network_loop_state", lambda client: (False, 1))
+    with running(limit=LIMIT, interval=0.05) as h:
+        h.link_up()
+        assert h.send(event("m1")) is None
+        assert h.client.calls == [], f"published on a dead loop: {h.call_topics()}"
+        assert h.pending() == 1
+        assert not _retry_threads()
+
+
+def test_twenty_failed_sends_run_one_retry_thread():
+    """[CXC-SOB-HQ-R2-RETRY] Wrong implementation: each queued send starts its own retry thread. Expected: one failed
+    message at the front and 19 more sends behind it leave exactly one retry thread."""
+    with running(limit=100, interval=30.0) as h:
+        h.link_up()
+        h.client.fail_always[topic_of("m0")] = OSError("planted")
+        for i in range(20):
+            assert h.send(event(f"m{i}")) is None
+        assert len(_retry_threads()) == 1, f"{len(_retry_threads())} retry threads for 20 sends"
+        assert len(h.transport._retry_threads) == 1
+
+
+def test_a_send_queued_behind_a_held_message_starts_the_retry():
+    """[CXC-SOB-HQ-R2-RETRY] Wrong implementation: only a failed first attempt starts the retry; a send that joins a
+    non-empty queue with the link up does not. Expected: m1 is held while the link is down, the flag goes up without a
+    connect, and a send of m2 starts the retry, which delivers m1 then m2."""
+    with running(limit=LIMIT, interval=0.05) as h:
+        assert h.send(event("m1")) is None
+        h.link_up()
+        assert h.send(event("m2")) is None
+        assert wait_until(lambda: h.pending() == 0), f"the queue was never drained: pending={h.pending()}"
+        assert h.wire_topics() == [topic_of("m1"), topic_of("m2")]
+
+
+def test_the_retry_makes_no_attempt_while_the_link_is_down():
+    """[CXC-SOB-HQ-R2-RETRY] Wrong implementation: the loop does not look at the link, so a thread waiting for its
+    interval retries through a link that went down. Expected: one attempt, the link goes down, no further attempt, and
+    the thread ends."""
+    with running(limit=100, interval=0.1) as h:
+        h.link_up()
+        h.client.fail_always[topic_of("m1")] = OSError("planted")
+        assert h.send(event("m1")) is None
+        h.link_down()
+        assert wait_until(lambda: not _retry_threads()), "the retry thread did not end with the link down"
+        time.sleep(0.4)     # the stated window: four intervals with the link down
+        assert len(h.calls_for(topic_of("m1"))) == 1, f"{len(h.calls_for(topic_of('m1')))} attempts with the link down"
+        assert h.pending() == 1
+
+
+def test_the_retry_thread_leaves_the_registry_when_it_ends():
+    """[CXC-SOB-HQ-R2-RETRY] Wrong implementation: a finished retry thread stays in the registry. Expected: after a
+    failed message has been delivered, the registry is empty and no retry is recorded as running."""
+    with running(limit=LIMIT, interval=0.02) as h:
+        h.link_up()
+        for i in range(10):
+            h.client.fail_once[topic_of(f"m{i}")] = [OSError("planted")]
+            assert h.send(event(f"m{i}")) is None
+            assert wait_until(lambda: h.pending() == 0)
+        assert wait_until(lambda: h.transport._retry_threads == {}), (
+            f"{len(h.transport._retry_threads)} finished threads still registered")
+        assert h.transport._retry_active is None
+
+
+def _shed_setup(monkeypatch, h):
+    """Link up, no retry thread (the drains are made by hand), a cap of 2. m1 fails once, then m2 and m3 shed it."""
+    monkeypatch.setattr(MQTTTransport, "PENDING_MAX", 2)
+    monkeypatch.setattr(MQTTTransport, "_ensure_retry", lambda self: None)
+    h.link_up()
+
+
+def _drain_now(h):
+    with h.transport._pending_lock:
+        h.transport._next_attempt_at = 0
+        h.transport._drain()
+
+
+def test_a_shed_front_message_takes_its_attempt_count_and_its_warned_flag_with_it(monkeypatch):
+    """[CXC-SOB-HQ-R4-TRANSIENT] Wrong implementation: when the cap sheds the front message, the next one inherits its
+    attempt count and its warned flag. With a limit of 3: m1 fails once (1 attempt, warned), m2 and m3 shed it. Expected:
+    m2's first failure gets its own WARNING (two in all) and m2 has the full 3 attempts."""
+    with running(limit=3, interval=0.05) as h, transport_log() as cap:
+        _shed_setup(monkeypatch, h)
+        h.client.fail_always[topic_of("m1")] = OSError("planted")
+        h.client.fail_always[topic_of("m2")] = OSError("planted")
+        assert h.send(event("m1")) is None
+        assert h.send(event("m2")) is None
+        assert h.send(event("m3")) is None
+        assert h.counter("pending_dropped") == 1
+        _drain_now(h)
+        assert len(_warnings_with(cap, "stays at the front")) == 2, [r.getMessage() for r in cap.records]
+        for _ in range(5):
+            _drain_now(h)
+            if h.counter("send_dropped_transient"):
+                break
+        assert len(h.calls_for(topic_of("m2"))) == 3, f"m2 had {len(h.calls_for(topic_of('m2')))} attempts; expected 3"
+
+
+def test_the_warned_flag_is_cleared_when_the_front_message_leaves(monkeypatch):
+    """[CXC-SOB-HQ-R4-TRANSIENT] Wrong implementation: the flag that says a first-failure WARNING was written stays set
+    when the front message is sent, so the next message's first failure is only logged at DEBUG. Expected: m1 fails
+    once and is then sent; m2 fails once: two first-failure WARNINGs."""
+    with running(limit=LIMIT, interval=0.05) as h, transport_log() as cap:
+        monkeypatch.setattr(MQTTTransport, "_ensure_retry", lambda self: None)
+        h.link_up()
+        h.client.fail_once[topic_of("m1")] = [OSError("planted")]
+        assert h.send(event("m1")) is None
+        _drain_now(h)
+        assert h.pending() == 0 and h.wire_topics() == [topic_of("m1")]
+        h.client.fail_once[topic_of("m2")] = [OSError("planted")]
+        assert h.send(event("m2")) is None
+        assert len(_warnings_with(cap, "stays at the front")) == 2, [r.getMessage() for r in cap.records]

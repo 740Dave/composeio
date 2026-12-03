@@ -1325,7 +1325,8 @@ class MQTTTransport(Transport):
         """Connect to MQTT broker."""
         # A transport that was stopped and is started again retries again.
         with self._pending_lock:
-            self._stopped = False
+            with self._retry_ctl:
+                self._stopped = False
             self._ensure_retry()
         if self._client is not None:
             return  # Already started (guard against double-start from bus + app)
@@ -1762,9 +1763,13 @@ class MQTTTransport(Transport):
 
     def _drain(self) -> int:
         """Attempt the front message until the queue is empty or a transient
-        failure keeps one at the front. The lock is held. -> messages sent."""
+        failure keeps one at the front. The lock is held. -> messages sent.
+        After `stop()` no further message is attempted: the rest stays queued
+        and pending."""
         sent = 0
         while self._pending:
+            if self._stopped:
+                return sent
             kind, _ = self._attempt_front()
             if kind is _SENT:
                 sent += 1
@@ -1796,17 +1801,37 @@ class MQTTTransport(Transport):
         """Start the retry thread if there is something to retry: the link is
         up, the queue is not empty, nothing is running and `stop()` has not
         been called. The lock is held. The thread ends when the queue is empty
-        or the link is down, so an idle transport has no thread."""
+        or the link is down, so an idle transport has no thread.
+
+        Nothing is raised. The stop flag, the registration and the start are
+        one step under `_retry_ctl`, so `stop()` never sees a thread that has
+        not started and no thread starts after `stop()` set its flag. If the
+        thread cannot start, nothing records a retry as running: one WARNING
+        is logged and the next send or connect tries again. `_retry_ctl` is
+        taken with the queue lock held, never the other way round."""
         if (self._stopped or not self._pending
                 or self._retry_active is not None or not self._link_up()):
             return
         stop_event = threading.Event()
         thread = threading.Thread(target=self._retry_main, args=(stop_event,),
                                   name="mqtt-held-retry", daemon=True)
+        failed = None
         with self._retry_ctl:
+            if self._stopped:
+                return
             self._retry_threads[thread] = stop_event
-        self._retry_active = thread
-        thread.start()
+            try:
+                thread.start()
+            except Exception as e:                           # noqa: BLE001
+                self._retry_threads.pop(thread, None)
+                failed = e
+            else:
+                self._retry_active = thread
+        if failed is not None:
+            self._log(logging.WARNING,
+                      f"MQTT held-queue retry could not start "
+                      f"({type(failed).__name__}); will try again on the "
+                      f"next send or connect")
 
     def _retry_main(self, stop_event: threading.Event) -> None:
         """Try the front message again `FLUSH_RETRY_INTERVAL_S` after its last
@@ -1842,8 +1867,8 @@ class MQTTTransport(Transport):
 
     def _stop_retry(self) -> None:
         """End the retry: no attempt after this returns, no thread left."""
-        self._stopped = True
         with self._retry_ctl:
+            self._stopped = True
             running = list(self._retry_threads.items())
         for _, stop_event in running:
             stop_event.set()
