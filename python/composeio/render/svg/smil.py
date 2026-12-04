@@ -166,40 +166,88 @@ def parse_animations(root: Any, ids: Dict[str, Any],
     return out
 
 
+#: Returned by :func:`_parse_target` when the animation is dropped.  A
+#: private marker and not None, because a target may itself be None.
+_DROPPED: Any = object()
+
+
 def _parse_one(el: Any, parent: Any, ids: Dict[str, Any],
                w: SmilWarnings) -> Optional[Animation]:
+    """One animation element -> a validated Animation, or None when it is
+    dropped.  The checks run in a fixed order and stop at the first fault
+    that drops the animation, so a faulty element gives the warnings found
+    up to that fault and no more."""
     tag = el.tag
     if tag not in _SUPPORTED_ELEMENTS:
         w.warn(f"element <{tag}>")
         return None
     a = el.attrs
 
-    # -- target -----------------------------------------------------------
-    target = parent
-    href = a.get("href")
-    if href:
-        target = ids.get(href.strip().lstrip("#"))
-        if target is None:
-            w.warn("href to a missing element")
-            return None
-
-    # -- what is animated ---------------------------------------------------
+    target = _parse_target(a, parent, ids, w)
+    if target is _DROPPED:
+        return None
     attr = (a.get("attributeName") or "").strip()
+    kind = _parse_kind(tag, attr, a, w)
+    if kind is None:
+        return None
+    if not _warn_ignored_attributes(a, w):
+        return None
+    calc = _parse_calc_mode(a, kind, w)
+    if calc is None:
+        return None
+    values = _parse_values(a, kind, ids, w)
+    if values is None:
+        return None
+    key_times = _parse_key_times(a, len(values), calc, w)
+    if key_times is None:
+        return None
+    timing = _parse_timing(a, w)
+    if timing is None:
+        return None
+    begin, dur, repeat = timing
+    additive = _parse_additive(tag, a, w)
+
+    return Animation(target=target, attr=attr, kind=kind, calc=calc,
+                     values=tuple(values), key_times=tuple(key_times),
+                     begin=begin, dur=dur, repeat=repeat, additive=additive)
+
+
+def _parse_target(a: Dict[str, str], parent: Any, ids: Dict[str, Any],
+                  w: SmilWarnings) -> Any:
+    """The node the animation drives: the parent, or the element a
+    non-empty href names.  ``_DROPPED`` when that element is missing."""
+    href = a.get("href")
+    if not href:
+        return parent
+    target = ids.get(href.strip().lstrip("#"))
+    if target is None:
+        w.warn("href to a missing element")
+        return _DROPPED
+    return target
+
+
+def _parse_kind(tag: str, attr: str, a: Dict[str, str],
+                w: SmilWarnings) -> Optional[str]:
+    """What is animated: "opacity" or "fill" for <animate>, "translate" or
+    "scale" for <animateTransform>.  None when it is outside the subset."""
     if tag == "animate":
         if attr not in ("opacity", "fill"):
             w.warn(f"<animate> of attributeName={attr!r}")
             return None
-        kind = attr
-    else:
-        if attr != "transform":
-            w.warn(f"<animateTransform> of attributeName={attr!r}")
-            return None
-        kind = (a.get("type") or "translate").strip()
-        if kind not in ("translate", "scale"):
-            w.warn(f"<animateTransform type={kind!r}>")
-            return None
+        return attr
+    if attr != "transform":
+        w.warn(f"<animateTransform> of attributeName={attr!r}")
+        return None
+    kind = (a.get("type") or "translate").strip()
+    if kind not in ("translate", "scale"):
+        w.warn(f"<animateTransform type={kind!r}>")
+        return None
+    return kind
 
-    # -- ignored attributes (warn once, the animation still runs) -------------
+
+def _warn_ignored_attributes(a: Dict[str, str], w: SmilWarnings) -> bool:
+    """Ignored attributes: warn once, the animation still runs.  False
+    only for from/to/by without values, which drops the animation."""
     for name in _IGNORED_TIMING:
         if name in a:
             w.warn(f"timing attribute {name!r}")
@@ -211,9 +259,14 @@ def _parse_one(el: Any, parent: Any, ids: Dict[str, Any],
         w.warn("accumulate=sum")
     if any(k in a for k in ("from", "to", "by")) and "values" not in a:
         w.warn("from/to/by without values")
-        return None
+        return False
+    return True
 
-    # -- calcMode -----------------------------------------------------------
+
+def _parse_calc_mode(a: Dict[str, str], kind: str,
+                     w: SmilWarnings) -> Optional[str]:
+    """"linear" or "discrete", or None when the calcMode drops the
+    animation."""
     # fill: discrete only; ANY other calcMode (linear, spline, paced, or an
     # unknown one) drops the animation with ONE warning per document
     # ([CXC-SVG-SMIL-ANIMATE] fill / other-calc-mode).  opacity and the
@@ -225,15 +278,20 @@ def _parse_one(el: Any, parent: Any, ids: Dict[str, Any],
             w.warn("fill animation with a calcMode other than discrete "
                    "(dropped; the static fill applies)")
             return None
-    else:
-        if calc in ("spline", "paced"):
-            w.warn(f"calcMode={calc} (treated as linear)")
-            calc = "linear"
-        elif calc not in ("linear", "discrete"):
-            w.warn(f"calcMode={calc!r}")
-            return None
+        return calc
+    if calc in ("spline", "paced"):
+        w.warn(f"calcMode={calc} (treated as linear)")
+        return "linear"
+    if calc not in ("linear", "discrete"):
+        w.warn(f"calcMode={calc!r}")
+        return None
+    return calc
 
-    # -- values ---------------------------------------------------------------
+
+def _parse_values(a: Dict[str, str], kind: str, ids: Dict[str, Any],
+                  w: SmilWarnings) -> Optional[List[Any]]:
+    """The typed values list (two or more), or None at the first value
+    that is not valid for *kind*."""
     raw_vals = _split_list(a.get("values") or "")
     if len(raw_vals) < 2:
         w.warn("animation with fewer than two values")
@@ -241,92 +299,139 @@ def _parse_one(el: Any, parent: Any, ids: Dict[str, Any],
     values: List[Any] = []
     for rv in raw_vals:
         if kind == "opacity":
-            v = _strict_float(rv)
-            if v is None:
-                w.warn("non-numeric opacity value")
-                return None
-            values.append(0.0 if v < 0.0 else 1.0 if v > 1.0 else v)
+            value = _opacity_value(rv, w)
         elif kind == "fill":
-            fv = _fill_value(rv, ids)
-            if fv is None:
-                w.warn("fill animation value that is neither "
-                       "url(#paint-server) nor a colour")
-                return None
-            values.append(fv)
+            value = _fill_animation_value(rv, ids, w)
         else:
-            nums = _floats(rv)
-            if len(nums) == 1:
-                nums = [nums[0], 0.0 if kind == "translate" else nums[0]]
-            if len(nums) != 2:
-                w.warn(f"{kind} value with a wrong number of components")
-                return None
-            values.append((nums[0], nums[1]))
+            value = _transform_value(rv, kind, w)
+        if value is None:
+            return None
+        values.append(value)
+    return values
 
-    # -- keyTimes -------------------------------------------------------------
-    n = len(values)
+
+def _opacity_value(rv: str, w: SmilWarnings) -> Optional[float]:
+    """One opacity value, clamped to 0..1; None when it is not a number."""
+    v = _strict_float(rv)
+    if v is None:
+        w.warn("non-numeric opacity value")
+        return None
+    return 0.0 if v < 0.0 else 1.0 if v > 1.0 else v
+
+
+def _fill_animation_value(rv: str, ids: Dict[str, Any],
+                          w: SmilWarnings) -> Optional[str]:
+    """One fill value (see :func:`_fill_value`); None when it is neither a
+    paint server reference nor a colour."""
+    fv = _fill_value(rv, ids)
+    if fv is None:
+        w.warn("fill animation value that is neither "
+               "url(#paint-server) nor a colour")
+    return fv
+
+
+def _transform_value(rv: str, kind: str,
+                     w: SmilWarnings) -> Optional[Tuple[float, float]]:
+    """One translate / scale value as an (x, y) pair.  A single number is
+    (x, 0) for translate and (s, s) for scale; None for any other count."""
+    nums = _floats(rv)
+    if len(nums) == 1:
+        nums = [nums[0], 0.0 if kind == "translate" else nums[0]]
+    if len(nums) != 2:
+        w.warn(f"{kind} value with a wrong number of components")
+        return None
+    return (nums[0], nums[1])
+
+
+def _parse_key_times(a: Dict[str, str], n: int, calc: str,
+                     w: SmilWarnings) -> Optional[List[float]]:
+    """The key times for *n* values: evenly spaced when the attribute is
+    absent, otherwise the validated list.  None when it is invalid."""
     kt_attr = a.get("keyTimes")
     if kt_attr is None:
         if calc == "linear":
-            key_times = [i / (n - 1) for i in range(n)]
-        else:
-            key_times = [i / n for i in range(n)]
-    else:
-        key_times = []
-        for p in _split_list(kt_attr):
-            v = _strict_float(p)
-            if v is None:
-                w.warn("invalid keyTimes")
-                return None
-            key_times.append(v)
-        ok = (len(key_times) == n and key_times[0] == 0.0
-              and all(0.0 <= k <= 1.0 for k in key_times)
-              and all(key_times[i] <= key_times[i + 1]
-                      for i in range(n - 1))
-              and (calc != "linear" or key_times[-1] == 1.0))
-        if not ok:
+            return [i / (n - 1) for i in range(n)]
+        return [i / n for i in range(n)]
+    key_times: List[float] = []
+    for p in _split_list(kt_attr):
+        v = _strict_float(p)
+        if v is None:
             w.warn("invalid keyTimes")
             return None
+        key_times.append(v)
+    if not _key_times_ok(key_times, n, calc):
+        w.warn("invalid keyTimes")
+        return None
+    return key_times
 
-    # -- dur / begin / repeatCount ---------------------------------------------
+
+def _key_times_ok(key_times: List[float], n: int, calc: str) -> bool:
+    """One key time per value, starting at 0, inside 0..1, never
+    decreasing, and ending at 1 for linear."""
+    return (len(key_times) == n and key_times[0] == 0.0
+            and all(0.0 <= k <= 1.0 for k in key_times)
+            and all(key_times[i] <= key_times[i + 1]
+                    for i in range(n - 1))
+            and (calc != "linear" or key_times[-1] == 1.0))
+
+
+def _parse_timing(a: Dict[str, str], w: SmilWarnings
+                  ) -> Optional[Tuple[float, float, float]]:
+    """(begin, dur, repeat), checked in the order dur, begin, repeatCount;
+    None at the first of them that drops the animation."""
     dur = parse_clock(a.get("dur"))
     if dur is None or not dur > 0.0:
         w.warn("dur that is missing, indefinite or not a positive offset")
         return None
+    begin = _parse_begin(a, w)
+    if begin is None:
+        return None
+    repeat = _parse_repeat(a, w)
+    if repeat is None:
+        return None
+    return begin, dur, repeat
+
+
+def _parse_begin(a: Dict[str, str], w: SmilWarnings) -> Optional[float]:
+    """The begin offset in seconds (0 when absent); None when it is not
+    one offset."""
     begin_attr = a.get("begin")
     if begin_attr is None:
-        begin = 0.0
-    else:
-        b = parse_clock(begin_attr)
-        if b is None:
-            w.warn("begin that is not one offset (list, event, syncbase or "
-                   "indefinite)")
-            return None
-        begin = b
+        return 0.0
+    b = parse_clock(begin_attr)
+    if b is None:
+        w.warn("begin that is not one offset (list, event, syncbase or "
+               "indefinite)")
+    return b
+
+
+def _parse_repeat(a: Dict[str, str], w: SmilWarnings) -> Optional[float]:
+    """The repeat count (1 when absent, infinity for indefinite); None
+    when it is not a positive finite number."""
     rc = a.get("repeatCount")
     if rc is None:
-        repeat = 1.0
-    elif rc.strip() == "indefinite":
-        repeat = math.inf
-    else:
-        r = _strict_float(rc.strip())
-        if r is None or not r > 0.0:
-            w.warn("invalid repeatCount")
-            return None
-        repeat = r
+        return 1.0
+    if rc.strip() == "indefinite":
+        return math.inf
+    r = _strict_float(rc.strip())
+    if r is None or not r > 0.0:
+        w.warn("invalid repeatCount")
+        return None
+    return r
 
-    # -- additive -------------------------------------------------------------
+
+def _parse_additive(tag: str, a: Dict[str, str], w: SmilWarnings) -> str:
+    """"replace" or "sum".  Only transforms may sum; anything else warns
+    and acts as replace."""
     additive = (a.get("additive") or "replace").strip()
     if tag == "animate":
         if additive != "replace":
             w.warn("additive on <animate>")
-        additive = "replace"
-    elif additive not in ("replace", "sum"):
+        return "replace"
+    if additive not in ("replace", "sum"):
         w.warn(f"additive={additive!r}")
-        additive = "replace"
-
-    return Animation(target=target, attr=attr, kind=kind, calc=calc,
-                     values=tuple(values), key_times=tuple(key_times),
-                     begin=begin, dur=dur, repeat=repeat, additive=additive)
+        return "replace"
+    return additive
 
 
 # ---------------------------------------------------------------------------

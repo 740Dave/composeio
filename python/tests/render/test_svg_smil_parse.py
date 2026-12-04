@@ -397,6 +397,25 @@ def test_opacity_values_are_clamped_to_0_1():
     assert all(type(v) is float for v in anim.values)
 
 
+def test_opacity_just_outside_0_1_is_clamped_to_the_bound():
+    anim, calls, _, _ = _parse(
+        "animate", _opacity(values="1.5;1.0000000000000002;2;-1e-300"))
+    assert calls == []
+    assert all(_same_float(v, e)
+               for v, e in zip(anim.values, (1.0, 1.0, 1.0, 0.0)))
+
+
+def test_three_digit_colour_with_a_non_hex_digit_raises():
+    # Pinned as found, not as wanted: the static fill parser raises on a
+    # three-digit '#' colour that is not hex (the six-digit form is
+    # refused cleanly), and the error leaves parse_animations.
+    with pytest.raises(ValueError):
+        _parse("animate", _fill(values="red;#ggg"))
+    anim, calls, _, _ = _parse("animate", _fill(values="red;#gggggg"))
+    assert anim is None
+    assert calls == [_FILL_VALUE]
+
+
 def test_opacity_negative_zero_is_kept_as_negative_zero():
     anim, _, _, _ = _parse("animate", _opacity(values="-0.0;1"))
     assert _same_float(anim.values[0], -0.0)
