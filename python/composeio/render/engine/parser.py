@@ -306,944 +306,9 @@ def build_leaf(spec: dict, comp: Composition) -> Widget:
                      state_spec=state_spec, gestures=gestures)
         return w
 
-    if key == "gauge":
-        w: Widget = GaugeWidget(
-            wid,
-            min_val=float(spec.get("min_val", spec.get("min", 0))),
-            max_val=float(spec.get("max_val", spec.get("max", 100))),
-            value=float(spec.get("value", 0)),
-            unit=str(spec.get("unit", "")),
-            label=str(spec.get("label", "")),
-            warning_threshold=spec.get("warning_threshold"),
-            danger_threshold=spec.get("danger_threshold"),
-            # [CXC-ICV-GAUGE] style MODE on the one GaugeWidget (architect
-            # ratification: generalize, don't fork): "semicircle" selects
-            # the console context gauge; "bar" the linear fill/fader
-            # ([CXC-PRIM-CATALOG]); absent/"dial" keeps the 270° dial.
-            style=str(spec.get("style", "dial")),
-            # bar-mode fill axis/origin: "vertical" (default) bottom->top,
-            # "horizontal" left->right.  Inert for dial/semicircle.
-            orientation=str(spec.get("orientation", "vertical")),
-            mid_threshold=spec.get("mid_threshold"),
-            ns_tag=str(spec.get("ns_tag", "")),
-            # led_bar-mode ([CXC-PRIM-CATALOG]): LM3914 segmented level meter.
-            # Inert for dial/semicircle/bar.
-            segments=int(spec.get("segments", 10)),
-            segment_colors=spec.get("segment_colors"),
-            reverse=bool(spec.get("reverse", False)),
-            # [CXC-PRIM-LEDBAR] led_bar geometry (David 2026-07-29): element
-            # shape, the rectangular long-axis, the bezel padding + inter-LED
-            # gap (were hardcoded), and the short-axis floor.  Defaults keep the
-            # render byte-identical.  Inert for dial/semicircle/bar.
-            segment_shape=str(spec.get("segment_shape", "rectangular")),
-            segment_long_axis=str(spec.get("segment_long_axis", "across")),
-            segment_gap=float(spec.get("segment_gap", 4.0)),
-            padding=float(spec.get("padding", 8.0)),
-            min_segment_size=float(spec.get("min_segment_size", 0.0)))
-    elif key == "led":
-        w = LEDWidget(wid, state=str(spec.get("state", "off")),
-                      color=_color_tuple(spec.get("color")),
-                      label=str(spec.get("label", "")))
-    elif key == "relay":
-        w = RelayWidget(wid, label=str(spec.get("label", "")),
-                        state_engine=spec.get("state_engine", "binary"))
-    elif key == "button":
-        w = ButtonWidget(wid, label=str(spec.get("label", "Button")),
-                         state_engine=spec.get("state_engine", "binary"),
-                         led_behavior=str(spec.get("led_behavior",
-                                                   "follow_state")),
-                         namespace=str(spec.get("namespace", "")))
-    elif key == "emit_button":
-        w = EmitButtonWidget(wid, label=str(spec.get("label", "Emit")),
-                             emits=spec.get("emits"),
-                             chrome=str(spec.get("chrome", "")))
-        # An emit VALUE may embed declarative bindings ({namespace, default});
-        # subscribe each so the payload interpolates the LIVE value at publish
-        # time ([SPEC:CXC-GRAPH-VIEWER] [CXC-GV-SCOPE] — how "View Decisions"
-        # carries THIS watch run's session ids).  Control-only: the button
-        # publishes, it never renders these.
-        for _vns in getattr(w, "value_namespaces", []):
-            comp.subscriptions.append((_vns, w))
-    elif key == "command":
-        w = CommandWidget(wid, label=str(spec.get("label", "")),
-                          binding=spec.get("binding"))
-    elif key in ("textinput", "text_input"):
-        w = TextInputWidget(wid, label=str(spec.get("label", "")),
-                            placeholder=str(spec.get("placeholder", "")),
-                            secret=bool(spec.get("secret", False)),
-                            namespace=str(spec.get("namespace", "")),
-                            # console composer mode (all opt-in; defaults
-                            # leave every existing scene untouched)
-                            chrome=str(spec.get("chrome", "")),
-                            clear_on_commit=bool(
-                                spec.get("clear_on_commit", False)),
-                            commit_namespace=str(
-                                spec.get("commit_namespace", "")),
-                            # console chrome: visible soft-wrap line cap
-                            # (grow min_lines..max_lines, then scroll)
-                            max_lines=int(spec.get("max_lines", 3)),
-                            # resting/minimum visible rows (default 1 = grow
-                            # from one line; the console composer sets 3)
-                            min_lines=int(spec.get("min_lines", 1)))
-        if w.commit_namespace:
-            # commit TRIGGER topic: any publish commits like Enter — the
-            # SEND button's publish_namespace tap binding lands here
-            # (cross-widget send via the bus, no engine plumbing).
-            comp.subscriptions.append((w.commit_namespace, w))
-        if w.clear_on_commit and w.bound_namespace:
-            # SEND-ONLY console composer ([CXC-ICV-CHROME]): the entry clears
-            # on send and never restores from the bus, so it must NOT
-            # subscribe its own outbound `namespace:` for reflection.  That
-            # self-subscription is what (a) forced the echo-suppression hack
-            # and (b) gave the outbound topic a LOCAL subscriber, which made
-            # _resolve_scope downgrade the publish to local and strand the
-            # message in-process — it never reached the global MQTT leg the
-            # channel_bridge reads.  Drop it so the topic auto-resolves global
-            # (belt-and-suspenders with a scene `scope: global` declaration).
-            spec.pop("namespace", None)
-    elif key == "checkbox":
-        w = CheckboxWidget(wid, label=str(spec.get("label", "")),
-                           on_value=str(spec.get("on_value", "on")),
-                           off_value=str(spec.get("off_value", "off")),
-                           namespace=str(spec.get("namespace", "")))
-    elif key in ("powertoggle", "power_toggle"):
-        w = PowerToggleWidget(
-            wid, label=str(spec.get("label", "Power")),
-            plug_namespace=str(spec.get("plug_namespace", "bringup/plug")),
-            on_tool=str(spec.get("on_tool", "fleetpower.power_on")),
-            off_tool=str(spec.get("off_tool", "fleetpower.power_off")),
-            status_tool=str(spec.get("status_tool", "fleetpower.power_status")),
-            confirm_off=bool(spec.get("confirm_off", True)),
-            trigger_namespace=str(spec.get("trigger_namespace", "")),
-            trigger_value=spec.get("trigger_value"),
-            ha_entity=str(spec.get("ha_entity", "")),
-            toggle_tool=str(spec.get("toggle_tool", "homeassistant.toggle")))
-        comp.subscriptions.append((w.plug_namespace, w))
-        if w.trigger_namespace:               # semantic trigger subscription
-            comp.subscriptions.append((w.trigger_namespace, w))
-    elif key in ("docpicker", "doc_picker"):
-        w = DocPickerWidget(
-            wid, label=str(spec.get("label", "Restore from saved")),
-            collection=str(spec.get("collection", "fleet_devices")),
-            where=spec.get("where"),
-            title_field=str(spec.get("title_field", "device")),
-            subtitle_field=str(spec.get("subtitle_field", "role")),
-            load_map=spec.get("load_map"),
-            select_action=str(spec.get("select_action", "load")))
-    elif key in ("storebrowser", "store_browser"):
-        # [CXC-DOCNAV-APP] / [CXC-BUSNAV-APP] the storage-viewer navigation
-        # SHELL: list a store's tree/entries and, on selecting a leaf, hand the
-        # entry to the EXISTING doc-viewer by publishing open_namespace
-        # (`_app/doc/open`).  It adds no renderer; it PUBLISHES the open intent
-        # (no bus subscription of its own).
-        from ..widgets.store_browser import (
-            StoreBrowserWidget, DEFAULT_OPEN_NAMESPACE as _SB_OPEN)
-        roots = spec.get("roots")
-        w = StoreBrowserWidget(
-            wid, store=str(spec.get("store", "docstore")),
-            open_namespace=str(spec.get("open_namespace") or _SB_OPEN),
-            title=str(spec.get("title", "")),
-            host=(str(spec["host"]) if spec.get("host") else None),  # None: the process storage URL (H1)
-            port=int(spec.get("port", 0) or 0),
-            roots=[str(r) for r in roots] if isinstance(roots, list) else None,
-            default_path=str(spec.get("default_path", "")))
-    elif key in ("busmonitor", "bus_monitor"):
-        w = BusMonitorWidget(
-            wid, label=str(spec.get("label", "Bus Monitor")),
-            max_lines=int(spec.get("max_lines", 150)),
-            show_heartbeats=bool(spec.get("show_heartbeats", False)))
-    elif key in ("chatthread", "chat_thread"):
-        # [SPEC:CXC-IC] four-voice conversation surface.  Subscribes a LIST
-        # of namespaces; voice is derived from (topic, from-field), so each
-        # subscribed topic must fire on_bus_state — append them here (the
-        # PowerToggle/Coordinate multi-subscription idiom).
-        from ..widgets.chat_thread import DEFAULT_NAMESPACES
-        ns_list = spec.get("namespaces") or list(DEFAULT_NAMESPACES)
-        ns_list = [str(n) for n in ns_list]
-        w = ChatThreadWidget(
-            wid, label=str(spec.get("label", "Intelligence Console")),
-            namespaces=ns_list,
-            max_messages=int(spec.get("max_messages",
-                                      spec.get("max_lines", 200))),
-            font_size=float(spec.get("font_size", 12.0)),
-            accent=_color_tuple(spec.get("accent"), (0x4E, 0xA8, 0xFF)),
-            dim=_color_tuple(spec.get("dim"), (0x6D, 0x7C, 0x92)),
-            harness=_color_tuple(spec.get("harness"), (0xF5, 0xA6, 0x23)),
-            neutral=_color_tuple(spec.get("neutral"), (0xE0, 0xE4, 0xEC)))
-        for _ns in ns_list:
-            comp.subscriptions.append((_ns, w))
-    elif key == "activity":
-        # [SPEC:CXC-IC] "what's it doing now" panel.  Subscribes ONE namespace
-        # (self/activity); rows keyed by id, start->done updates in place.
-        from ..widgets.activity import DEFAULT_NAMESPACE as _ACT_NS
-        ns = str(spec.get("namespace") or _ACT_NS)
-        w = ActivityWidget(
-            wid, label=str(spec.get("label", "Activity")),
-            namespace=ns,
-            max_lines=int(spec.get("max_lines", 6)),
-            font_size=float(spec.get("font_size", 12.0)),
-            accent=_color_tuple(spec.get("accent"), (0x4E, 0xA8, 0xFF)),
-            dim=_color_tuple(spec.get("dim"), (0x6D, 0x7C, 0x92)),
-            ok=_color_tuple(spec.get("ok", spec.get("done")), (0x2F, 0xD0, 0x7B)),
-            background=_color_tuple(spec.get("background"), (0x0D, 0x12, 0x1B)),
-            border=_color_tuple(spec.get("border"), (0x1B, 0x24, 0x32)),
-            corner_radius=float(spec.get("corner_radius", 6.0)))
-        comp.subscriptions.append((ns, w))
-    elif key in ("subagentledger", "subagent_ledger"):
-        # [SPEC:CXC-IC] the animating dispatch ledger.  Subscribes ONE
-        # namespace (self/subagents); rows keyed by id, dispatched->done
-        # updates the SAME row in place.
-        from ..widgets.subagent_ledger import DEFAULT_NAMESPACE as _SUB_NS
-        ns = str(spec.get("namespace") or _SUB_NS)
-        w = SubagentLedgerWidget(
-            wid, label=str(spec.get("label", "Subagents")),
-            namespace=ns,
-            max_rows=int(spec.get("max_rows", spec.get("max_lines", 8))),
-            font_size=float(spec.get("font_size", 12.0)),
-            accent=_color_tuple(spec.get("accent"), (0x4E, 0xA8, 0xFF)),
-            dim=_color_tuple(spec.get("dim"), (0x6D, 0x7C, 0x92)),
-            ok=_color_tuple(spec.get("ok", spec.get("done")), (0x2F, 0xD0, 0x7B)),
-            background=_color_tuple(spec.get("background"), (0x0D, 0x12, 0x1B)),
-            border=_color_tuple(spec.get("border"), (0x1B, 0x24, 0x32)),
-            corner_radius=float(spec.get("corner_radius", 6.0)))
-        comp.subscriptions.append((ns, w))
-    elif key in ("registeredchecklist", "registered_checklist"):
-        # [CXC-ICV-REGISTERED] the self/registered checklist.  ONE namespace;
-        # payload is the manifest-driven per-artifact report ([CXC-ICD-D8]).
-        from ..widgets.registered_checklist import DEFAULT_NAMESPACE as _REG_NS
-        ns = str(spec.get("namespace") or _REG_NS)
-        w = RegisteredChecklistWidget(
-            wid, label=str(spec.get("label", "self / registered")),
-            namespace=ns,
-            font_size=float(spec.get("font_size", 10.0)))
-        comp.subscriptions.append((ns, w))
-    elif key in ("nightwatchchecklist", "nightwatch_checklist",
-                 "task_checklist", "taskchecklist"):
-        # the Away-Watch session task checklist (Night Watch window): a
-        # data-driven done/partial/deferred list.  ONE subscribed namespace
-        # (default fun/nightwatch/tasks); a static `tasks:` list in the spec is
-        # the render default (like a label's text default), so the window draws
-        # standalone and a publisher can override on the bus.
-        from ..widgets.nightwatch_checklist import DEFAULT_NAMESPACE as _NWC_NS
-        ns = str(spec.get("namespace") or _NWC_NS)
-        w = NightWatchChecklistWidget(
-            wid, namespace=ns, tasks=spec.get("tasks"),
-            font_size=float(spec.get("font_size", 12.5)))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("nightwatchartifacts", "nightwatch_artifacts"):
-        # the Night Watch ARTIFACTS tab: a data-driven list of the watch's
-        # artifacts:[{title,path}].  ONE subscribed namespace (default
-        # fun/nightwatch/artifacts); a static `artifacts:` list is the render
-        # default (like the checklist's tasks:).  Tapping a row publishes the
-        # doc-open intent (_app/doc/open = the path) the rest of the app uses.
-        from ..widgets.nightwatch_artifacts import (
-            DEFAULT_NAMESPACE as _NWA_NS,
-            DEFAULT_OPEN_NAMESPACE as _NWA_OPEN)
-        ns = str(spec.get("namespace") or _NWA_NS)
-        w = NightWatchArtifactsWidget(
-            wid, namespace=ns,
-            open_namespace=str(spec.get("open_namespace") or _NWA_OPEN),
-            artifacts=spec.get("artifacts"))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("decisionsgraph", "decisions_graph"):
-        # [SPEC:CXC-DECISIONS-TAB] the Night Watch DECISIONS tab: a first-cut
-        # query-neighborhood viz.  ONE subscribed namespace (default
-        # self/decisions — the decisions_publisher MAGMA projection); a static
-        # `nodes:`/`edges:` projection is the render default so the window draws
-        # a real neighborhood standalone.  Tapping a node publishes the
-        # re-anchor intent (_app/decisions/anchor).
-        from ..widgets.decisions_graph import (
-            DEFAULT_NAMESPACE as _DG_NS,
-            DEFAULT_ANCHOR_NAMESPACE as _DG_ANCHOR)
-        ns = str(spec.get("namespace") or _DG_NS)
-        w = DecisionsGraphWidget(
-            wid, namespace=ns,
-            anchor_namespace=str(spec.get("anchor_namespace") or _DG_ANCHOR),
-            nodes=spec.get("nodes"), edges=spec.get("edges"),
-            anchor=str(spec.get("anchor", "")),
-            corpus=str(spec.get("corpus", "")))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("decisionstab", "decisions_tab"):
-        # [SPEC:CXC-DECISIONS-TAB] the Intelligence Console DECISIONS tab: the
-        # full query-driven graph explorer (query pane + graph pane + curation
-        # drawer).  ONE subscribed namespace (default self/decisions — the
-        # decisions_publisher projection); a static `nodes:`/`edges:` projection
-        # is the render default so the tab draws a real neighborhood standalone.
-        from ..widgets.decisions_tab import (
-            DEFAULT_NAMESPACE as _DT_NS,
-            DEFAULT_ANCHOR_NAMESPACE as _DT_ANCHOR)
-        ns = str(spec.get("namespace") or _DT_NS)
-        w = DecisionsTabWidget(
-            wid, namespace=ns,
-            anchor_namespace=str(spec.get("anchor_namespace") or _DT_ANCHOR),
-            selected_namespace=str(spec.get("selected_namespace")
-                                   or "_app/decisions/selected"),
-            curate_namespace=str(spec.get("curate_namespace")
-                                 or "_app/decisions/curate"),
-            open_namespace=str(spec.get("open_namespace") or "_app/doc/open"),
-            nodes=spec.get("nodes"), edges=spec.get("edges"),
-            anchor=str(spec.get("anchor", "")),
-            corpus=str(spec.get("corpus", "")),
-            layout_mode=str(spec.get("layout_mode", "dag")))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("graphviewer", "graph_viewer"):
-        # [SPEC:CXC-GRAPH-VIEWER] the corpus-agnostic Graph Viewer: the Decisions
-        # tab GENERALIZED — decisions are one corpus among many.  DATA is a DIRECT
-        # in-process lts-engine QUERY ([CXC-GV-DATA-PATH]); there is NO
-        # `self/decisions` data subscription (retired, [CXC-GV-EMITTER-RETIRED]).
-        # Only the lightweight CONTROL intents stay on the bus ([CXC-GV-INTENTS]):
-        # re-anchor (`_app/graph/anchor`), refresh (`_app/graph/refresh`), and the
-        # OPEN intent (`_app/graph/open`) — which may carry a run SCOPE
-        # ([CXC-GV-SCOPE]).  All scalars; never graph data.
-        from ..widgets.decisions_tab import (
-            GV_ANCHOR_NAMESPACE as _GV_ANCHOR,
-            GV_REFRESH_NAMESPACE as _GV_REFRESH,
-            GV_OPEN_NAMESPACE as _GV_OPEN,
-            GV_DEFAULT_CORPUS as _GV_DEFAULT)
-        anchor_ns = str(spec.get("anchor_namespace") or _GV_ANCHOR)
-        refresh_ns = str(spec.get("refresh_namespace") or _GV_REFRESH)
-        open_scope_ns = str(spec.get("open_scope_namespace") or _GV_OPEN)
-        w = GraphViewerWidget(
-            wid,
-            corpus=str(spec.get("corpus", "")),
-            default_corpus=str(spec.get("default_corpus") or _GV_DEFAULT),
-            corpora=spec.get("corpora"),
-            style_profiles_path=str(spec.get("style_profiles") or ""),
-            anchor_namespace=anchor_ns,
-            refresh_namespace=refresh_ns,
-            open_scope_namespace=open_scope_ns,
-            direct_query=bool(spec.get("direct_query", True)),
-            selected_namespace=str(spec.get("selected_namespace")
-                                   or "_app/graph/selected"),
-            curate_namespace=str(spec.get("curate_namespace")
-                                 or "_app/graph/curate"),
-            open_namespace=str(spec.get("open_namespace") or "_app/doc/open"),
-            nodes=spec.get("nodes"), edges=spec.get("edges"),
-            layout_mode=str(spec.get("layout_mode", "dag")))
-        # CONTROL-only subscriptions ([CXC-GV-INTENTS]) — NOT a data feed.
-        comp.subscriptions.append((anchor_ns, w))
-        comp.subscriptions.append((refresh_ns, w))
-        comp.subscriptions.append((open_scope_ns, w))
-        spec.pop("namespace", None)
-    elif key in ("decisionssummary", "decisions_summary"):
-        # [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D4 the COMPACT decisions rail
-        # card (P4: compact view on the rail, full detail on the tab, SAME bus
-        # state).  ONE subscribed namespace (default self/decisions — the
-        # decisions_publisher projection); the Explore ▸ chip publishes
-        # tab_namespace = jump_tab (the ConsoleTab switch seam).
-        from ..widgets.decisions_summary import (
-            DEFAULT_NAMESPACE as _DS_NS,
-            DEFAULT_TAB_NAMESPACE as _DS_TAB,
-            DEFAULT_JUMP_TAB as _DS_JUMP)
-        ns = str(spec.get("namespace") or _DS_NS)
-        w = DecisionsSummaryWidget(
-            wid, namespace=ns,
-            label=str(spec.get("label", "Decisions")),
-            tab_namespace=str(spec.get("tab_namespace") or _DS_TAB),
-            jump_tab=str(spec.get("jump_tab") or _DS_JUMP),
-            chip_label=str(spec.get("chip_label", "Explore")),
-            header_dot=bool(spec.get("header_dot", True)))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("defectssummary", "defects_summary"):
-        # [SPEC:CIO-DEFECT-REGISTRY] the Dashboard Defects card — the Defect
-        # Registry roll-up at a glance (total · root-cause gauge · recurrence rate
-        # · fix-resistant leaders).  ONE subscribed namespace (default
-        # self/architect/defects — the defect_metrics_publisher projection).
-        from ..widgets.defects_summary import DEFAULT_NAMESPACE as _DF_NS
-        ns = str(spec.get("namespace") or _DF_NS)
-        w = DefectsSummaryWidget(
-            wid, namespace=ns,
-            label=str(spec.get("label", "Defects")),
-            header_dot=bool(spec.get("header_dot", True)))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("ltsenginerail", "lts_engine_rail"):
-        # [SPEC:CXC-DVL] the console launcher rail: lts-engine status/freshness/
-        # metrics + an Open button that publishes the _app/decisions/open intent
-        # the in-process decisions launcher consumes.  ONE subscribed namespace
-        # (self/lts_engine/status, the lts_engine_status source's projection).
-        from ..widgets.lts_engine_rail import (
-            DEFAULT_NAMESPACE as _LTS_NS,
-            DEFAULT_OPEN_NAMESPACE as _LTS_OPEN)
-        ns = str(spec.get("namespace") or _LTS_NS)
-        w = LtsEngineRailWidget(
-            wid, namespace=ns,
-            open_namespace=str(spec.get("open_namespace") or _LTS_OPEN),
-            label=str(spec.get("label", "LTS Engine")))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("selfledger", "self_ledger"):
-        # [CXC-ICV-LEDGER] the self/* telemetry grid.  Subscribes a LIST of
-        # ledger namespaces (the chat_thread namespaces: idiom).
-        from ..widgets.self_ledger import DEFAULT_NAMESPACES as _LEDGER_NS
-        ns_list = [str(n) for n in
-                   (spec.get("namespaces") or list(_LEDGER_NS))]
-        w = SelfLedgerWidget(
-            wid, label=str(spec.get("label", "self / ledger")),
-            ns_tag=str(spec.get("ns_tag", "self/*")),
-            namespaces=ns_list,
-            font_size=float(spec.get("font_size", 10.0)))
-        for _ns in ns_list:
-            comp.subscriptions.append((_ns, w))
-    elif key in ("deliverablecard", "deliverable_card"):
-        # [DEC-DELIVERABLE-HISTORY-WIDGET] the LOCKED compact Deliverables
-        # rail card.  ONE subscribed namespace (self/deliverables — the
-        # deliverable_publisher projection); row taps publish
-        # open_namespace, the Artifacts ▸ chip publishes tab_namespace.
-        from ..widgets.deliverable_card import (
-            DEFAULT_NAMESPACE as _DLV_NS,
-            DEFAULT_OPEN_NAMESPACE as _DLV_OPEN,
-            DEFAULT_TAB_NAMESPACE as _DLV_TAB)
-        ns = str(spec.get("namespace") or _DLV_NS)
-        w = DeliverableCardWidget(
-            wid, label=str(spec.get("label", "Deliverables")),
-            namespace=ns,
-            open_namespace=str(spec.get("open_namespace") or _DLV_OPEN),
-            tab_namespace=str(spec.get("tab_namespace") or _DLV_TAB),
-            chip_label=str(spec.get("chip_label", "Artifacts")),
-            header_dot=bool(spec.get("header_dot", True)),
-            max_rows=int(spec.get("max_rows", 5)))
-        comp.subscriptions.append((ns, w))
-        # `namespace:` here is the SUBSCRIBED topic (appended above);
-        # clear it so _wire_common doesn't double-subscribe.
-        spec.pop("namespace", None)
-    elif key in ("deliverablealert", "deliverable_alert"):
-        # [DEC-DELIVERABLE-HISTORY-WIDGET] the deliverable/new live-alert
-        # banner: subscribes the monitor's TWO alert namespaces; Open
-        # publishes open_namespace (the opener daemon actuates).
-        from ..widgets.deliverable_alert import (
-            DeliverableAlertWidget,
-            DEFAULT_NAMESPACES as _ALERT_NS,
-            DEFAULT_OPEN_NAMESPACE as _ALERT_OPEN)
-        ns_list = [str(n) for n in
-                   (spec.get("namespaces") or list(_ALERT_NS))]
-        w = DeliverableAlertWidget(
-            wid, namespaces=ns_list,
-            open_namespace=str(spec.get("open_namespace") or _ALERT_OPEN),
-            ttl_s=float(spec.get("ttl_s", 25.0)))
-        for _ns in ns_list:
-            comp.subscriptions.append((_ns, w))
-    elif key in ("deliverablehistory", "deliverable_history"):
-        # [DEC-DELIVERABLE-HISTORY-WIDGET] the full Artifacts filter/sort
-        # view over the self/deliverables projection's `all` list.  ONE
-        # subscribed namespace; row Open ▸ publishes open_namespace.
-        from ..widgets.deliverable_history import (
-            DeliverableHistoryWidget,
-            DEFAULT_NAMESPACE as _DH_NS,
-            DEFAULT_OPEN_NAMESPACE as _DH_OPEN)
-        ns = str(spec.get("namespace") or _DH_NS)
-        w = DeliverableHistoryWidget(
-            wid, namespace=ns,
-            open_namespace=str(spec.get("open_namespace") or _DH_OPEN))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("bootstrapmanifest", "bootstrap_manifest"):
-        # [SPEC:CXC-CONSOLE-VISUAL] the Configuration tab's bootstrap-manifest
-        # viewer — the meta-object made visible (extends the registered_checklist
-        # family).  Subscribes TWO namespaces: self/meta (the meta_publisher
-        # projection) AND the bus-native compact-threshold config namespace
-        # (authoritative-if-newer, D13).  A wake-step/gift tap publishes
-        # open_namespace (the ONE Open seam, D11); a threshold edit publishes
-        # config_namespace (state on the bus, the launcher applies it).
-        from ..widgets.bootstrap_manifest import (
-            DEFAULT_NAMESPACE as _META_NS,
-            DEFAULT_OPEN_NAMESPACE as _META_OPEN,
-            DEFAULT_CONFIG_NAMESPACE as _META_CFG)
-        ns = str(spec.get("namespace") or _META_NS)
-        cfg_ns = str(spec.get("config_namespace") or _META_CFG)
-        # ADDITIVE `sections` filter ([CXC-IC-CONFIG-MASTERDETAIL]): a subset of
-        # {wake, identity, channel, lifecycle, dusk_gifts} draws only those cards
-        # single-column (the master/detail right pane); unset = the legacy layout.
-        _bm_sections = spec.get("sections")
-        w = BootstrapManifestWidget(
-            wid, namespace=ns,
-            open_namespace=str(spec.get("open_namespace") or _META_OPEN),
-            config_namespace=cfg_ns,
-            # DIRECT-WRITE threshold ([DEC-HANDOVER-MEASURED], supersedes D13):
-            # a threshold edit read-modify-writes this meta-object file.
-            meta_path=spec.get("meta_path"),
-            sections=list(_bm_sections) if _bm_sections else None)
-        comp.subscriptions.append((ns, w))
-        comp.subscriptions.append((cfg_ns, w))
-        spec.pop("namespace", None)     # both subscribed above
-    elif key in ("configsettings", "config_settings"):
-        # [SPEC:CXC-CONSOLE-VISUAL] the Configuration tab's settings surface:
-        # retention (stepper) · heartbeat cadence (steppers) · the escalation
-        # filter ([DEC-NOTIFICATION-ESCALATION-FILTER], bus-native STATE) ·
-        # the dangerous-mode LOCKED indicator (D10).  Subscribes FOUR config
-        # namespaces (retention · heartbeat · heartbeat/current READBACK ·
-        # rules); edits publish the writable three (state on the bus, the
-        # launcher / channel-bridge applies).  heartbeat/current is READ-ONLY.
-        from ..widgets.config_settings import (
-            DEFAULT_RETENTION_NS as _RET_NS,
-            DEFAULT_HEARTBEAT_NS as _HB_NS,
-            DEFAULT_RULES_NS as _RULES_NS)
-        ret_ns = str(spec.get("retention_ns") or _RET_NS)
-        hb_ns = str(spec.get("heartbeat_ns") or _HB_NS)
-        rules_ns = str(spec.get("rules_ns") or _RULES_NS)
-        # ADDITIVE `sections` filter ([CXC-IC-CONFIG-MASTERDETAIL]): a subset of
-        # {retention, heartbeat, escalation, permissions} draws only those
-        # cards single-column (the master/detail right pane); unset = the
-        # legacy 2x2 grid.
-        sections = spec.get("sections")
-        # the harness's effective-cadence readback ([CXC-IC-HEARTBEAT-TWO-SOURCES]
-        # readback half): READ-ONLY, subscribed so the heartbeat card can show
-        # SET-vs-CURRENT.  Follows heartbeat_ns unless explicitly overridden.
-        hb_cur_ns = spec.get("heartbeat_current_ns")
-        w = ConfigSettingsWidget(
-            wid, retention_ns=ret_ns, heartbeat_ns=hb_ns,
-            heartbeat_current_ns=str(hb_cur_ns) if hb_cur_ns else None,
-            rules_ns=rules_ns,
-            sections=list(sections) if sections else None)
-        comp.subscriptions.append((ret_ns, w))
-        comp.subscriptions.append((hb_ns, w))
-        comp.subscriptions.append((w.heartbeat_current_ns, w))
-        comp.subscriptions.append((rules_ns, w))
-    elif key in ("consoleprefs", "console_prefs"):
-        # [SPEC:CXC-CONSOLE-PROD] the Appearance selector (theme · font-scale ·
-        # dark custom colors) — the WRITE side of the render-deep personalization.
-        # Publishes Foundation A's console/* namespaces; config_persister persists
-        # them and the NEXT launch applies (modulo restart).  Subscribes the same
-        # three so a re-seed / late join shows the saved look.
-        from ..widgets.console_prefs import (
-            DEFAULT_THEME_NS as _CP_THEME, DEFAULT_FONT_NS as _CP_FONT,
-            DEFAULT_CUSTOM_NS as _CP_CUSTOM, DEFAULT_SCROLL_NS as _CP_SCROLL)
-        theme_ns = str(spec.get("theme_ns") or _CP_THEME)
-        font_ns = str(spec.get("font_ns") or _CP_FONT)
-        custom_ns = str(spec.get("custom_ns") or _CP_CUSTOM)
-        scroll_ns = str(spec.get("scroll_ns") or _CP_SCROLL)
-        _cp_sections = spec.get("sections")
-        w = ConsolePrefsWidget(
-            wid, theme_ns=theme_ns, font_ns=font_ns, custom_ns=custom_ns,
-            scroll_ns=scroll_ns,
-            sections=list(_cp_sections) if _cp_sections else None)
-        comp.subscriptions.append((theme_ns, w))
-        comp.subscriptions.append((font_ns, w))
-        comp.subscriptions.append((custom_ns, w))
-        comp.subscriptions.append((scroll_ns, w))
-    elif key in ("collab_select", "collabselect"):
-        # [CXC-ICP-S4-WIDGETSEL] the Collaboration widget-selection editor —
-        # NB the type token avoids the substring "widget": canonical_key strips
-        # "widget", so a "widget_select" token would mangle to "_select".
-        # DRIVEN BY Foundation B (list_widgets(category)); a toggle/arrange
-        # publishes Foundation A's console/tabs.  Subscribes it to reflect the
-        # persisted selection (the Collaboration tab READS it at launch).
-        from ..widgets.widget_select import DEFAULT_TABS_NS as _WS_TABS
-        tabs_ns = str(spec.get("tabs_ns") or _WS_TABS)
-        # [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D2: fit-aware against a target
-        # region (default the 332px rail).  A catalog widget whose min_size /
-        # region_affinity doesn't fit is shown DISABLED with a "→ add on <home>"
-        # redirect — no more silent no-op on toggle.
-        _rw = spec.get("region_width", spec.get("region_w"))
-        _rh = spec.get("region_height", spec.get("region_h"))
-        w = WidgetSelectWidget(
-            wid, tabs_ns=tabs_ns,
-            category=str(spec.get("category", "collaboration")),
-            region=str(spec.get("region", "rail")),
-            region_w=float(_rw) if _rw is not None else 332.0,
-            region_h=float(_rh) if _rh is not None else None,
-            title=spec.get("title"))
-        comp.subscriptions.append((tabs_ns, w))
-    elif key == "dashboard":
-        # [CXC-ICP-S5-DASHBOARD] the Dashboard placement grid — a palette from
-        # list_widgets(category="dashboard-eligible") (Foundation B) + children
-        # built THROUGH the registry from persisted placements.  Placing/removing
-        # publishes Foundation A's console/dashboard.  The placed children's
-        # required_namespaces are wired at parse time (child_subs -> engine
-        # subscriptions), the launch-time READ side ([CXC-ICP-RESTART]).
-        w = _build_dashboard(spec, wid, comp)
-        comp.subscriptions.append((w.dashboard_ns, w))
-        for _ns, _child in w.child_subs:
-            comp.subscriptions.append((_ns, _child))
-    elif key in ("docbrowser", "doc_browser"):
-        # [DEC-INAPP-MARKDOWN-VIEWER] the in-app doc-browser overlay: LEFT =
-        # doc list (built from self/meta), RIGHT = the read-only markdown
-        # viewer.  Subscribes its OPEN seam (a doc path opens it; the
-        # bootstrap-manifest steps publish here now) + the meta namespace for
-        # the list.  Draws nothing while idle (taps fall through).
-        from ..widgets.doc_browser import (
-            DEFAULT_OPEN_NAMESPACE as _DOC_OPEN,
-            DEFAULT_DOCS_NAMESPACE as _DOC_META)
-        open_ns = str(spec.get("open_namespace") or _DOC_OPEN)
-        docs_ns = str(spec.get("docs_namespace") or _DOC_META)
-        w = DocBrowserWidget(wid, open_namespace=open_ns, docs_namespace=docs_ns,
-                             doc_root=str(spec.get("doc_root", "")))
-        comp.subscriptions.append((open_ns, w))
-        comp.subscriptions.append((docs_ns, w))
-    elif key in ("projectsview", "projects_view"):
-        # [DEC-PROJECT-STRUCTURE] the Projects tab surface: the roster GROUPED
-        # BY FAMILY with the 3-state git indicator + the missing-decision /
-        # structure-gap flags, and the select->swap structure detail.  ONE
-        # subscribed namespace (self/projects, the project_validator
-        # projection); the detail's Open ▸ publishes open_namespace (the
-        # in-app doc-browser overlay opens the decision-LTS read-only).
-        from ..widgets.projects_view import (
-            ProjectsViewWidget,
-            DEFAULT_NAMESPACE as _PV_NS,
-            DEFAULT_OPEN_NAMESPACE as _PV_OPEN)
-        ns = str(spec.get("namespace") or _PV_NS)
-        w = ProjectsViewWidget(
-            wid, namespace=ns,
-            open_namespace=str(spec.get("open_namespace") or _PV_OPEN))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("awaywatchview", "away_watch_view"):
-        # the Away-Watch history browser (Collaboration tab): a scrollable
-        # roster of prior overnight build-watches whose select swaps a detail
-        # card.  ONE subscribed namespace (self/away_watches, the
-        # away_watch_publisher projection).  Open watch ▸ publishes
-        # launch_namespace (a launcher relaunches the Night Watch window);
-        # each artifact link publishes open_namespace (the in-app doc-browser
-        # overlay opens it read-only — same seam as Config/Projects).
-        from ..widgets.away_watch_view import (
-            AwayWatchViewWidget,
-            DEFAULT_NAMESPACE as _AW_NS,
-            DEFAULT_OPEN_NAMESPACE as _AW_OPEN,
-            DEFAULT_LAUNCH_NAMESPACE as _AW_LAUNCH)
-        ns = str(spec.get("namespace") or _AW_NS)
-        w = AwayWatchViewWidget(
-            wid, namespace=ns,
-            open_namespace=str(spec.get("open_namespace") or _AW_OPEN),
-            launch_namespace=str(spec.get("launch_namespace") or _AW_LAUNCH))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("consoletabs", "console_tabs"):
-        # [DEC-DELIVERABLE-HISTORY-WIDGET] console-level
-        # [Collaboration | Artifacts] tabs — TabWidget routing + the
-        # previs bar chrome; tab STATE rides tab_namespace and the badge
-        # rides the self/deliverables stats.
-        w = _build_tab(spec, wid, comp, cls_name="console")
-        comp.subscriptions.append((w.tab_namespace, w))
-        comp.subscriptions.append((w.badge_namespace, w))
-    elif key in ("masterdetail", "master_detail"):
-        # [CXC-IC-CONFIG-MASTERDETAIL] the two-panel master/detail container:
-        # LEFT nav-list + RIGHT detail pane, on TabWidget routing (reuse by
-        # subclass, only the chrome differs). Selection rides nav_namespace
-        # (default _app/config/section) — a nav tap publishes it, an
-        # Intelligence drives the identical seam.
-        w = _build_master_detail(spec, wid, comp)
-        comp.subscriptions.append((w.nav_namespace, w))
-    elif key in ("agentsskills", "agents_skills"):
-        # [CXC-IC-CONFIG-LOADED] the Agents / Skills NESTED viewer. DATA ns
-        # (self/<id>/agents | self/<id>/skills) — payload {name, description,
-        # path, loaded}; SELECTION ns (_app/config/agent | _app/config/skill).
-        # The detail is a read-only markdown_viewer ([CXC-MDV]) that LOADS the
-        # item's .md body from `path`. The (Open) button publishes the source dir
-        # on the reveal seam (_app/fs/open) — the widget only PUBLISHES it.
-        # `mode: memory` ([DEC-LOCAL-MEMORY-CONFIG-SECTION]) is the THIRD mode on
-        # this SAME widget — data ns self/<id>/memories, selection _app/config/memory.
-        from ..widgets.agents_skills import (
-            DEFAULT_AGENTS_NS as _AG_NS, DEFAULT_SKILLS_NS as _SK_NS,
-            DEFAULT_MEMORY_NS as _MEM_NS,
-            DEFAULT_AGENT_SELECT as _AG_SEL, DEFAULT_SKILL_SELECT as _SK_SEL,
-            DEFAULT_MEMORY_SELECT as _MEM_SEL,
-            DEFAULT_OPEN_NS as _OPEN_NS, DEFAULT_AGENT_DIR as _AG_DIR,
-            DEFAULT_SKILL_DIR as _SK_DIR, DEFAULT_MEMORY_DIR as _MEM_DIR)
-        mode = str(spec.get("mode", "agents")).lower()
-        is_skill = mode.startswith("skill")
-        is_mem = mode.startswith("mem")
-        default_ns = _MEM_NS if is_mem else _SK_NS if is_skill else _AG_NS
-        ns = str(spec.get("namespace") or default_ns)
-        sel_ns = str(spec.get("select_namespace")
-                     or (_MEM_SEL if is_mem else _SK_SEL if is_skill
-                         else _AG_SEL))
-        w = AgentsSkillsWidget(
-            wid, mode=mode, namespace=ns, select_namespace=sel_ns,
-            open_namespace=str(spec.get("open_namespace") or _OPEN_NS),
-            open_dir=str(spec.get("open_dir")
-                         or (_MEM_DIR if is_mem else _SK_DIR if is_skill
-                             else _AG_DIR)),
-            title=spec.get("title"),
-            nav_width=float(spec.get("nav_width", 300.0)))
-        comp.subscriptions.append((ns, w))          # DATA
-        comp.subscriptions.append((sel_ns, w))      # SELECTION seam
-        spec.pop("namespace", None)     # subscribed above
-    elif key in ("intelligencecard", "intelligence_card"):
-        # [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the consolidated Intelligence
-        # rail card: gauge hero + Model/Registered/Usage rows + subagent chips.
-        # Subscribes FIVE self/* namespaces (all pre-declared, all already live);
-        # the Change chip publishes model_pick_namespace.  (self/activity dropped
-        # 2026-07-21 with the activity strip — David.)
-        # [CXC-IH-5A] carried-identity: this card subscribes SIX self/* readings that are NOT
-        # individual scene params. `self_prefix` lets the SCENE point the whole set at an id-scoped
-        # family (e.g. `self/architect`) so a single-instance console binds ONLY its own identity —
-        # WITHOUT baking an id into the shared engine. Default "self" preserves the legacy bare
-        # topics (a non-migrated console is untouched). The widget dispatches by namespace TAIL, so
-        # `self/<id>/compactions` routes to the compactions branch exactly as `self/compactions` did.
-        self_prefix = str(spec.get("self_prefix", "self")).rstrip("/") or "self"
-        w = IntelligenceCardWidget(
-            wid, label=str(spec.get("label", "ComposeIO-Architect")),
-            model_name=str(spec.get("model_name", "Opus 4.8")),
-            context_namespace=str(spec.get("context_namespace",
-                                           f"{self_prefix}/context_pct")),
-            model_pick_namespace=str(spec.get("model_pick_namespace",
-                                              "_app/model_picker")))
-        for _ns in (w.context_namespace, f"{self_prefix}/compactions",
-                    f"{self_prefix}/effort", f"{self_prefix}/registered",
-                    f"{self_prefix}/output_tokens", f"{self_prefix}/subagents",
-                    f"{self_prefix}/memory"):   # [DEC-MEMORY-BLOAT-MONITOR] automemory gauge
-            comp.subscriptions.append((_ns, w))
-    elif key in ("accountcard", "account_card"):
-        # [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the consolidated Account rail
-        # card: the windowed rate-limit bars + Sign in ▸.  ONE subscribed
-        # namespace (self/rate_limit); Sign in publishes signin_namespace.
-        ns = str(spec.get("namespace") or "self/rate_limit")
-        w = AccountCardWidget(
-            wid, account_id=str(spec.get("account_id") or ""),
-            namespace=ns,
-            signin_namespace=str(spec.get("signin_namespace")
-                                 or "self/account/signin"))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key in ("modelpicker", "model_picker"):
-        # [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the model/effort picker modal
-        # (DialogWidget by reference).  Subscribes its OPEN namespace (Change
-        # chip publishes "on"); Apply publishes self/model/select and STOPS.
-        ns = str(spec.get("namespace") or "_app/model_picker")
-        w = ModelPickerWidget(
-            wid, namespace=ns,
-            select_namespace=str(spec.get("select_namespace")
-                                 or "self/model/select"),
-            model_cmd=str(spec.get("model_cmd", "opus")),
-            effort=str(spec.get("effort", "high")))
-        comp.subscriptions.append((ns, w))
-        spec.pop("namespace", None)     # already subscribed above
-    elif key == "avatar":
-        # [CXC-ICV-AVATAR] the self-animated presence card.  ONE namespace
-        # (the bus-side PriorityCommandSource arbitration is upstream,
-        # [CXC-ICD-D20]); the widget renders whatever enum value arrives.
-        from ..widgets.avatar import DEFAULT_NAMESPACE as _AV_NS
-        ns = str(spec.get("namespace") or _AV_NS)
-        w = AvatarWidget(
-            wid, name=str(spec.get("name", "architect")),
-            namespace=ns,
-            expression=str(spec.get("expression", "grounded")),
-            compact=bool(spec.get("compact", False)),
-            state_prefix=str(spec.get("state_prefix", "self/registered")),
-            state_ok=str(spec.get("state_ok", "✓ grounded")),
-            state_suffix=str(spec.get("state_suffix", "")))
-        comp.subscriptions.append((ns, w))
-    elif key in ("themetoggle", "theme_toggle"):
-        # [CXC-ICV-THEME] the console header theme button: tap re-points
-        # the console_theme active table + re-syncs the background pass.
-        w = ThemeToggleWidget(wid, label=str(spec.get("label", "theme")))
-    elif key in ("coordinate", "coordinateentry", "coordinate_entry"):
-        w = CoordinateWidget(
-            wid, label=str(spec.get("label", "Coordinates")),
-            max_digits=int(spec.get("max_digits", 8)),
-            namespace=str(spec.get("namespace", "")),
-            namespace_coordinates=str(spec.get("namespace_coordinates", "")),
-            namespace_status=str(spec.get("namespace_status", "")),
-            namespace_arm=str(spec.get("namespace_arm", "")))
-        if w.ns_arm:
-            comp.subscriptions.append((w.ns_arm, w))
-        if w.ns_coordinates and w.ns_coordinates != spec.get("namespace"):
-            comp.subscriptions.append((w.ns_coordinates, w))
-    elif key == "callout":
-        w = CalloutWidget(wid, text=str(spec.get("text", spec.get("label", ""))),
-                          target=spec.get("target", (0.5, 0.5)),
-                          offset=spec.get("offset", (-70, -46)),
-                          color=_color_tuple(spec.get("color")),
-                          font_size=float(spec.get("font_size", 12)))
-    elif key in ("tab", "tabcontainer", "tab_container"):
-        w = _build_tab(spec, wid, comp)
-    elif key == "label":
-        w = LabelWidget(wid, text=str(spec.get("text", spec.get("label", ""))),
-                        font_size=float(spec.get("font_size", 16)),
-                        font_weight=str(spec.get("font_weight", "regular")),
-                        font_family=str(spec.get("font_family",
-                                                 "sans-serif")),
-                        color=_color_tuple(spec.get("color"),
-                                           (0xE0, 0xE0, 0xE0)),
-                        align=str(spec.get("align", "left")))
-    elif key in ("rectangle", "rect"):
-        w = RectangleWidget(wid,
-                            width=float(spec.get("width", 100)),
-                            height=float(spec.get("height", 60)),
-                            fill_color=_rgba(spec.get("fill_color"),
-                                             (*_TEAL, 255)),
-                            stroke_color=_rgba(spec.get("stroke_color")),
-                            stroke_width=float(spec.get("stroke_width", 1.0)),
-                            corner_radius=float(spec.get("corner_radius", 0)))
-    elif key == "circle":
-        w = CircleWidget(wid, radius=float(spec.get("radius", 30)),
-                         fill_color=_rgba(spec.get("fill_color"),
-                                          (*_TEAL, 255)),
-                         stroke_color=_rgba(spec.get("stroke_color")),
-                         stroke_width=float(spec.get("stroke_width", 1.0)))
-    elif key in ("markdownviewer", "markdown_viewer"):
-        # [CXC-MDV] the READ-ONLY, scrolling markdown surface as a first-class
-        # scene widget — the substrate of the standalone doc-viewer window
-        # ([DEC-DOCVIEWER-WINDOW]).  A ``path`` (repo-relative or absolute) is
-        # read 'r' once; ``content`` is a literal string.  For the doc-viewer
-        # window the launcher bakes the specific doc into ``path`` via the
-        # scene's ``variables:`` block ($doc_path), so each window renders its
-        # own doc independently — no shared namespace.  No subscriptions: a
-        # static read surface (scroll is the only interaction).
-        w = MarkdownViewerWidget(
-            wid,
-            content=spec.get("content"),
-            path=spec.get("path"),
-            label=str(spec.get("label", "")),
-            font_size=float(spec.get("font_size", 14)),
-            pad=float(spec.get("pad", 20)))
-    elif key in ("dsdform", "dsd_form"):
-        # [SPEC:CXC-DSDV] the interactive DSD form — one control-group per
-        # `### D<n>` decision (radios pre-selected to the recommendation +
-        # a per-decision comment field), writing chosen options + comments
-        # back into the `Your call:` slots on save-close.  The launcher bakes
-        # the specific DSD into `path` via the scene's `variables:` block
-        # ($dsd_path).  Real INPUT controls (extends the input plane), so no
-        # subscriptions — its answer state IS the source of write-back.
-        w = DsdFormWidget(
-            wid,
-            content=spec.get("content"),
-            path=spec.get("path"),
-            correlation_id=str(spec.get("correlation_id", "")))
-    elif key in ("touchviz", "touch_viz"):
-        # [CXC-R-ENGINE-HIT] full-surface multitouch visualizer — one halo +
-        # core block per active finger, tracked by pointer_id via the raw
-        # per-finger feed (wants_raw_pointers).
-        w = TouchVizWidget(
-            wid,
-            core_size=float(spec.get("core_size", 64)),
-            halo_radius=float(spec.get("halo_radius", 150)),
-            background=_rgba(spec.get("background"), (0x08, 0x0A, 0x10, 255)))
-    elif key in ("linkhealth", "link_health"):
-        # [SPEC:CXC-CONSOLE-VISUAL] connection-health dot: subscribes the
-        # channel heartbeat (default namespace) and publishes its verdict on
-        # state_namespace; the header label + SEND button bind to that.  Force
-        # the subscribed namespace into the spec so _wire_common subscribes it.
-        spec["namespace"] = spec.get("namespace") or \
-            "intelligence/architect/channel/alive"
-        w = LinkHealthWidget(
-            wid, radius=float(spec.get("radius", 4)),
-            namespace=str(spec["namespace"]),
-            state_namespace=str(spec.get("state_namespace",
-                                         "console/link/state")),
-            fresh_threshold_s=float(spec.get("fresh_threshold_s", 12.0)))
-        _fc = _rgba(spec.get("fill_color"))
-        if _fc is not None:
-            w.fill_color = _fc
-    elif key == "image":
-        w = ImageWidget(wid, src=str(spec.get("src", "")),
-                        width=float(spec.get("width", 160)),
-                        height=float(spec.get("height", 120)))
-        if spec.get("src"):
-            comp.asset_uris.append(str(spec["src"]))
-    elif key == "lottie":
-        # [SPEC:CXC-LOTTIE] — vector animation, bus-bindable transport
-        w = LottieWidget(
-            wid, src=str(spec.get("src", "")),
-            width=float(spec.get("width", 200)),
-            height=float(spec.get("height", 200)),
-            fit=str(spec.get("fit", "contain")),
-            autoplay=spec.get("autoplay", True),
-            loop=spec.get("loop", True),
-            speed=spec.get("speed", 1.0),
-            go_to_and_stop=spec.get("go_to_and_stop"),
-            play_segments=spec.get("play_segments"),
-            trigger=spec.get("trigger"))
-        if spec.get("src"):
-            comp.asset_uris.append(str(spec["src"]))
-    elif key == "svg":
-        # [SPEC:CXC-SVG] — vector graphic decomposed to Canvas primitives
-        w = SvgWidget(
-            wid, src=str(spec.get("src", "")),
-            width=float(spec.get("width", 200)),
-            height=float(spec.get("height", 200)),
-            fit=str(spec.get("fit", "contain")),
-            pan_zoom=spec.get("pan_zoom", False),
-            # [CXC-SVG-WIDGET-CLOCK] animation transport (literal or bound)
-            playing=spec.get("playing", True),
-            speed=spec.get("speed", 1.0),
-            reduced_motion=spec.get("reduced_motion", False),
-            reduced_motion_src=spec.get("reduced_motion_src"))
-        if spec.get("src"):
-            comp.asset_uris.append(str(spec["src"]))
-        if spec.get("reduced_motion_src"):
-            comp.asset_uris.append(str(spec["reduced_motion_src"]))
-    elif key in ("launch_tile", "launchtile"):
-        # [SPEC:CXC-LAUNCHBAR] [CXC-LB-TILE] one ribbon tile: icon + label +
-        # one launch intent.  A press publishes `_app/<target>/open` and nothing
-        # else; no persistent active-app highlight is drawn (David 2026-07-29).
-        _icon = str(spec.get("icon", ""))
-        w = LaunchTileWidget(
-            wid,
-            label=str(spec.get("label", "")),
-            target=str(spec.get("target", "")),
-            icon=_icon,
-            intent_namespace=spec.get("intent_namespace"),
-            enabled=spec.get("enabled", True),
-            width=float(spec.get("width", 72)),
-            height=float(spec.get("height", 56)))
-        if _icon:
-            comp.asset_uris.append(_icon)
-        else:
-            logger.warning("launch_tile %s: no icon (target=%s) -> label "
-                           "fallback swatch", wid, spec.get("target"))
-    elif key == "hookup":
-        # [FLOW:MAKER-PROJECT] S3 native pass — the in-app hookup wiring
-        # guide.  `src:` is the maker `.compose.yaml`; the widget renders its
-        # `hookup:` block from the SHARED layout intermediate
-        # (engine/hookup_layout.py) with real Fritzing footprint art
-        # composited through the RecordingCanvas lowered-cache.
-        w = HookupWidget(
-            wid, src=str(spec.get("src", "")),
-            width=float(spec.get("width", 1200)),
-            height=float(spec.get("height", 900)),
-            max_scale=float(spec.get("max_scale", 2.0)))
-    elif key == "media":
-        # [SPEC:CXC-RM-MEDIA] — frame-source media surface (video file / webcam /
-        # network stream): externally-decoded frames composited via draw_image,
-        # bus-bindable transport + the state-on-bus trigger model. No frames on the
-        # bus. (PyAV is a lazy optional dep; absent -> placeholder chrome.)
-        w = MediaWidget(
-            wid, src=str(spec.get("src", "")),
-            width=float(spec.get("width", 320)),
-            height=float(spec.get("height", 240)),
-            fit=str(spec.get("fit", "contain")),
-            autoplay=spec.get("autoplay", True),
-            loop=spec.get("loop", True),
-            speed=spec.get("speed", 1.0),
-            trigger=spec.get("trigger"),
-            trigger_map=spec.get("trigger_map"),
-            hwaccel=str(spec.get("hwaccel", "none")))
-        # only a bundled/file source is a prefetchable asset; live schemes
-        # (camera://, rtsp://, mjpeg://, http://) are opened by the decoder, not fetched.
-        _msrc = str(spec.get("src", ""))
-        if _msrc and (_msrc.startswith("file://") or "://" not in _msrc):
-            comp.asset_uris.append(_msrc)
-    elif key == "mermaid":
-        # [SPEC:CXC-IC] [CXC-IC-CANVAS] — the composable canvas at its purest:
-        # an Intelligence emits mermaid TEXT on `thread/diagram` and this
-        # widget renders it (web tier: vendored mermaid.js; Canvas tier: source
-        # panel).  The state on the bus is the diagram SOURCE, not an SVG URI.
-        # Default the subscribed namespace so the widget is bus-live even when
-        # the spec omits `namespace:` — _wire_common then subscribes it.
-        spec["namespace"] = spec.get("namespace") or "thread/diagram"
-        w = MermaidWidget(
-            wid, source=str(spec.get("source", "")),
-            namespace=str(spec["namespace"]),
-            theme=str(spec.get("theme", "dark")),
-            width=float(spec.get("width", 440)),
-            height=float(spec.get("height", 320)),
-            # [CXC-ICV-CANVAS] option B: chrome="console" wears the
-            # pre-vis canvaspanel chrome on the Canvas tier.
-            chrome=str(spec.get("chrome", "")))
-    elif key == "logic":
-        # [SPEC:CXC-FLAUTH] headless logic node — computes on the bus
-        # (bindings/behaviors/outputs via the shared machinery), no render.
-        w = LogicWidget(wid,
-                        value=float(spec.get("value", 0.0))
-                        if isinstance(spec.get("value"), (int, float))
-                        and not isinstance(spec.get("value"), bool) else 0.0,
-                        label=str(spec.get("label", "")))
+    builder = _LEAF_BUILDERS.get(key)
+    if builder is not None:
+        w: Widget = builder(spec, wid, comp)
     else:
         w = PlaceholderWidget(wid, original_type=wtype,
                               label=str(spec.get("label", "")),
@@ -1253,6 +318,1224 @@ def build_leaf(spec: dict, comp: Composition) -> Widget:
     _wire_common(w, spec, comp, pending_bindings,
                  state_spec=state_spec, gestures=gestures)
     return w
+
+
+# ---------------------------------------------------------------------------
+# Leaf builders: one per shipped widget type, looked up by canonical key in
+# _LEAF_BUILDERS (below the builders).  Each takes (spec, wid, comp) and
+# returns the constructed widget; besides constructing, a builder may pop keys
+# from ``spec`` and append to ``comp.subscriptions`` / ``comp.asset_uris`` --
+# build_leaf runs _wire_common on the result afterwards, so what a builder
+# leaves in ``spec`` (notably ``namespace``) decides what gets wired there.
+# ---------------------------------------------------------------------------
+
+
+def _leaf_gauge(spec: dict, wid: str, comp: Composition) -> Widget:
+    w: Widget = GaugeWidget(
+        wid,
+        min_val=float(spec.get("min_val", spec.get("min", 0))),
+        max_val=float(spec.get("max_val", spec.get("max", 100))),
+        value=float(spec.get("value", 0)),
+        unit=str(spec.get("unit", "")),
+        label=str(spec.get("label", "")),
+        warning_threshold=spec.get("warning_threshold"),
+        danger_threshold=spec.get("danger_threshold"),
+        # [CXC-ICV-GAUGE] style MODE on the one GaugeWidget (architect
+        # ratification: generalize, don't fork): "semicircle" selects
+        # the console context gauge; "bar" the linear fill/fader
+        # ([CXC-PRIM-CATALOG]); absent/"dial" keeps the 270° dial.
+        style=str(spec.get("style", "dial")),
+        # bar-mode fill axis/origin: "vertical" (default) bottom->top,
+        # "horizontal" left->right.  Inert for dial/semicircle.
+        orientation=str(spec.get("orientation", "vertical")),
+        mid_threshold=spec.get("mid_threshold"),
+        ns_tag=str(spec.get("ns_tag", "")),
+        # led_bar-mode ([CXC-PRIM-CATALOG]): LM3914 segmented level meter.
+        # Inert for dial/semicircle/bar.
+        segments=int(spec.get("segments", 10)),
+        segment_colors=spec.get("segment_colors"),
+        reverse=bool(spec.get("reverse", False)),
+        # [CXC-PRIM-LEDBAR] led_bar geometry (David 2026-07-29): element
+        # shape, the rectangular long-axis, the bezel padding + inter-LED
+        # gap (were hardcoded), and the short-axis floor.  Defaults keep the
+        # render byte-identical.  Inert for dial/semicircle/bar.
+        segment_shape=str(spec.get("segment_shape", "rectangular")),
+        segment_long_axis=str(spec.get("segment_long_axis", "across")),
+        segment_gap=float(spec.get("segment_gap", 4.0)),
+        padding=float(spec.get("padding", 8.0)),
+        min_segment_size=float(spec.get("min_segment_size", 0.0)))
+    return w
+
+
+def _leaf_led(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = LEDWidget(wid, state=str(spec.get("state", "off")),
+                  color=_color_tuple(spec.get("color")),
+                  label=str(spec.get("label", "")))
+    return w
+
+
+def _leaf_relay(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = RelayWidget(wid, label=str(spec.get("label", "")),
+                    state_engine=spec.get("state_engine", "binary"))
+    return w
+
+
+def _leaf_button(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = ButtonWidget(wid, label=str(spec.get("label", "Button")),
+                     state_engine=spec.get("state_engine", "binary"),
+                     led_behavior=str(spec.get("led_behavior",
+                                               "follow_state")),
+                     namespace=str(spec.get("namespace", "")))
+    return w
+
+
+def _leaf_emit_button(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = EmitButtonWidget(wid, label=str(spec.get("label", "Emit")),
+                         emits=spec.get("emits"),
+                         chrome=str(spec.get("chrome", "")))
+    # An emit VALUE may embed declarative bindings ({namespace, default});
+    # subscribe each so the payload interpolates the LIVE value at publish
+    # time ([SPEC:CXC-GRAPH-VIEWER] [CXC-GV-SCOPE] — how "View Decisions"
+    # carries THIS watch run's session ids).  Control-only: the button
+    # publishes, it never renders these.
+    for _vns in getattr(w, "value_namespaces", []):
+        comp.subscriptions.append((_vns, w))
+    return w
+
+
+def _leaf_command(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = CommandWidget(wid, label=str(spec.get("label", "")),
+                      binding=spec.get("binding"))
+    return w
+
+
+def _leaf_text_input(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = TextInputWidget(wid, label=str(spec.get("label", "")),
+                        placeholder=str(spec.get("placeholder", "")),
+                        secret=bool(spec.get("secret", False)),
+                        namespace=str(spec.get("namespace", "")),
+                        # console composer mode (all opt-in; defaults
+                        # leave every existing scene untouched)
+                        chrome=str(spec.get("chrome", "")),
+                        clear_on_commit=bool(
+                            spec.get("clear_on_commit", False)),
+                        commit_namespace=str(
+                            spec.get("commit_namespace", "")),
+                        # console chrome: visible soft-wrap line cap
+                        # (grow min_lines..max_lines, then scroll)
+                        max_lines=int(spec.get("max_lines", 3)),
+                        # resting/minimum visible rows (default 1 = grow
+                        # from one line; the console composer sets 3)
+                        min_lines=int(spec.get("min_lines", 1)))
+    if w.commit_namespace:
+        # commit TRIGGER topic: any publish commits like Enter — the
+        # SEND button's publish_namespace tap binding lands here
+        # (cross-widget send via the bus, no engine plumbing).
+        comp.subscriptions.append((w.commit_namespace, w))
+    if w.clear_on_commit and w.bound_namespace:
+        # SEND-ONLY console composer ([CXC-ICV-CHROME]): the entry clears
+        # on send and never restores from the bus, so it must NOT
+        # subscribe its own outbound `namespace:` for reflection.  That
+        # self-subscription is what (a) forced the echo-suppression hack
+        # and (b) gave the outbound topic a LOCAL subscriber, which made
+        # _resolve_scope downgrade the publish to local and strand the
+        # message in-process — it never reached the global MQTT leg the
+        # channel_bridge reads.  Drop it so the topic auto-resolves global
+        # (belt-and-suspenders with a scene `scope: global` declaration).
+        spec.pop("namespace", None)
+    return w
+
+
+def _leaf_checkbox(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = CheckboxWidget(wid, label=str(spec.get("label", "")),
+                       on_value=str(spec.get("on_value", "on")),
+                       off_value=str(spec.get("off_value", "off")),
+                       namespace=str(spec.get("namespace", "")))
+    return w
+
+
+def _leaf_power_toggle(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = PowerToggleWidget(
+        wid, label=str(spec.get("label", "Power")),
+        plug_namespace=str(spec.get("plug_namespace", "bringup/plug")),
+        on_tool=str(spec.get("on_tool", "fleetpower.power_on")),
+        off_tool=str(spec.get("off_tool", "fleetpower.power_off")),
+        status_tool=str(spec.get("status_tool", "fleetpower.power_status")),
+        confirm_off=bool(spec.get("confirm_off", True)),
+        trigger_namespace=str(spec.get("trigger_namespace", "")),
+        trigger_value=spec.get("trigger_value"),
+        ha_entity=str(spec.get("ha_entity", "")),
+        toggle_tool=str(spec.get("toggle_tool", "homeassistant.toggle")))
+    comp.subscriptions.append((w.plug_namespace, w))
+    if w.trigger_namespace:               # semantic trigger subscription
+        comp.subscriptions.append((w.trigger_namespace, w))
+    return w
+
+
+def _leaf_doc_picker(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = DocPickerWidget(
+        wid, label=str(spec.get("label", "Restore from saved")),
+        collection=str(spec.get("collection", "fleet_devices")),
+        where=spec.get("where"),
+        title_field=str(spec.get("title_field", "device")),
+        subtitle_field=str(spec.get("subtitle_field", "role")),
+        load_map=spec.get("load_map"),
+        select_action=str(spec.get("select_action", "load")))
+    return w
+
+
+def _leaf_store_browser(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-DOCNAV-APP] / [CXC-BUSNAV-APP] the storage-viewer navigation
+    # SHELL: list a store's tree/entries and, on selecting a leaf, hand the
+    # entry to the EXISTING doc-viewer by publishing open_namespace
+    # (`_app/doc/open`).  It adds no renderer; it PUBLISHES the open intent
+    # (no bus subscription of its own).
+    from ..widgets.store_browser import (
+        StoreBrowserWidget, DEFAULT_OPEN_NAMESPACE as _SB_OPEN)
+    roots = spec.get("roots")
+    w = StoreBrowserWidget(
+        wid, store=str(spec.get("store", "docstore")),
+        open_namespace=str(spec.get("open_namespace") or _SB_OPEN),
+        title=str(spec.get("title", "")),
+        host=(str(spec["host"]) if spec.get("host") else None),  # None: the process storage URL (H1)
+        port=int(spec.get("port", 0) or 0),
+        roots=[str(r) for r in roots] if isinstance(roots, list) else None,
+        default_path=str(spec.get("default_path", "")))
+    return w
+
+
+def _leaf_bus_monitor(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = BusMonitorWidget(
+        wid, label=str(spec.get("label", "Bus Monitor")),
+        max_lines=int(spec.get("max_lines", 150)),
+        show_heartbeats=bool(spec.get("show_heartbeats", False)))
+    return w
+
+
+def _leaf_chat_thread(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-IC] four-voice conversation surface.  Subscribes a LIST
+    # of namespaces; voice is derived from (topic, from-field), so each
+    # subscribed topic must fire on_bus_state — append them here (the
+    # PowerToggle/Coordinate multi-subscription idiom).
+    from ..widgets.chat_thread import DEFAULT_NAMESPACES
+    ns_list = spec.get("namespaces") or list(DEFAULT_NAMESPACES)
+    ns_list = [str(n) for n in ns_list]
+    w = ChatThreadWidget(
+        wid, label=str(spec.get("label", "Intelligence Console")),
+        namespaces=ns_list,
+        max_messages=int(spec.get("max_messages",
+                                  spec.get("max_lines", 200))),
+        font_size=float(spec.get("font_size", 12.0)),
+        accent=_color_tuple(spec.get("accent"), (0x4E, 0xA8, 0xFF)),
+        dim=_color_tuple(spec.get("dim"), (0x6D, 0x7C, 0x92)),
+        harness=_color_tuple(spec.get("harness"), (0xF5, 0xA6, 0x23)),
+        neutral=_color_tuple(spec.get("neutral"), (0xE0, 0xE4, 0xEC)))
+    for _ns in ns_list:
+        comp.subscriptions.append((_ns, w))
+    return w
+
+
+def _leaf_activity(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-IC] "what's it doing now" panel.  Subscribes ONE namespace
+    # (self/activity); rows keyed by id, start->done updates in place.
+    from ..widgets.activity import DEFAULT_NAMESPACE as _ACT_NS
+    ns = str(spec.get("namespace") or _ACT_NS)
+    w = ActivityWidget(
+        wid, label=str(spec.get("label", "Activity")),
+        namespace=ns,
+        max_lines=int(spec.get("max_lines", 6)),
+        font_size=float(spec.get("font_size", 12.0)),
+        accent=_color_tuple(spec.get("accent"), (0x4E, 0xA8, 0xFF)),
+        dim=_color_tuple(spec.get("dim"), (0x6D, 0x7C, 0x92)),
+        ok=_color_tuple(spec.get("ok", spec.get("done")), (0x2F, 0xD0, 0x7B)),
+        background=_color_tuple(spec.get("background"), (0x0D, 0x12, 0x1B)),
+        border=_color_tuple(spec.get("border"), (0x1B, 0x24, 0x32)),
+        corner_radius=float(spec.get("corner_radius", 6.0)))
+    comp.subscriptions.append((ns, w))
+    return w
+
+
+def _leaf_subagent_ledger(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-IC] the animating dispatch ledger.  Subscribes ONE
+    # namespace (self/subagents); rows keyed by id, dispatched->done
+    # updates the SAME row in place.
+    from ..widgets.subagent_ledger import DEFAULT_NAMESPACE as _SUB_NS
+    ns = str(spec.get("namespace") or _SUB_NS)
+    w = SubagentLedgerWidget(
+        wid, label=str(spec.get("label", "Subagents")),
+        namespace=ns,
+        max_rows=int(spec.get("max_rows", spec.get("max_lines", 8))),
+        font_size=float(spec.get("font_size", 12.0)),
+        accent=_color_tuple(spec.get("accent"), (0x4E, 0xA8, 0xFF)),
+        dim=_color_tuple(spec.get("dim"), (0x6D, 0x7C, 0x92)),
+        ok=_color_tuple(spec.get("ok", spec.get("done")), (0x2F, 0xD0, 0x7B)),
+        background=_color_tuple(spec.get("background"), (0x0D, 0x12, 0x1B)),
+        border=_color_tuple(spec.get("border"), (0x1B, 0x24, 0x32)),
+        corner_radius=float(spec.get("corner_radius", 6.0)))
+    comp.subscriptions.append((ns, w))
+    return w
+
+
+def _leaf_registered_checklist(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-ICV-REGISTERED] the self/registered checklist.  ONE namespace;
+    # payload is the manifest-driven per-artifact report ([CXC-ICD-D8]).
+    from ..widgets.registered_checklist import DEFAULT_NAMESPACE as _REG_NS
+    ns = str(spec.get("namespace") or _REG_NS)
+    w = RegisteredChecklistWidget(
+        wid, label=str(spec.get("label", "self / registered")),
+        namespace=ns,
+        font_size=float(spec.get("font_size", 10.0)))
+    comp.subscriptions.append((ns, w))
+    return w
+
+
+def _leaf_nightwatch_checklist(spec: dict, wid: str, comp: Composition) -> Widget:
+    # the Away-Watch session task checklist (Night Watch window): a
+    # data-driven done/partial/deferred list.  ONE subscribed namespace
+    # (default fun/nightwatch/tasks); a static `tasks:` list in the spec is
+    # the render default (like a label's text default), so the window draws
+    # standalone and a publisher can override on the bus.
+    from ..widgets.nightwatch_checklist import DEFAULT_NAMESPACE as _NWC_NS
+    ns = str(spec.get("namespace") or _NWC_NS)
+    w = NightWatchChecklistWidget(
+        wid, namespace=ns, tasks=spec.get("tasks"),
+        font_size=float(spec.get("font_size", 12.5)))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_nightwatch_artifacts(spec: dict, wid: str, comp: Composition) -> Widget:
+    # the Night Watch ARTIFACTS tab: a data-driven list of the watch's
+    # artifacts:[{title,path}].  ONE subscribed namespace (default
+    # fun/nightwatch/artifacts); a static `artifacts:` list is the render
+    # default (like the checklist's tasks:).  Tapping a row publishes the
+    # doc-open intent (_app/doc/open = the path) the rest of the app uses.
+    from ..widgets.nightwatch_artifacts import (
+        DEFAULT_NAMESPACE as _NWA_NS,
+        DEFAULT_OPEN_NAMESPACE as _NWA_OPEN)
+    ns = str(spec.get("namespace") or _NWA_NS)
+    w = NightWatchArtifactsWidget(
+        wid, namespace=ns,
+        open_namespace=str(spec.get("open_namespace") or _NWA_OPEN),
+        artifacts=spec.get("artifacts"))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_decisions_graph(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-DECISIONS-TAB] the Night Watch DECISIONS tab: a first-cut
+    # query-neighborhood viz.  ONE subscribed namespace (default
+    # self/decisions — the decisions_publisher MAGMA projection); a static
+    # `nodes:`/`edges:` projection is the render default so the window draws
+    # a real neighborhood standalone.  Tapping a node publishes the
+    # re-anchor intent (_app/decisions/anchor).
+    from ..widgets.decisions_graph import (
+        DEFAULT_NAMESPACE as _DG_NS,
+        DEFAULT_ANCHOR_NAMESPACE as _DG_ANCHOR)
+    ns = str(spec.get("namespace") or _DG_NS)
+    w = DecisionsGraphWidget(
+        wid, namespace=ns,
+        anchor_namespace=str(spec.get("anchor_namespace") or _DG_ANCHOR),
+        nodes=spec.get("nodes"), edges=spec.get("edges"),
+        anchor=str(spec.get("anchor", "")),
+        corpus=str(spec.get("corpus", "")))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_decisions_tab(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-DECISIONS-TAB] the Intelligence Console DECISIONS tab: the
+    # full query-driven graph explorer (query pane + graph pane + curation
+    # drawer).  ONE subscribed namespace (default self/decisions — the
+    # decisions_publisher projection); a static `nodes:`/`edges:` projection
+    # is the render default so the tab draws a real neighborhood standalone.
+    from ..widgets.decisions_tab import (
+        DEFAULT_NAMESPACE as _DT_NS,
+        DEFAULT_ANCHOR_NAMESPACE as _DT_ANCHOR)
+    ns = str(spec.get("namespace") or _DT_NS)
+    w = DecisionsTabWidget(
+        wid, namespace=ns,
+        anchor_namespace=str(spec.get("anchor_namespace") or _DT_ANCHOR),
+        selected_namespace=str(spec.get("selected_namespace")
+                               or "_app/decisions/selected"),
+        curate_namespace=str(spec.get("curate_namespace")
+                             or "_app/decisions/curate"),
+        open_namespace=str(spec.get("open_namespace") or "_app/doc/open"),
+        nodes=spec.get("nodes"), edges=spec.get("edges"),
+        anchor=str(spec.get("anchor", "")),
+        corpus=str(spec.get("corpus", "")),
+        layout_mode=str(spec.get("layout_mode", "dag")))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_graph_viewer(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-GRAPH-VIEWER] the corpus-agnostic Graph Viewer: the Decisions
+    # tab GENERALIZED — decisions are one corpus among many.  DATA is a DIRECT
+    # in-process lts-engine QUERY ([CXC-GV-DATA-PATH]); there is NO
+    # `self/decisions` data subscription (retired, [CXC-GV-EMITTER-RETIRED]).
+    # Only the lightweight CONTROL intents stay on the bus ([CXC-GV-INTENTS]):
+    # re-anchor (`_app/graph/anchor`), refresh (`_app/graph/refresh`), and the
+    # OPEN intent (`_app/graph/open`) — which may carry a run SCOPE
+    # ([CXC-GV-SCOPE]).  All scalars; never graph data.
+    from ..widgets.decisions_tab import (
+        GV_ANCHOR_NAMESPACE as _GV_ANCHOR,
+        GV_REFRESH_NAMESPACE as _GV_REFRESH,
+        GV_OPEN_NAMESPACE as _GV_OPEN,
+        GV_DEFAULT_CORPUS as _GV_DEFAULT)
+    anchor_ns = str(spec.get("anchor_namespace") or _GV_ANCHOR)
+    refresh_ns = str(spec.get("refresh_namespace") or _GV_REFRESH)
+    open_scope_ns = str(spec.get("open_scope_namespace") or _GV_OPEN)
+    w = GraphViewerWidget(
+        wid,
+        corpus=str(spec.get("corpus", "")),
+        default_corpus=str(spec.get("default_corpus") or _GV_DEFAULT),
+        corpora=spec.get("corpora"),
+        style_profiles_path=str(spec.get("style_profiles") or ""),
+        anchor_namespace=anchor_ns,
+        refresh_namespace=refresh_ns,
+        open_scope_namespace=open_scope_ns,
+        direct_query=bool(spec.get("direct_query", True)),
+        selected_namespace=str(spec.get("selected_namespace")
+                               or "_app/graph/selected"),
+        curate_namespace=str(spec.get("curate_namespace")
+                             or "_app/graph/curate"),
+        open_namespace=str(spec.get("open_namespace") or "_app/doc/open"),
+        nodes=spec.get("nodes"), edges=spec.get("edges"),
+        layout_mode=str(spec.get("layout_mode", "dag")))
+    # CONTROL-only subscriptions ([CXC-GV-INTENTS]) — NOT a data feed.
+    comp.subscriptions.append((anchor_ns, w))
+    comp.subscriptions.append((refresh_ns, w))
+    comp.subscriptions.append((open_scope_ns, w))
+    spec.pop("namespace", None)
+    return w
+
+
+def _leaf_decisions_summary(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D4 the COMPACT decisions rail
+    # card (P4: compact view on the rail, full detail on the tab, SAME bus
+    # state).  ONE subscribed namespace (default self/decisions — the
+    # decisions_publisher projection); the Explore ▸ chip publishes
+    # tab_namespace = jump_tab (the ConsoleTab switch seam).
+    from ..widgets.decisions_summary import (
+        DEFAULT_NAMESPACE as _DS_NS,
+        DEFAULT_TAB_NAMESPACE as _DS_TAB,
+        DEFAULT_JUMP_TAB as _DS_JUMP)
+    ns = str(spec.get("namespace") or _DS_NS)
+    w = DecisionsSummaryWidget(
+        wid, namespace=ns,
+        label=str(spec.get("label", "Decisions")),
+        tab_namespace=str(spec.get("tab_namespace") or _DS_TAB),
+        jump_tab=str(spec.get("jump_tab") or _DS_JUMP),
+        chip_label=str(spec.get("chip_label", "Explore")),
+        header_dot=bool(spec.get("header_dot", True)))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_defects_summary(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CIO-DEFECT-REGISTRY] the Dashboard Defects card — the Defect
+    # Registry roll-up at a glance (total · root-cause gauge · recurrence rate
+    # · fix-resistant leaders).  ONE subscribed namespace (default
+    # self/architect/defects — the defect_metrics_publisher projection).
+    from ..widgets.defects_summary import DEFAULT_NAMESPACE as _DF_NS
+    ns = str(spec.get("namespace") or _DF_NS)
+    w = DefectsSummaryWidget(
+        wid, namespace=ns,
+        label=str(spec.get("label", "Defects")),
+        header_dot=bool(spec.get("header_dot", True)))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_lts_engine_rail(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-DVL] the console launcher rail: lts-engine status/freshness/
+    # metrics + an Open button that publishes the _app/decisions/open intent
+    # the in-process decisions launcher consumes.  ONE subscribed namespace
+    # (self/lts_engine/status, the lts_engine_status source's projection).
+    from ..widgets.lts_engine_rail import (
+        DEFAULT_NAMESPACE as _LTS_NS,
+        DEFAULT_OPEN_NAMESPACE as _LTS_OPEN)
+    ns = str(spec.get("namespace") or _LTS_NS)
+    w = LtsEngineRailWidget(
+        wid, namespace=ns,
+        open_namespace=str(spec.get("open_namespace") or _LTS_OPEN),
+        label=str(spec.get("label", "LTS Engine")))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_self_ledger(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-ICV-LEDGER] the self/* telemetry grid.  Subscribes a LIST of
+    # ledger namespaces (the chat_thread namespaces: idiom).
+    from ..widgets.self_ledger import DEFAULT_NAMESPACES as _LEDGER_NS
+    ns_list = [str(n) for n in
+               (spec.get("namespaces") or list(_LEDGER_NS))]
+    w = SelfLedgerWidget(
+        wid, label=str(spec.get("label", "self / ledger")),
+        ns_tag=str(spec.get("ns_tag", "self/*")),
+        namespaces=ns_list,
+        font_size=float(spec.get("font_size", 10.0)))
+    for _ns in ns_list:
+        comp.subscriptions.append((_ns, w))
+    return w
+
+
+def _leaf_deliverable_card(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [DEC-DELIVERABLE-HISTORY-WIDGET] the LOCKED compact Deliverables
+    # rail card.  ONE subscribed namespace (self/deliverables — the
+    # deliverable_publisher projection); row taps publish
+    # open_namespace, the Artifacts ▸ chip publishes tab_namespace.
+    from ..widgets.deliverable_card import (
+        DEFAULT_NAMESPACE as _DLV_NS,
+        DEFAULT_OPEN_NAMESPACE as _DLV_OPEN,
+        DEFAULT_TAB_NAMESPACE as _DLV_TAB)
+    ns = str(spec.get("namespace") or _DLV_NS)
+    w = DeliverableCardWidget(
+        wid, label=str(spec.get("label", "Deliverables")),
+        namespace=ns,
+        open_namespace=str(spec.get("open_namespace") or _DLV_OPEN),
+        tab_namespace=str(spec.get("tab_namespace") or _DLV_TAB),
+        chip_label=str(spec.get("chip_label", "Artifacts")),
+        header_dot=bool(spec.get("header_dot", True)),
+        max_rows=int(spec.get("max_rows", 5)))
+    comp.subscriptions.append((ns, w))
+    # `namespace:` here is the SUBSCRIBED topic (appended above);
+    # clear it so _wire_common doesn't double-subscribe.
+    spec.pop("namespace", None)
+    return w
+
+
+def _leaf_deliverable_alert(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [DEC-DELIVERABLE-HISTORY-WIDGET] the deliverable/new live-alert
+    # banner: subscribes the monitor's TWO alert namespaces; Open
+    # publishes open_namespace (the opener daemon actuates).
+    from ..widgets.deliverable_alert import (
+        DeliverableAlertWidget,
+        DEFAULT_NAMESPACES as _ALERT_NS,
+        DEFAULT_OPEN_NAMESPACE as _ALERT_OPEN)
+    ns_list = [str(n) for n in
+               (spec.get("namespaces") or list(_ALERT_NS))]
+    w = DeliverableAlertWidget(
+        wid, namespaces=ns_list,
+        open_namespace=str(spec.get("open_namespace") or _ALERT_OPEN),
+        ttl_s=float(spec.get("ttl_s", 25.0)))
+    for _ns in ns_list:
+        comp.subscriptions.append((_ns, w))
+    return w
+
+
+def _leaf_deliverable_history(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [DEC-DELIVERABLE-HISTORY-WIDGET] the full Artifacts filter/sort
+    # view over the self/deliverables projection's `all` list.  ONE
+    # subscribed namespace; row Open ▸ publishes open_namespace.
+    from ..widgets.deliverable_history import (
+        DeliverableHistoryWidget,
+        DEFAULT_NAMESPACE as _DH_NS,
+        DEFAULT_OPEN_NAMESPACE as _DH_OPEN)
+    ns = str(spec.get("namespace") or _DH_NS)
+    w = DeliverableHistoryWidget(
+        wid, namespace=ns,
+        open_namespace=str(spec.get("open_namespace") or _DH_OPEN))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_bootstrap_manifest(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-CONSOLE-VISUAL] the Configuration tab's bootstrap-manifest
+    # viewer — the meta-object made visible (extends the registered_checklist
+    # family).  Subscribes TWO namespaces: self/meta (the meta_publisher
+    # projection) AND the bus-native compact-threshold config namespace
+    # (authoritative-if-newer, D13).  A wake-step/gift tap publishes
+    # open_namespace (the ONE Open seam, D11); a threshold edit publishes
+    # config_namespace (state on the bus, the launcher applies it).
+    from ..widgets.bootstrap_manifest import (
+        DEFAULT_NAMESPACE as _META_NS,
+        DEFAULT_OPEN_NAMESPACE as _META_OPEN,
+        DEFAULT_CONFIG_NAMESPACE as _META_CFG)
+    ns = str(spec.get("namespace") or _META_NS)
+    cfg_ns = str(spec.get("config_namespace") or _META_CFG)
+    # ADDITIVE `sections` filter ([CXC-IC-CONFIG-MASTERDETAIL]): a subset of
+    # {wake, identity, channel, lifecycle, dusk_gifts} draws only those cards
+    # single-column (the master/detail right pane); unset = the legacy layout.
+    _bm_sections = spec.get("sections")
+    w = BootstrapManifestWidget(
+        wid, namespace=ns,
+        open_namespace=str(spec.get("open_namespace") or _META_OPEN),
+        config_namespace=cfg_ns,
+        # DIRECT-WRITE threshold ([DEC-HANDOVER-MEASURED], supersedes D13):
+        # a threshold edit read-modify-writes this meta-object file.
+        meta_path=spec.get("meta_path"),
+        sections=list(_bm_sections) if _bm_sections else None)
+    comp.subscriptions.append((ns, w))
+    comp.subscriptions.append((cfg_ns, w))
+    spec.pop("namespace", None)     # both subscribed above
+    return w
+
+
+def _leaf_config_settings(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-CONSOLE-VISUAL] the Configuration tab's settings surface:
+    # retention (stepper) · heartbeat cadence (steppers) · the escalation
+    # filter ([DEC-NOTIFICATION-ESCALATION-FILTER], bus-native STATE) ·
+    # the dangerous-mode LOCKED indicator (D10).  Subscribes FOUR config
+    # namespaces (retention · heartbeat · heartbeat/current READBACK ·
+    # rules); edits publish the writable three (state on the bus, the
+    # launcher / channel-bridge applies).  heartbeat/current is READ-ONLY.
+    from ..widgets.config_settings import (
+        DEFAULT_RETENTION_NS as _RET_NS,
+        DEFAULT_HEARTBEAT_NS as _HB_NS,
+        DEFAULT_RULES_NS as _RULES_NS)
+    ret_ns = str(spec.get("retention_ns") or _RET_NS)
+    hb_ns = str(spec.get("heartbeat_ns") or _HB_NS)
+    rules_ns = str(spec.get("rules_ns") or _RULES_NS)
+    # ADDITIVE `sections` filter ([CXC-IC-CONFIG-MASTERDETAIL]): a subset of
+    # {retention, heartbeat, escalation, permissions} draws only those
+    # cards single-column (the master/detail right pane); unset = the
+    # legacy 2x2 grid.
+    sections = spec.get("sections")
+    # the harness's effective-cadence readback ([CXC-IC-HEARTBEAT-TWO-SOURCES]
+    # readback half): READ-ONLY, subscribed so the heartbeat card can show
+    # SET-vs-CURRENT.  Follows heartbeat_ns unless explicitly overridden.
+    hb_cur_ns = spec.get("heartbeat_current_ns")
+    w = ConfigSettingsWidget(
+        wid, retention_ns=ret_ns, heartbeat_ns=hb_ns,
+        heartbeat_current_ns=str(hb_cur_ns) if hb_cur_ns else None,
+        rules_ns=rules_ns,
+        sections=list(sections) if sections else None)
+    comp.subscriptions.append((ret_ns, w))
+    comp.subscriptions.append((hb_ns, w))
+    comp.subscriptions.append((w.heartbeat_current_ns, w))
+    comp.subscriptions.append((rules_ns, w))
+    return w
+
+
+def _leaf_console_prefs(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-CONSOLE-PROD] the Appearance selector (theme · font-scale ·
+    # dark custom colors) — the WRITE side of the render-deep personalization.
+    # Publishes Foundation A's console/* namespaces; config_persister persists
+    # them and the NEXT launch applies (modulo restart).  Subscribes the same
+    # three so a re-seed / late join shows the saved look.
+    from ..widgets.console_prefs import (
+        DEFAULT_THEME_NS as _CP_THEME, DEFAULT_FONT_NS as _CP_FONT,
+        DEFAULT_CUSTOM_NS as _CP_CUSTOM, DEFAULT_SCROLL_NS as _CP_SCROLL)
+    theme_ns = str(spec.get("theme_ns") or _CP_THEME)
+    font_ns = str(spec.get("font_ns") or _CP_FONT)
+    custom_ns = str(spec.get("custom_ns") or _CP_CUSTOM)
+    scroll_ns = str(spec.get("scroll_ns") or _CP_SCROLL)
+    _cp_sections = spec.get("sections")
+    w = ConsolePrefsWidget(
+        wid, theme_ns=theme_ns, font_ns=font_ns, custom_ns=custom_ns,
+        scroll_ns=scroll_ns,
+        sections=list(_cp_sections) if _cp_sections else None)
+    comp.subscriptions.append((theme_ns, w))
+    comp.subscriptions.append((font_ns, w))
+    comp.subscriptions.append((custom_ns, w))
+    comp.subscriptions.append((scroll_ns, w))
+    return w
+
+
+def _leaf_collab_select(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-ICP-S4-WIDGETSEL] the Collaboration widget-selection editor —
+    # NB the type token avoids the substring "widget": canonical_key strips
+    # "widget", so a "widget_select" token would mangle to "_select".
+    # DRIVEN BY Foundation B (list_widgets(category)); a toggle/arrange
+    # publishes Foundation A's console/tabs.  Subscribes it to reflect the
+    # persisted selection (the Collaboration tab READS it at launch).
+    from ..widgets.widget_select import DEFAULT_TABS_NS as _WS_TABS
+    tabs_ns = str(spec.get("tabs_ns") or _WS_TABS)
+    # [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D2: fit-aware against a target
+    # region (default the 332px rail).  A catalog widget whose min_size /
+    # region_affinity doesn't fit is shown DISABLED with a "→ add on <home>"
+    # redirect — no more silent no-op on toggle.
+    _rw = spec.get("region_width", spec.get("region_w"))
+    _rh = spec.get("region_height", spec.get("region_h"))
+    w = WidgetSelectWidget(
+        wid, tabs_ns=tabs_ns,
+        category=str(spec.get("category", "collaboration")),
+        region=str(spec.get("region", "rail")),
+        region_w=float(_rw) if _rw is not None else 332.0,
+        region_h=float(_rh) if _rh is not None else None,
+        title=spec.get("title"))
+    comp.subscriptions.append((tabs_ns, w))
+    return w
+
+
+def _leaf_dashboard(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-ICP-S5-DASHBOARD] the Dashboard placement grid — a palette from
+    # list_widgets(category="dashboard-eligible") (Foundation B) + children
+    # built THROUGH the registry from persisted placements.  Placing/removing
+    # publishes Foundation A's console/dashboard.  The placed children's
+    # required_namespaces are wired at parse time (child_subs -> engine
+    # subscriptions), the launch-time READ side ([CXC-ICP-RESTART]).
+    w = _build_dashboard(spec, wid, comp)
+    comp.subscriptions.append((w.dashboard_ns, w))
+    for _ns, _child in w.child_subs:
+        comp.subscriptions.append((_ns, _child))
+    return w
+
+
+def _leaf_doc_browser(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [DEC-INAPP-MARKDOWN-VIEWER] the in-app doc-browser overlay: LEFT =
+    # doc list (built from self/meta), RIGHT = the read-only markdown
+    # viewer.  Subscribes its OPEN seam (a doc path opens it; the
+    # bootstrap-manifest steps publish here now) + the meta namespace for
+    # the list.  Draws nothing while idle (taps fall through).
+    from ..widgets.doc_browser import (
+        DEFAULT_OPEN_NAMESPACE as _DOC_OPEN,
+        DEFAULT_DOCS_NAMESPACE as _DOC_META)
+    open_ns = str(spec.get("open_namespace") or _DOC_OPEN)
+    docs_ns = str(spec.get("docs_namespace") or _DOC_META)
+    w = DocBrowserWidget(wid, open_namespace=open_ns, docs_namespace=docs_ns,
+                         doc_root=str(spec.get("doc_root", "")))
+    comp.subscriptions.append((open_ns, w))
+    comp.subscriptions.append((docs_ns, w))
+    return w
+
+
+def _leaf_projects_view(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [DEC-PROJECT-STRUCTURE] the Projects tab surface: the roster GROUPED
+    # BY FAMILY with the 3-state git indicator + the missing-decision /
+    # structure-gap flags, and the select->swap structure detail.  ONE
+    # subscribed namespace (self/projects, the project_validator
+    # projection); the detail's Open ▸ publishes open_namespace (the
+    # in-app doc-browser overlay opens the decision-LTS read-only).
+    from ..widgets.projects_view import (
+        ProjectsViewWidget,
+        DEFAULT_NAMESPACE as _PV_NS,
+        DEFAULT_OPEN_NAMESPACE as _PV_OPEN)
+    ns = str(spec.get("namespace") or _PV_NS)
+    w = ProjectsViewWidget(
+        wid, namespace=ns,
+        open_namespace=str(spec.get("open_namespace") or _PV_OPEN))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_away_watch_view(spec: dict, wid: str, comp: Composition) -> Widget:
+    # the Away-Watch history browser (Collaboration tab): a scrollable
+    # roster of prior overnight build-watches whose select swaps a detail
+    # card.  ONE subscribed namespace (self/away_watches, the
+    # away_watch_publisher projection).  Open watch ▸ publishes
+    # launch_namespace (a launcher relaunches the Night Watch window);
+    # each artifact link publishes open_namespace (the in-app doc-browser
+    # overlay opens it read-only — same seam as Config/Projects).
+    from ..widgets.away_watch_view import (
+        AwayWatchViewWidget,
+        DEFAULT_NAMESPACE as _AW_NS,
+        DEFAULT_OPEN_NAMESPACE as _AW_OPEN,
+        DEFAULT_LAUNCH_NAMESPACE as _AW_LAUNCH)
+    ns = str(spec.get("namespace") or _AW_NS)
+    w = AwayWatchViewWidget(
+        wid, namespace=ns,
+        open_namespace=str(spec.get("open_namespace") or _AW_OPEN),
+        launch_namespace=str(spec.get("launch_namespace") or _AW_LAUNCH))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_console_tabs(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [DEC-DELIVERABLE-HISTORY-WIDGET] console-level
+    # [Collaboration | Artifacts] tabs — TabWidget routing + the
+    # previs bar chrome; tab STATE rides tab_namespace and the badge
+    # rides the self/deliverables stats.
+    w = _build_tab(spec, wid, comp, cls_name="console")
+    comp.subscriptions.append((w.tab_namespace, w))
+    comp.subscriptions.append((w.badge_namespace, w))
+    return w
+
+
+def _leaf_master_detail(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-IC-CONFIG-MASTERDETAIL] the two-panel master/detail container:
+    # LEFT nav-list + RIGHT detail pane, on TabWidget routing (reuse by
+    # subclass, only the chrome differs). Selection rides nav_namespace
+    # (default _app/config/section) — a nav tap publishes it, an
+    # Intelligence drives the identical seam.
+    w = _build_master_detail(spec, wid, comp)
+    comp.subscriptions.append((w.nav_namespace, w))
+    return w
+
+
+def _leaf_agents_skills(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-IC-CONFIG-LOADED] the Agents / Skills NESTED viewer. DATA ns
+    # (self/<id>/agents | self/<id>/skills) — payload {name, description,
+    # path, loaded}; SELECTION ns (_app/config/agent | _app/config/skill).
+    # The detail is a read-only markdown_viewer ([CXC-MDV]) that LOADS the
+    # item's .md body from `path`. The (Open) button publishes the source dir
+    # on the reveal seam (_app/fs/open) — the widget only PUBLISHES it.
+    # `mode: memory` ([DEC-LOCAL-MEMORY-CONFIG-SECTION]) is the THIRD mode on
+    # this SAME widget — data ns self/<id>/memories, selection _app/config/memory.
+    from ..widgets.agents_skills import (
+        DEFAULT_AGENTS_NS as _AG_NS, DEFAULT_SKILLS_NS as _SK_NS,
+        DEFAULT_MEMORY_NS as _MEM_NS,
+        DEFAULT_AGENT_SELECT as _AG_SEL, DEFAULT_SKILL_SELECT as _SK_SEL,
+        DEFAULT_MEMORY_SELECT as _MEM_SEL,
+        DEFAULT_OPEN_NS as _OPEN_NS, DEFAULT_AGENT_DIR as _AG_DIR,
+        DEFAULT_SKILL_DIR as _SK_DIR, DEFAULT_MEMORY_DIR as _MEM_DIR)
+    mode = str(spec.get("mode", "agents")).lower()
+    is_skill = mode.startswith("skill")
+    is_mem = mode.startswith("mem")
+    default_ns = _MEM_NS if is_mem else _SK_NS if is_skill else _AG_NS
+    ns = str(spec.get("namespace") or default_ns)
+    sel_ns = str(spec.get("select_namespace")
+                 or (_MEM_SEL if is_mem else _SK_SEL if is_skill
+                     else _AG_SEL))
+    w = AgentsSkillsWidget(
+        wid, mode=mode, namespace=ns, select_namespace=sel_ns,
+        open_namespace=str(spec.get("open_namespace") or _OPEN_NS),
+        open_dir=str(spec.get("open_dir")
+                     or (_MEM_DIR if is_mem else _SK_DIR if is_skill
+                         else _AG_DIR)),
+        title=spec.get("title"),
+        nav_width=float(spec.get("nav_width", 300.0)))
+    comp.subscriptions.append((ns, w))          # DATA
+    comp.subscriptions.append((sel_ns, w))      # SELECTION seam
+    spec.pop("namespace", None)     # subscribed above
+    return w
+
+
+def _leaf_intelligence_card(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the consolidated Intelligence
+    # rail card: gauge hero + Model/Registered/Usage rows + subagent chips.
+    # Subscribes FIVE self/* namespaces (all pre-declared, all already live);
+    # the Change chip publishes model_pick_namespace.  (self/activity dropped
+    # 2026-07-21 with the activity strip — David.)
+    # [CXC-IH-5A] carried-identity: this card subscribes SIX self/* readings that are NOT
+    # individual scene params. `self_prefix` lets the SCENE point the whole set at an id-scoped
+    # family (e.g. `self/architect`) so a single-instance console binds ONLY its own identity —
+    # WITHOUT baking an id into the shared engine. Default "self" preserves the legacy bare
+    # topics (a non-migrated console is untouched). The widget dispatches by namespace TAIL, so
+    # `self/<id>/compactions` routes to the compactions branch exactly as `self/compactions` did.
+    self_prefix = str(spec.get("self_prefix", "self")).rstrip("/") or "self"
+    w = IntelligenceCardWidget(
+        wid, label=str(spec.get("label", "ComposeIO-Architect")),
+        model_name=str(spec.get("model_name", "Opus 4.8")),
+        context_namespace=str(spec.get("context_namespace",
+                                       f"{self_prefix}/context_pct")),
+        model_pick_namespace=str(spec.get("model_pick_namespace",
+                                          "_app/model_picker")))
+    for _ns in (w.context_namespace, f"{self_prefix}/compactions",
+                f"{self_prefix}/effort", f"{self_prefix}/registered",
+                f"{self_prefix}/output_tokens", f"{self_prefix}/subagents",
+                f"{self_prefix}/memory"):   # [DEC-MEMORY-BLOAT-MONITOR] automemory gauge
+        comp.subscriptions.append((_ns, w))
+    return w
+
+
+def _leaf_account_card(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the consolidated Account rail
+    # card: the windowed rate-limit bars + Sign in ▸.  ONE subscribed
+    # namespace (self/rate_limit); Sign in publishes signin_namespace.
+    ns = str(spec.get("namespace") or "self/rate_limit")
+    w = AccountCardWidget(
+        wid, account_id=str(spec.get("account_id") or ""),
+        namespace=ns,
+        signin_namespace=str(spec.get("signin_namespace")
+                             or "self/account/signin"))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_model_picker(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the model/effort picker modal
+    # (DialogWidget by reference).  Subscribes its OPEN namespace (Change
+    # chip publishes "on"); Apply publishes self/model/select and STOPS.
+    ns = str(spec.get("namespace") or "_app/model_picker")
+    w = ModelPickerWidget(
+        wid, namespace=ns,
+        select_namespace=str(spec.get("select_namespace")
+                             or "self/model/select"),
+        model_cmd=str(spec.get("model_cmd", "opus")),
+        effort=str(spec.get("effort", "high")))
+    comp.subscriptions.append((ns, w))
+    spec.pop("namespace", None)     # already subscribed above
+    return w
+
+
+def _leaf_avatar(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-ICV-AVATAR] the self-animated presence card.  ONE namespace
+    # (the bus-side PriorityCommandSource arbitration is upstream,
+    # [CXC-ICD-D20]); the widget renders whatever enum value arrives.
+    from ..widgets.avatar import DEFAULT_NAMESPACE as _AV_NS
+    ns = str(spec.get("namespace") or _AV_NS)
+    w = AvatarWidget(
+        wid, name=str(spec.get("name", "architect")),
+        namespace=ns,
+        expression=str(spec.get("expression", "grounded")),
+        compact=bool(spec.get("compact", False)),
+        state_prefix=str(spec.get("state_prefix", "self/registered")),
+        state_ok=str(spec.get("state_ok", "✓ grounded")),
+        state_suffix=str(spec.get("state_suffix", "")))
+    comp.subscriptions.append((ns, w))
+    return w
+
+
+def _leaf_theme_toggle(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-ICV-THEME] the console header theme button: tap re-points
+    # the console_theme active table + re-syncs the background pass.
+    w = ThemeToggleWidget(wid, label=str(spec.get("label", "theme")))
+    return w
+
+
+def _leaf_coordinate(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = CoordinateWidget(
+        wid, label=str(spec.get("label", "Coordinates")),
+        max_digits=int(spec.get("max_digits", 8)),
+        namespace=str(spec.get("namespace", "")),
+        namespace_coordinates=str(spec.get("namespace_coordinates", "")),
+        namespace_status=str(spec.get("namespace_status", "")),
+        namespace_arm=str(spec.get("namespace_arm", "")))
+    if w.ns_arm:
+        comp.subscriptions.append((w.ns_arm, w))
+    if w.ns_coordinates and w.ns_coordinates != spec.get("namespace"):
+        comp.subscriptions.append((w.ns_coordinates, w))
+    return w
+
+
+def _leaf_callout(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = CalloutWidget(wid, text=str(spec.get("text", spec.get("label", ""))),
+                      target=spec.get("target", (0.5, 0.5)),
+                      offset=spec.get("offset", (-70, -46)),
+                      color=_color_tuple(spec.get("color")),
+                      font_size=float(spec.get("font_size", 12)))
+    return w
+
+
+def _leaf_tab(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = _build_tab(spec, wid, comp)
+    return w
+
+
+def _leaf_label(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = LabelWidget(wid, text=str(spec.get("text", spec.get("label", ""))),
+                    font_size=float(spec.get("font_size", 16)),
+                    font_weight=str(spec.get("font_weight", "regular")),
+                    font_family=str(spec.get("font_family",
+                                             "sans-serif")),
+                    color=_color_tuple(spec.get("color"),
+                                       (0xE0, 0xE0, 0xE0)),
+                    align=str(spec.get("align", "left")))
+    return w
+
+
+def _leaf_rectangle(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = RectangleWidget(wid,
+                        width=float(spec.get("width", 100)),
+                        height=float(spec.get("height", 60)),
+                        fill_color=_rgba(spec.get("fill_color"),
+                                         (*_TEAL, 255)),
+                        stroke_color=_rgba(spec.get("stroke_color")),
+                        stroke_width=float(spec.get("stroke_width", 1.0)),
+                        corner_radius=float(spec.get("corner_radius", 0)))
+    return w
+
+
+def _leaf_circle(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = CircleWidget(wid, radius=float(spec.get("radius", 30)),
+                     fill_color=_rgba(spec.get("fill_color"),
+                                      (*_TEAL, 255)),
+                     stroke_color=_rgba(spec.get("stroke_color")),
+                     stroke_width=float(spec.get("stroke_width", 1.0)))
+    return w
+
+
+def _leaf_markdown_viewer(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-MDV] the READ-ONLY, scrolling markdown surface as a first-class
+    # scene widget — the substrate of the standalone doc-viewer window
+    # ([DEC-DOCVIEWER-WINDOW]).  A ``path`` (repo-relative or absolute) is
+    # read 'r' once; ``content`` is a literal string.  For the doc-viewer
+    # window the launcher bakes the specific doc into ``path`` via the
+    # scene's ``variables:`` block ($doc_path), so each window renders its
+    # own doc independently — no shared namespace.  No subscriptions: a
+    # static read surface (scroll is the only interaction).
+    w = MarkdownViewerWidget(
+        wid,
+        content=spec.get("content"),
+        path=spec.get("path"),
+        label=str(spec.get("label", "")),
+        font_size=float(spec.get("font_size", 14)),
+        pad=float(spec.get("pad", 20)))
+    return w
+
+
+def _leaf_dsd_form(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-DSDV] the interactive DSD form — one control-group per
+    # `### D<n>` decision (radios pre-selected to the recommendation +
+    # a per-decision comment field), writing chosen options + comments
+    # back into the `Your call:` slots on save-close.  The launcher bakes
+    # the specific DSD into `path` via the scene's `variables:` block
+    # ($dsd_path).  Real INPUT controls (extends the input plane), so no
+    # subscriptions — its answer state IS the source of write-back.
+    w = DsdFormWidget(
+        wid,
+        content=spec.get("content"),
+        path=spec.get("path"),
+        correlation_id=str(spec.get("correlation_id", "")))
+    return w
+
+
+def _leaf_touch_viz(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [CXC-R-ENGINE-HIT] full-surface multitouch visualizer — one halo +
+    # core block per active finger, tracked by pointer_id via the raw
+    # per-finger feed (wants_raw_pointers).
+    w = TouchVizWidget(
+        wid,
+        core_size=float(spec.get("core_size", 64)),
+        halo_radius=float(spec.get("halo_radius", 150)),
+        background=_rgba(spec.get("background"), (0x08, 0x0A, 0x10, 255)))
+    return w
+
+
+def _leaf_link_health(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-CONSOLE-VISUAL] connection-health dot: subscribes the
+    # channel heartbeat (default namespace) and publishes its verdict on
+    # state_namespace; the header label + SEND button bind to that.  Force
+    # the subscribed namespace into the spec so _wire_common subscribes it.
+    spec["namespace"] = spec.get("namespace") or \
+        "intelligence/architect/channel/alive"
+    w = LinkHealthWidget(
+        wid, radius=float(spec.get("radius", 4)),
+        namespace=str(spec["namespace"]),
+        state_namespace=str(spec.get("state_namespace",
+                                     "console/link/state")),
+        fresh_threshold_s=float(spec.get("fresh_threshold_s", 12.0)))
+    _fc = _rgba(spec.get("fill_color"))
+    if _fc is not None:
+        w.fill_color = _fc
+    return w
+
+
+def _leaf_image(spec: dict, wid: str, comp: Composition) -> Widget:
+    w = ImageWidget(wid, src=str(spec.get("src", "")),
+                    width=float(spec.get("width", 160)),
+                    height=float(spec.get("height", 120)))
+    if spec.get("src"):
+        comp.asset_uris.append(str(spec["src"]))
+    return w
+
+
+def _leaf_lottie(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-LOTTIE] — vector animation, bus-bindable transport
+    w = LottieWidget(
+        wid, src=str(spec.get("src", "")),
+        width=float(spec.get("width", 200)),
+        height=float(spec.get("height", 200)),
+        fit=str(spec.get("fit", "contain")),
+        autoplay=spec.get("autoplay", True),
+        loop=spec.get("loop", True),
+        speed=spec.get("speed", 1.0),
+        go_to_and_stop=spec.get("go_to_and_stop"),
+        play_segments=spec.get("play_segments"),
+        trigger=spec.get("trigger"))
+    if spec.get("src"):
+        comp.asset_uris.append(str(spec["src"]))
+    return w
+
+
+def _leaf_svg(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-SVG] — vector graphic decomposed to Canvas primitives
+    w = SvgWidget(
+        wid, src=str(spec.get("src", "")),
+        width=float(spec.get("width", 200)),
+        height=float(spec.get("height", 200)),
+        fit=str(spec.get("fit", "contain")),
+        pan_zoom=spec.get("pan_zoom", False),
+        # [CXC-SVG-WIDGET-CLOCK] animation transport (literal or bound)
+        playing=spec.get("playing", True),
+        speed=spec.get("speed", 1.0),
+        reduced_motion=spec.get("reduced_motion", False),
+        reduced_motion_src=spec.get("reduced_motion_src"))
+    if spec.get("src"):
+        comp.asset_uris.append(str(spec["src"]))
+    if spec.get("reduced_motion_src"):
+        comp.asset_uris.append(str(spec["reduced_motion_src"]))
+    return w
+
+
+def _leaf_launch_tile(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-LAUNCHBAR] [CXC-LB-TILE] one ribbon tile: icon + label +
+    # one launch intent.  A press publishes `_app/<target>/open` and nothing
+    # else; no persistent active-app highlight is drawn (David 2026-07-29).
+    _icon = str(spec.get("icon", ""))
+    w = LaunchTileWidget(
+        wid,
+        label=str(spec.get("label", "")),
+        target=str(spec.get("target", "")),
+        icon=_icon,
+        intent_namespace=spec.get("intent_namespace"),
+        enabled=spec.get("enabled", True),
+        width=float(spec.get("width", 72)),
+        height=float(spec.get("height", 56)))
+    if _icon:
+        comp.asset_uris.append(_icon)
+    else:
+        logger.warning("launch_tile %s: no icon (target=%s) -> label "
+                       "fallback swatch", wid, spec.get("target"))
+    return w
+
+
+def _leaf_hookup(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [FLOW:MAKER-PROJECT] S3 native pass — the in-app hookup wiring
+    # guide.  `src:` is the maker `.compose.yaml`; the widget renders its
+    # `hookup:` block from the SHARED layout intermediate
+    # (engine/hookup_layout.py) with real Fritzing footprint art
+    # composited through the RecordingCanvas lowered-cache.
+    w = HookupWidget(
+        wid, src=str(spec.get("src", "")),
+        width=float(spec.get("width", 1200)),
+        height=float(spec.get("height", 900)),
+        max_scale=float(spec.get("max_scale", 2.0)))
+    return w
+
+
+def _leaf_media(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-RM-MEDIA] — frame-source media surface (video file / webcam /
+    # network stream): externally-decoded frames composited via draw_image,
+    # bus-bindable transport + the state-on-bus trigger model. No frames on the
+    # bus. (PyAV is a lazy optional dep; absent -> placeholder chrome.)
+    w = MediaWidget(
+        wid, src=str(spec.get("src", "")),
+        width=float(spec.get("width", 320)),
+        height=float(spec.get("height", 240)),
+        fit=str(spec.get("fit", "contain")),
+        autoplay=spec.get("autoplay", True),
+        loop=spec.get("loop", True),
+        speed=spec.get("speed", 1.0),
+        trigger=spec.get("trigger"),
+        trigger_map=spec.get("trigger_map"),
+        hwaccel=str(spec.get("hwaccel", "none")))
+    # only a bundled/file source is a prefetchable asset; live schemes
+    # (camera://, rtsp://, mjpeg://, http://) are opened by the decoder, not fetched.
+    _msrc = str(spec.get("src", ""))
+    if _msrc and (_msrc.startswith("file://") or "://" not in _msrc):
+        comp.asset_uris.append(_msrc)
+    return w
+
+
+def _leaf_mermaid(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-IC] [CXC-IC-CANVAS] — the composable canvas at its purest:
+    # an Intelligence emits mermaid TEXT on `thread/diagram` and this
+    # widget renders it (web tier: vendored mermaid.js; Canvas tier: source
+    # panel).  The state on the bus is the diagram SOURCE, not an SVG URI.
+    # Default the subscribed namespace so the widget is bus-live even when
+    # the spec omits `namespace:` — _wire_common then subscribes it.
+    spec["namespace"] = spec.get("namespace") or "thread/diagram"
+    w = MermaidWidget(
+        wid, source=str(spec.get("source", "")),
+        namespace=str(spec["namespace"]),
+        theme=str(spec.get("theme", "dark")),
+        width=float(spec.get("width", 440)),
+        height=float(spec.get("height", 320)),
+        # [CXC-ICV-CANVAS] option B: chrome="console" wears the
+        # pre-vis canvaspanel chrome on the Canvas tier.
+        chrome=str(spec.get("chrome", "")))
+    return w
+
+
+def _leaf_logic(spec: dict, wid: str, comp: Composition) -> Widget:
+    # [SPEC:CXC-FLAUTH] headless logic node — computes on the bus
+    # (bindings/behaviors/outputs via the shared machinery), no render.
+    w = LogicWidget(wid,
+                    value=float(spec.get("value", 0.0))
+                    if isinstance(spec.get("value"), (int, float))
+                    and not isinstance(spec.get("value"), bool) else 0.0,
+                    label=str(spec.get("label", "")))
+    return w
+
+
+# (accepted canonical keys, builder), in the order the types were matched when
+# this was an if/elif chain.  The registry's descriptors keep ``build=None`` for
+# these types: a descriptor ``build`` hook runs BEFORE this table is consulted.
+_LEAF_BUILDER_ROWS = (
+    (("gauge",), _leaf_gauge),
+    (("led",), _leaf_led),
+    (("relay",), _leaf_relay),
+    (("button",), _leaf_button),
+    (("emit_button",), _leaf_emit_button),
+    (("command",), _leaf_command),
+    (("textinput", "text_input"), _leaf_text_input),
+    (("checkbox",), _leaf_checkbox),
+    (("powertoggle", "power_toggle"), _leaf_power_toggle),
+    (("docpicker", "doc_picker"), _leaf_doc_picker),
+    (("storebrowser", "store_browser"), _leaf_store_browser),
+    (("busmonitor", "bus_monitor"), _leaf_bus_monitor),
+    (("chatthread", "chat_thread"), _leaf_chat_thread),
+    (("activity",), _leaf_activity),
+    (("subagentledger", "subagent_ledger"), _leaf_subagent_ledger),
+    (("registeredchecklist", "registered_checklist"),
+     _leaf_registered_checklist),
+    (("nightwatchchecklist", "nightwatch_checklist",
+      "task_checklist", "taskchecklist"),
+     _leaf_nightwatch_checklist),
+    (("nightwatchartifacts", "nightwatch_artifacts"),
+     _leaf_nightwatch_artifacts),
+    (("decisionsgraph", "decisions_graph"), _leaf_decisions_graph),
+    (("decisionstab", "decisions_tab"), _leaf_decisions_tab),
+    (("graphviewer", "graph_viewer"), _leaf_graph_viewer),
+    (("decisionssummary", "decisions_summary"), _leaf_decisions_summary),
+    (("defectssummary", "defects_summary"), _leaf_defects_summary),
+    (("ltsenginerail", "lts_engine_rail"), _leaf_lts_engine_rail),
+    (("selfledger", "self_ledger"), _leaf_self_ledger),
+    (("deliverablecard", "deliverable_card"), _leaf_deliverable_card),
+    (("deliverablealert", "deliverable_alert"), _leaf_deliverable_alert),
+    (("deliverablehistory", "deliverable_history"), _leaf_deliverable_history),
+    (("bootstrapmanifest", "bootstrap_manifest"), _leaf_bootstrap_manifest),
+    (("configsettings", "config_settings"), _leaf_config_settings),
+    (("consoleprefs", "console_prefs"), _leaf_console_prefs),
+    (("collab_select", "collabselect"), _leaf_collab_select),
+    (("dashboard",), _leaf_dashboard),
+    (("docbrowser", "doc_browser"), _leaf_doc_browser),
+    (("projectsview", "projects_view"), _leaf_projects_view),
+    (("awaywatchview", "away_watch_view"), _leaf_away_watch_view),
+    (("consoletabs", "console_tabs"), _leaf_console_tabs),
+    (("masterdetail", "master_detail"), _leaf_master_detail),
+    (("agentsskills", "agents_skills"), _leaf_agents_skills),
+    (("intelligencecard", "intelligence_card"), _leaf_intelligence_card),
+    (("accountcard", "account_card"), _leaf_account_card),
+    (("modelpicker", "model_picker"), _leaf_model_picker),
+    (("avatar",), _leaf_avatar),
+    (("themetoggle", "theme_toggle"), _leaf_theme_toggle),
+    (("coordinate", "coordinateentry", "coordinate_entry"), _leaf_coordinate),
+    (("callout",), _leaf_callout),
+    (("tab", "tabcontainer", "tab_container"), _leaf_tab),
+    (("label",), _leaf_label),
+    (("rectangle", "rect"), _leaf_rectangle),
+    (("circle",), _leaf_circle),
+    (("markdownviewer", "markdown_viewer"), _leaf_markdown_viewer),
+    (("dsdform", "dsd_form"), _leaf_dsd_form),
+    (("touchviz", "touch_viz"), _leaf_touch_viz),
+    (("linkhealth", "link_health"), _leaf_link_health),
+    (("image",), _leaf_image),
+    (("lottie",), _leaf_lottie),
+    (("svg",), _leaf_svg),
+    (("launch_tile", "launchtile"), _leaf_launch_tile),
+    (("hookup",), _leaf_hookup),
+    (("media",), _leaf_media),
+    (("mermaid",), _leaf_mermaid),
+    (("logic",), _leaf_logic),
+)
+
+
+def _leaf_builder_table(rows) -> dict:
+    """key -> builder; when two rows name the same key the FIRST row wins."""
+    table: dict = {}
+    for keys, builder in rows:
+        for key in keys:
+            table.setdefault(key, builder)
+    return table
+
+
+_LEAF_BUILDERS = _leaf_builder_table(_LEAF_BUILDER_ROWS)
 
 
 def _build_tab(spec: dict, wid: str, comp: Composition,
