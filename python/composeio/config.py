@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import struct
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -83,6 +83,173 @@ def validate_config(config: dict) -> list[str]:
         return _validate_module_config(config)
 
 
+class _AppNamespaceFlags(NamedTuple):
+    """What one app namespace declares about crossing the app boundary."""
+    is_app_ns: bool
+    has_export: Any
+    has_import: Any
+    has_export_as: bool
+    has_import_from: bool
+    has_route_external: Any
+    has_route_as: bool
+
+
+def _read_app_namespace_flags(name, ns_def: dict) -> _AppNamespaceFlags:
+    """Read the boundary flags of a namespace. `name` must be a string."""
+    return _AppNamespaceFlags(
+        is_app_ns=name.startswith("_app/"),
+        has_export=ns_def.get("export", False),
+        has_import=ns_def.get("import", False),
+        has_export_as="export_as" in ns_def,
+        has_import_from="import_from" in ns_def,
+        has_route_external=ns_def.get("route_external", False),
+        has_route_as="route_as" in ns_def,
+    )
+
+
+def _check_app_namespace_exchange(prefix: str, name, ns_def: dict,
+                                  flags: _AppNamespaceFlags, errors: list[str]) -> None:
+    """Export and import rules (CS-APP-V1 through CS-APP-V5)."""
+    # CS-APP-V1: exported namespace must have state_engine
+    if flags.has_export and "state_engine" not in ns_def:
+        errors.append(
+            f"{prefix} ('{name}'): exported namespace must have a state_engine defined"
+        )
+
+    # CS-APP-V2: imported namespace must have state_engine
+    if flags.has_import and "state_engine" not in ns_def:
+        errors.append(
+            f"{prefix} ('{name}'): imported namespace must have a state_engine defined"
+        )
+
+    # CS-APP-V3: export_as only valid when export is true
+    if flags.has_export_as and not flags.has_export:
+        errors.append(
+            f"{prefix} ('{name}'): export_as is only valid when export is true"
+        )
+
+    # CS-APP-V4: import_from only valid when import is true
+    if flags.has_import_from and not flags.has_import:
+        errors.append(
+            f"{prefix} ('{name}'): import_from is only valid when import is true"
+        )
+
+    # CS-APP-V5: bidirectional must not have different export_as and import_from
+    if flags.has_export and flags.has_import and flags.has_export_as and flags.has_import_from:
+        if ns_def.get("export_as") != ns_def.get("import_from"):
+            errors.append(
+                f"{prefix} ('{name}'): bidirectional namespace cannot have "
+                f"different export_as and import_from values"
+            )
+
+
+def _check_app_namespace_routing(prefix: str, name, ns_def: dict,
+                                 flags: _AppNamespaceFlags, errors: list[str]) -> None:
+    """Private-boundary rules for _app/ namespaces (CS-APP-V6 through CS-APP-V9)."""
+    # CS-APP-V6: _app/ namespaces must not have export: true
+    if flags.is_app_ns and flags.has_export:
+        errors.append(
+            f"{prefix} ('{name}'): _app/ namespaces cannot be exported directly. "
+            f"Use route_external with route_as to bridge explicitly."
+        )
+
+    # CS-APP-V7: _app/ with route_external must have route_as
+    if flags.is_app_ns and flags.has_route_external and not flags.has_route_as:
+        errors.append(
+            f"{prefix} ('{name}'): route_as is required when routing an "
+            f"_app/ namespace to external bus."
+        )
+
+    # CS-APP-V8: route_as must not start with _app/
+    if flags.has_route_as:
+        route_as_val = ns_def.get("route_as", "")
+        if route_as_val.startswith("_app/"):
+            errors.append(
+                f"{prefix} ('{name}'): route_as must not start with _app/ "
+                f"— the external name must be outside the private boundary."
+            )
+
+    # CS-APP-V9: route_external/route_as only valid on _app/ namespaces
+    if not flags.is_app_ns and (flags.has_route_external or flags.has_route_as):
+        errors.append(
+            f"{prefix} ('{name}'): route_external is only valid on _app/ namespaces. "
+            f"Use export instead."
+        )
+
+
+def _check_app_namespace_state_engine(prefix: str, name, ns_def: dict,
+                                      errors: list[str]) -> None:
+    """Validate state engine if present."""
+    if "state_engine" not in ns_def:
+        return
+    se = ns_def["state_engine"]
+    if isinstance(se, str) and se not in _VALID_BUILTIN_ENGINES:
+        errors.append(f"{prefix} ('{name}'): unknown state engine '{se}'")
+    elif isinstance(se, dict):
+        if "type" not in se:
+            errors.append(f"{prefix} ('{name}'): state_engine dict missing 'type'")
+        elif se["type"] == "enum" and "values" not in se:
+            errors.append(f"{prefix} ('{name}'): enum state engine missing 'values'")
+
+
+def _check_app_namespace_mode_and_retention(prefix: str, name, ns_def: dict,
+                                            errors: list[str]) -> None:
+    """Mode and retention go together: retention is judged against the mode."""
+    # BP-EXT-LOG: Validate mode field
+    ns_mode = ns_def.get("mode", "state")
+    if ns_mode not in _VALID_NAMESPACE_MODES:
+        errors.append(f"{prefix} ('{name}'): invalid mode '{ns_mode}'. Valid: {_VALID_NAMESPACE_MODES}")
+
+    # BP-EXT-LOG: Validate retention field
+    if "retention" in ns_def:
+        ret = ns_def["retention"]
+        if not isinstance(ret, int) or ret < 0:
+            errors.append(f"{prefix} ('{name}'): retention must be int >= 0")
+        if ns_mode != "log":
+            errors.append(f"{prefix} ('{name}'): retention is only valid when mode='log'")
+
+
+def _check_app_namespace_access(prefix: str, name, ns_def: dict,
+                                errors: list[str]) -> None:
+    """BP-EXT-ACCESS: Validate access policy."""
+    access = ns_def.get("access", {})
+    if not isinstance(access, dict):
+        return
+    if "publish" in access:
+        pub = access["publish"]
+        if not isinstance(pub, list) or not all(isinstance(s, str) for s in pub):
+            errors.append(f"{prefix} ('{name}'): access.publish must be a list of strings")
+    if "subscribe" in access:
+        sub = access["subscribe"]
+        if sub != "any" and (not isinstance(sub, list) or not all(isinstance(s, str) for s in sub)):
+            errors.append(f"{prefix} ('{name}'): access.subscribe must be 'any' or a list of strings")
+
+
+def _validate_app_namespace(prefix: str, ns_def: dict, errors: list[str]) -> None:
+    """Append every error found in one namespace definition, in rule order."""
+    name = ns_def.get("name", "")
+    if not name:
+        errors.append(f"{prefix}: missing 'name'")
+        return
+
+    flags = _read_app_namespace_flags(name, ns_def)
+    _check_app_namespace_exchange(prefix, name, ns_def, flags, errors)
+    _check_app_namespace_routing(prefix, name, ns_def, flags, errors)
+    _check_app_namespace_state_engine(prefix, name, ns_def, errors)
+    _check_app_namespace_mode_and_retention(prefix, name, ns_def, errors)
+    _check_app_namespace_access(prefix, name, ns_def, errors)
+
+
+def _validate_app_bindings(bindings, errors: list[str]) -> None:
+    """Append an error for each binding that lacks a source or a target."""
+    for i, binding in enumerate(bindings):
+        prefix = f"bindings[{i}]"
+        if "source" not in binding:
+            errors.append(f"{prefix}: missing 'source'")
+        if "target" not in binding:
+            errors.append(f"{prefix}: missing 'target'")
+
+
 def _validate_app_config(config: dict) -> list[str]:
     """Validate an app-format config (CS-APP-V1 through CS-APP-V9)."""
     errors = []
@@ -101,125 +268,10 @@ def _validate_app_config(config: dict) -> list[str]:
     for i, ns_def in enumerate(ns_list):
         if not isinstance(ns_def, dict):
             continue
-        prefix = f"namespaces[{i}]"
-        name = ns_def.get("name", "")
-        if not name:
-            errors.append(f"{prefix}: missing 'name'")
-            continue
-
-        is_app_ns = name.startswith("_app/")
-        has_export = ns_def.get("export", False)
-        has_import = ns_def.get("import", False)
-        has_export_as = "export_as" in ns_def
-        has_import_from = "import_from" in ns_def
-        has_route_external = ns_def.get("route_external", False)
-        has_route_as = "route_as" in ns_def
-
-        # CS-APP-V1: exported namespace must have state_engine
-        if has_export and "state_engine" not in ns_def:
-            errors.append(
-                f"{prefix} ('{name}'): exported namespace must have a state_engine defined"
-            )
-
-        # CS-APP-V2: imported namespace must have state_engine
-        if has_import and "state_engine" not in ns_def:
-            errors.append(
-                f"{prefix} ('{name}'): imported namespace must have a state_engine defined"
-            )
-
-        # CS-APP-V3: export_as only valid when export is true
-        if has_export_as and not has_export:
-            errors.append(
-                f"{prefix} ('{name}'): export_as is only valid when export is true"
-            )
-
-        # CS-APP-V4: import_from only valid when import is true
-        if has_import_from and not has_import:
-            errors.append(
-                f"{prefix} ('{name}'): import_from is only valid when import is true"
-            )
-
-        # CS-APP-V5: bidirectional must not have different export_as and import_from
-        if has_export and has_import and has_export_as and has_import_from:
-            if ns_def.get("export_as") != ns_def.get("import_from"):
-                errors.append(
-                    f"{prefix} ('{name}'): bidirectional namespace cannot have "
-                    f"different export_as and import_from values"
-                )
-
-        # CS-APP-V6: _app/ namespaces must not have export: true
-        if is_app_ns and has_export:
-            errors.append(
-                f"{prefix} ('{name}'): _app/ namespaces cannot be exported directly. "
-                f"Use route_external with route_as to bridge explicitly."
-            )
-
-        # CS-APP-V7: _app/ with route_external must have route_as
-        if is_app_ns and has_route_external and not has_route_as:
-            errors.append(
-                f"{prefix} ('{name}'): route_as is required when routing an "
-                f"_app/ namespace to external bus."
-            )
-
-        # CS-APP-V8: route_as must not start with _app/
-        if has_route_as:
-            route_as_val = ns_def.get("route_as", "")
-            if route_as_val.startswith("_app/"):
-                errors.append(
-                    f"{prefix} ('{name}'): route_as must not start with _app/ "
-                    f"— the external name must be outside the private boundary."
-                )
-
-        # CS-APP-V9: route_external/route_as only valid on _app/ namespaces
-        if not is_app_ns and (has_route_external or has_route_as):
-            errors.append(
-                f"{prefix} ('{name}'): route_external is only valid on _app/ namespaces. "
-                f"Use export instead."
-            )
-
-        # Validate state engine if present
-        if "state_engine" in ns_def:
-            se = ns_def["state_engine"]
-            if isinstance(se, str) and se not in _VALID_BUILTIN_ENGINES:
-                errors.append(f"{prefix} ('{name}'): unknown state engine '{se}'")
-            elif isinstance(se, dict):
-                if "type" not in se:
-                    errors.append(f"{prefix} ('{name}'): state_engine dict missing 'type'")
-                elif se["type"] == "enum" and "values" not in se:
-                    errors.append(f"{prefix} ('{name}'): enum state engine missing 'values'")
-
-        # BP-EXT-LOG: Validate mode field
-        ns_mode = ns_def.get("mode", "state")
-        if ns_mode not in _VALID_NAMESPACE_MODES:
-            errors.append(f"{prefix} ('{name}'): invalid mode '{ns_mode}'. Valid: {_VALID_NAMESPACE_MODES}")
-
-        # BP-EXT-LOG: Validate retention field
-        if "retention" in ns_def:
-            ret = ns_def["retention"]
-            if not isinstance(ret, int) or ret < 0:
-                errors.append(f"{prefix} ('{name}'): retention must be int >= 0")
-            if ns_mode != "log":
-                errors.append(f"{prefix} ('{name}'): retention is only valid when mode='log'")
-
-        # BP-EXT-ACCESS: Validate access policy
-        access = ns_def.get("access", {})
-        if isinstance(access, dict):
-            if "publish" in access:
-                pub = access["publish"]
-                if not isinstance(pub, list) or not all(isinstance(s, str) for s in pub):
-                    errors.append(f"{prefix} ('{name}'): access.publish must be a list of strings")
-            if "subscribe" in access:
-                sub = access["subscribe"]
-                if sub != "any" and (not isinstance(sub, list) or not all(isinstance(s, str) for s in sub)):
-                    errors.append(f"{prefix} ('{name}'): access.subscribe must be 'any' or a list of strings")
+        _validate_app_namespace(f"namespaces[{i}]", ns_def, errors)
 
     # Validate bindings
-    for i, binding in enumerate(config.get("bindings", [])):
-        prefix = f"bindings[{i}]"
-        if "source" not in binding:
-            errors.append(f"{prefix}: missing 'source'")
-        if "target" not in binding:
-            errors.append(f"{prefix}: missing 'target'")
+    _validate_app_bindings(config.get("bindings", []), errors)
 
     return errors
 
