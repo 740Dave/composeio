@@ -1,9 +1,9 @@
-"""The merge queue's re-read of the PR title and body (merge-queue.yml, job `tested`, step `text`; tools/queue_leakcheck.py
+"""The merge queue's re-read of the PR title and body (merge-queue.yml, job `merge-gate`, step `text`; tools/queue_leakcheck.py
 --print-digest).
 
 The defect these pin (run 45867021900, PR #7): the re-read ran with no token, the hosted runner's unauthenticated API read
-failed, and the failure was reported as `same=false`, so the posted `merge-queue/tested` said the text CHANGED when it could
-not be READ. The requirement (REQ-REREAD, shared leak-workflow spec): an unreadable re-read is reported as "unreadable",
+failed, and the failure was reported as `same=false`, so the queue's answer said the text CHANGED when it could not be
+READ. The requirement (REQ-REREAD, shared leak-workflow spec): an unreadable re-read is reported as "unreadable",
 apart from "changed".
 
 The workflow tests run the step's own `run:` bytes from the YAML under `bash -e`, which is what Actions runs a step with no
@@ -41,17 +41,15 @@ def _load_tool():
     return mod
 
 
-def _tested_job():
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["tested"]
+def _gate_job():
+    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["merge-gate"]
 
 
-def _step(step_id=None, name_prefix=None):
-    for s in _tested_job()["steps"]:
-        if step_id and s.get("id") == step_id:
+def _step(step_id):
+    for s in _gate_job()["steps"]:
+        if s.get("id") == step_id:
             return s
-        if name_prefix and (s.get("name") or "").startswith(name_prefix):
-            return s
-    raise AssertionError(f"no step {step_id or name_prefix!r} in job `tested`")
+    raise AssertionError(f"no step {step_id!r} in job `merge-gate`")
 
 
 def _run_step(step, tmp_path, env_overrides, stubs):
@@ -77,7 +75,7 @@ def _run_step(step, tmp_path, env_overrides, stubs):
 
 
 def _reread(tmp_path, python3_stub, scanned=SCANNED):
-    return _run_step(_step(step_id="text"), tmp_path,
+    return _run_step(_step("text"), tmp_path,
                      {"NUMBER": "7", "REPO": "owner/name", "SCANNED": scanned}, {"python3": python3_stub})
 
 
@@ -86,7 +84,7 @@ def _reread(tmp_path, python3_stub, scanned=SCANNED):
 @needs_bash
 def test_unreadable_reread_is_unreadable_not_changed(tmp_path):
     rc, outputs, log = _reread(tmp_path, "echo '[queue-leakcheck] COULD NOT RUN' >&2; exit 3\n")
-    assert rc == 0, log  # the step must not fail, or the status post is skipped
+    assert rc == 0, log  # the step must not fail, or the decide step, which says why, is skipped
     assert outputs.get("same") == "unreadable", log
 
 
@@ -134,12 +132,12 @@ def test_no_digest_from_leakcheck_is_not_scanned(tmp_path):
 
 
 def test_reread_step_carries_the_token_and_the_job_stays_read_only():
-    step = _step(step_id="text")
+    step = _step("text")
     assert step.get("env", {}).get("GH_TOKEN") == "${{ secrets.GITHUB_TOKEN }}"
-    perms = _tested_job()["permissions"]
+    perms = _gate_job()["permissions"]
     assert perms.get("contents") == "read"
     assert perms.get("pull-requests") == "read"  # GET /repos/{repo}/pulls/{n} is the pull-requests permission's endpoint
-    assert {k for k, v in perms.items() if v == "write"} == {"statuses"}
+    assert set(perms.values()) == {"read"}  # the gate is the job's own check result: nothing is posted
 
 
 def test_leakcheck_job_references_no_token():
@@ -149,18 +147,14 @@ def test_leakcheck_job_references_no_token():
         assert needle not in text, f"the self-hosted leakcheck job references {needle!r}"
 
 
-# ---- the status post: its description names which answer -----------------------------------------------------------------
+# ---- the gate's decision on a merge group: its one line names which answer ------------------------------------------------
 
-def _post(tmp_path, text_same, suite="success", leak="success", render="success"):
-    stub = f'printf "%s\\n" "$@" > "{tmp_path}/gh_args"\n'
-    env = {"GH_TOKEN": "x", "REPO": "owner/name", "HEAD_SHA": "c" * 40, "SUITE": suite, "LEAK": leak,
-           "TEXT_SAME": text_same, "RUN_URL": "https://example.invalid/run"}
+def _decide(tmp_path, text_same, suite="success", leak="success", render="success"):
+    env = {"EVENT": "merge_group", "SUITE": suite, "LEAK": leak, "TEXT_SAME": text_same}
     if render is not None:  # None = RENDER not in the environment at all (the step's env is a fixed list)
         env["RENDER"] = render
-    rc, _, log = _run_step(_step(name_prefix="post merge-queue/tested"), tmp_path, env, {"gh": stub})
-    args = (tmp_path / "gh_args").read_text(encoding="utf-8").splitlines()
-    fields = dict(a.split("=", 1) for a in args if "=" in a and a.split("=", 1)[0] in ("state", "description"))
-    return rc, fields, log
+    rc, _, log = _run_step(_step("decide"), tmp_path, env, {})
+    return rc, log
 
 
 @needs_bash
@@ -168,33 +162,29 @@ def _post(tmp_path, text_same, suite="success", leak="success", render="success"
     ("unreadable", "unreadable", "changed after"),
     ("false", "changed after the scan", "unreadable"),
     ("not-scanned", "not scanned", "changed after"),
+    ("", "no answer", "unchanged"),
 ])
-def test_post_names_the_answer_and_fails(tmp_path, text_same, must_say, must_not_say):
-    rc, fields, log = _post(tmp_path, text_same)
-    assert fields["state"] == "failure", log
+def test_decide_names_the_answer_and_fails(tmp_path, text_same, must_say, must_not_say):
+    rc, log = _decide(tmp_path, text_same)
     assert rc != 0, log
-    assert must_say in fields["description"], fields
-    assert must_not_say not in fields["description"], fields
-    assert len(fields["description"]) <= 140, fields  # GitHub's status description limit
+    assert "merge-gate: RED on merge_group" in log
+    assert must_say in log and must_not_say not in log
 
 
 @needs_bash
-def test_post_success_only_when_text_unchanged(tmp_path):
-    rc, fields, log = _post(tmp_path, "true")
-    assert fields["state"] == "success", log
-    assert "PR text: unchanged" in fields["description"], fields
+def test_decide_success_only_when_text_unchanged(tmp_path):
+    rc, log = _decide(tmp_path, "true")
     assert rc == 0, log
+    assert "merge-gate: GREEN on merge_group" in log and "PR text: unchanged" in log
 
 
 @needs_bash
 @pytest.mark.parametrize("render", ["failure", "cancelled", "skipped", None])
-def test_post_fails_and_names_render_when_render_is_not_success(tmp_path, render):
+def test_decide_fails_and_names_render_when_render_is_not_success(tmp_path, render):
     # everything else green: suite, leakcheck and the PR text; only the render job's result differs
-    rc, fields, log = _post(tmp_path, "true", render=render)
-    assert fields["state"] == "failure", log
+    rc, log = _decide(tmp_path, "true", render=render)
     assert rc != 0, log
-    assert "render:" in fields["description"], fields
-    assert len(fields["description"]) <= 140, fields
+    assert f"render: {render or ''}" in log
 
 
 # ---- the tool: a read failure is a distinct exit, and nothing but a digest is ever printed -----------------------------

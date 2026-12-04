@@ -1,7 +1,8 @@
 # The self-hosted leak-check runner
 
-The merge queue's `leakcheck` job runs on a self-hosted runner labelled
-`[self-hosted, macOS, composeio-private-vocab]`. That runner's machine holds the private vocabulary of the disclosure
+The `leakcheck` job of `.github/workflows/merge-queue.yml` runs on a self-hosted runner labelled
+`[self-hosted, macOS, composeio-private-vocab]`. It runs only when GitHub's merge queue asks for checks (the
+`merge_group` event), never on `pull_request`. That runner's machine holds the private vocabulary of the disclosure
 guard (`COMPOSEIO_LEAKCHECK_PRIVATE` in the runner's environment). Any workflow that reaches the runner can read
 that directory, so who can start a workflow there decides who can read the vocabulary.
 
@@ -31,9 +32,9 @@ read). An admin token stored on the runner or in Actions secrets would be the ve
 against, so none is stored. The work is split:
 
 1. **The live check runs on the maintainer's Mac**, under its own `gh` login, run by git-expert at least every
-   12 hours and again just before labelling a PR `queue`:
+   12 hours and again just before adding a PR to the merge queue:
 
-       python3 -I tools/runner_preconditions.py --record --publish --repo 740Dave/composeio
+       python3 -I tools/runner_preconditions.py --record --publish --repo BurnettZone/composeio
 
    It reads both settings, then writes a dated JSON record (`checked_at`, `verdict` pass/fail/unreadable, the
    interaction-limit expiry, the fork-PR policy) to the repository's Actions variable `RUNNER_PRECONDITIONS`. A
@@ -50,20 +51,37 @@ write Actions variables (a collaborator, not an outside account and not a PR's `
 pass; collaborators are already trusted below. (c) If the Mac stops running the check, the queue goes red after 26
 hours: fail-closed, not silent.
 
-## Second layer: the job checks where it came from
+## Second layer: what the job refuses
 
-The `leakcheck` job's first step refuses unless `github.workflow_ref` is the default branch's
-`.github/workflows/merge-queue.yml`. This does not stop a hostile workflow: a workflow written to attack the runner
-would simply leave the step out. It does make a misrouted run fail loudly instead of scanning.
+Before it scans anything, the `leakcheck` job refuses unless all of these hold:
 
-The job runs no PR code. It checks out main and fetches the PR head as git objects without a token. Every check it
-runs is main's copy: the guard, the diff front end, gitleaks and the negative control. A PR that edits those tools
-does not decide its own result.
+- the event is `merge_group` and the ref is under `refs/heads/gh-readonly-queue/<default branch>/`;
+- that ref names its PR (`pr-<number>-<sha>`). The job reads that PR's title and body;
+- the group's base commit is the tip of the default branch. If the queue built two groups at once, the second group's
+  base would be the first group's head, a change that has not landed, and its copy of the tools would run here;
+- the group's head is exactly one merge of that PR's head onto that base. A group of two or more PRs, or a queue set to
+  squash or rebase, is refused, because one PR's text does not cover it.
+
+These checks do not stop a hostile workflow, which would simply leave them out. They make a misrouted run or a wrong
+queue setting fail loudly instead of scanning the wrong thing.
+
+The job runs no code of the change. It checks out the group's base, which is main, and fetches the group's head as git
+objects without a token. Every check it runs is main's copy: the guard, the diff front end, gitleaks and the negative
+control. A PR that edits those tools does not decide its own result.
+
+## What the queue's settings must be
+
+The job depends on these settings of the merge queue and refuses when they are otherwise: merge method **merge commit**,
+build concurrency **1**, and at most **1** PR per merge. The branch rules require the check `merge-gate` from the GitHub
+Actions app, and no other check (`ci.yml` does not run on merge groups, so requiring one of its jobs would stall the
+queue).
 
 ## Residual limit, stated plainly
 
-A **collaborator** (anyone with write access) can still open a PR whose own workflow file names this runner's labels,
-and that workflow runs with the PR's definition. Neither precondition stops a collaborator, and the
-`workflow_ref` check does not either. This is the same known limit FactLattice accepted for its queue: collaborators
-are trusted, and the protection is aimed at outside accounts. Removing it needs an ephemeral runner per job, or a
-vocabulary that is never on a machine a PR's workflow can reach.
+On `merge_group`, as on `pull_request`, **GitHub uses the workflow file of the change itself.** So a collaborator's
+change to `merge-queue.yml` decides its own run: it can drop a check, name this runner's labels, or report a green
+`merge-gate`. Neither the preconditions nor the refusals above stop that. Only people with write access can queue a
+change, and an outside account's workflow runs only after a maintainer approves it. That is the same trust as before:
+collaborators are trusted, the protection is aimed at outside accounts, and a change to the workflow file needs a
+person's eyes before it is queued. Removing the limit needs an ephemeral runner per job, or a vocabulary that is never
+on a machine a PR's workflow can reach.
