@@ -149,9 +149,12 @@ def test_leakcheck_job_references_no_token():
 
 # ---- the gate's decision on a merge group: its one line names which answer ------------------------------------------------
 
+TEST_JOBS = [j for j in _gate_job()["needs"] if j != "leakcheck"]  # which jobs these are is pinned in test_merge_queue_render_gating.py
+
+
 def _decide(tmp_path, text_same, **results):
     """Every job succeeded, except as ``results`` says; None = not in the environment at all (the step's env is a fixed list)."""
-    env = {"EVENT": "merge_group", "TEXT_SAME": text_same, **dict.fromkeys(["SUITE", "RENDER", "PYTHON", "PLUGINS", "LEAK"], "success"), **results}
+    env = {"EVENT": "merge_group", "TEXT_SAME": text_same, **dict.fromkeys([*(j.upper() for j in TEST_JOBS), "LEAK"], "success"), **results}
     env = {k: v for k, v in env.items() if v is not None}
     rc, _, log = _run_step(_step("decide"), tmp_path, env, {})
     return rc, log
@@ -180,12 +183,12 @@ def test_decide_success_only_when_text_unchanged(tmp_path):
 
 @needs_bash
 @pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", None])
-@pytest.mark.parametrize("job", ["render", "python", "plugins"])
+@pytest.mark.parametrize("job", TEST_JOBS)
 def test_decide_fails_and_names_the_job_that_is_not_success(tmp_path, job, result):
     # everything else green: the other jobs and the PR text; only this job's result differs
     rc, log = _decide(tmp_path, "true", **{job.upper(): result})
     assert rc != 0, log
-    assert f"; {job}: {result or ''};" in log
+    assert f" {job}: {result or ''};" in log
 
 
 # ---- the tool: a read failure is a distinct exit, and nothing but a digest is ever printed -----------------------------

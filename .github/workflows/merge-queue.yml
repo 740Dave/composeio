@@ -245,12 +245,13 @@ jobs:
           ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - name: system libraries skia-python needs (see `render`), and mosquitto for the real-broker tests
-        # Those tests start their own broker on a free loopback port. The package also starts one on port 1883 as a service:
-        # it is stopped, so that no test can reach a broker it did not start.
+      - name: system libraries skia-python needs (see `render`), mosquitto for the real-broker tests, lsof for the plug-in check
+        # The plug-in conformance check calls lsof to read which process holds a port. The real-broker tests start their own
+        # broker on a free loopback port. The package also starts one on port 1883 as a service: it is stopped, so that no test
+        # can reach a broker it did not start.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libexpat1 zlib1g mosquitto
+          sudo apt-get install -y --no-install-recommends lsof libegl1 libgl1 libexpat1 zlib1g mosquitto
           sudo systemctl disable --now mosquitto
       - name: install composebus, composeio (editable, from this checkout) and the dependencies (the lines of `render`)
         run: |
@@ -274,6 +275,10 @@ jobs:
             -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true \
             --junitxml="$RUNNER_TEMP/python-out/python-junit.xml" 2>&1 | tee "$RUNNER_TEMP/python-out/python-suite.txt"; exit "${PIPESTATUS[0]}"
         shell: bash
+      - name: at least one test passed (pytest is green when every test was skipped)
+        run: |
+          grep -qE '^[1-9][0-9]* passed.* in [0-9.]+s' "$RUNNER_TEMP/python-out/python-suite.txt" \
+            || { echo "python: no test passed"; exit 1; }
       - name: upload the results
         if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -300,7 +305,6 @@ jobs:
         with:
           ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 0
       - name: the system programs the tests call (lsof reads which process holds a port; node compares regular expressions)
         run: |
           sudo apt-get update
@@ -323,6 +327,10 @@ jobs:
             -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true \
             --junitxml="$RUNNER_TEMP/plugins-out/plugins-junit.xml" 2>&1 | tee "$RUNNER_TEMP/plugins-out/plugins-suite.txt"; exit "${PIPESTATUS[0]}"
         shell: bash
+      - name: at least one test passed (pytest is green when every test was skipped)
+        run: |
+          grep -qE '^[1-9][0-9]* passed.* in [0-9.]+s' "$RUNNER_TEMP/plugins-out/plugins-suite.txt" \
+            || { echo "plugins: no test passed"; exit 1; }
       - name: upload the results
         if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
