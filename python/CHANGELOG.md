@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A fresh `pip install "composeio[mcp]"` (or `[all]`) got version 2 of the `mcp` SDK, and the MCP connector could not
+  start: it uses the version 1 server interface, which version 2 removed. Both extras now require `mcp>=1.0.0,<2`.
+
 ## 0.1.2 (2026-12-01)
 
 ### Fixed

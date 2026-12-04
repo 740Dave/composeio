@@ -14,6 +14,8 @@ import sys
 import threading
 import time
 
+import pytest
+
 from composeio.transport_mqtt import MQTTTransport
 
 from .held_queue_adapter import (
@@ -34,10 +36,18 @@ HELD = 20                 # messages held before the connect
 BLOCK_AT = 5              # the publish (counted from 1) that blocks
 WINDOW_S = 0.3            # the window in which stop() may not return and may not cut the link
 RETRY_THREAD = "mqtt-held-retry"
+_BEFORE: set = set()
+
+
+@pytest.fixture(autouse=True)
+def _snapshot_threads():
+    _BEFORE.clear()
+    _BEFORE.update(threading.enumerate())
 
 
 def _retry_threads():
-    return [t for t in threading.enumerate() if t.name == RETRY_THREAD]
+    """The live retry threads this test started (conftest reports one that another test leaked, at that test)."""
+    return [t for t in threading.enumerate() if t.name == RETRY_THREAD and t not in _BEFORE]
 
 
 def _hold(h, count=HELD):

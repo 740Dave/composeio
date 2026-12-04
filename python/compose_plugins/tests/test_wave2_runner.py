@@ -3,6 +3,7 @@ an inherited AF_UNIX socketpair, newline-delimited JSON frames, crashes become
 failed(<reason>), the host survives, the declared-publish boundary."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
@@ -192,6 +193,41 @@ def test_kill_9_is_failed_naming_the_signal_and_a_sibling_keeps_working(plugdir)
         assert wait_for(lambda: {"after": "crash"} in got)
     finally:
         sibling.stop()
+
+
+class _ResetAtEnd(socket.socket):
+    """Linux's end of a link whose other side closed with bytes unread: ECONNRESET, not an end of file."""
+
+    def recv_into(self, *args):
+        n = super().recv_into(*args)
+        if n == 0:
+            raise ConnectionResetError(errno.ECONNRESET, "Connection reset by peer")
+        return n
+
+
+def _reset_pair():
+    host_end, child_end = R.make_socketpair()
+    return _ResetAtEnd(fileno=host_end.detach()), child_end
+
+
+@pytest.mark.parametrize("module, status", [
+    ("raise_plug", "failed(exit code 3: start raised RuntimeError: boom in start)"),
+    ("exit_plug", "failed(exit code 1)"),
+    ("ok_plug", "failed(killed by signal SIGKILL)")])
+def test_a_reset_link_is_an_end_of_stream_and_the_childs_exit_is_the_reason(plugdir, module, status):
+    sp, _ = _run(plugdir, module, socketpair=_reset_pair)
+    if module == "ok_plug":
+        assert sp.status == "running"
+        os.kill(sp.pid, 9)
+    assert wait_for(lambda: sp.status.startswith("failed"))
+    assert sp.status == status
+
+
+def test_a_stop_whose_link_is_reset_is_stopped_not_failed(plugdir):
+    sp, statuses = _run(plugdir, "ok_plug", socketpair=_reset_pair)
+    sp.stop()
+    sp._reader.join(10)
+    assert sp.status == "stopped" and not [s for s in statuses if s.startswith("failed")], statuses
 
 
 def test_degraded_arrives_as_a_ctl_frame(plugdir):

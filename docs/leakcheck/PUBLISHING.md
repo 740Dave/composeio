@@ -28,7 +28,8 @@ Where the gates run besides by hand:
   the real-vocabulary negative control. These run only on the self-hosted runner that holds the vocabulary, and
   always from main's copies of the tools, never the PR's (`docs/leakcheck/RUNNER.md`). They do not run when a PR is
   opened, so a PR's own checks being green says nothing about private terms. The branch rules require one check,
-  `merge-gate`, which is green on a merge group only when the leak check succeeded there.
+  `merge-gate`, which is green on a merge group only when the leak check succeeded there. It also needs the test jobs
+  `suite`, `render`, `python` and `plugins`, on the PR and on the merge group (the workflow's header says what each runs).
 
 Neither replaces running all five gates by hand before the push.
 

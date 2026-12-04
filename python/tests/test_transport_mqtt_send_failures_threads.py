@@ -10,6 +10,8 @@ import logging
 import threading
 import time
 
+import pytest
+
 import composeio.transport_mqtt as transport_module
 from composeio.transport_mqtt import MQTTTransport
 
@@ -277,10 +279,18 @@ def test_health_does_not_take_the_queue_lock():
 # The retry thread's start and stop, and the guards of the retry loop.
 # ---------------------------------------------------------------------------------------------------------------
 RETRY_THREAD = "mqtt-held-retry"
+_BEFORE: set = set()
+
+
+@pytest.fixture(autouse=True)
+def _snapshot_threads():
+    _BEFORE.clear()
+    _BEFORE.update(threading.enumerate())
 
 
 def _retry_threads():
-    return [t for t in threading.enumerate() if t.name == RETRY_THREAD and t.is_alive()]
+    """The live retry threads this test started (conftest reports one that another test leaked, at that test)."""
+    return [t for t in threading.enumerate() if t.name == RETRY_THREAD and t.is_alive() and t not in _BEFORE]
 
 
 def _patch_thread_start(monkeypatch, behaviour):

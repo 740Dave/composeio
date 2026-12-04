@@ -27,6 +27,12 @@ sessions (`gate`). The fault is injected where the real one was raised: the clie
 Parametrized over every way a paho network thread is started in this repository:
 the bare `paho_compat.new_paho_client` client (what the Intelligence launcher uses),
 `MQTTTransport` (the console's bus) and `bus_client` (the shared publish connection).
+TWO PAHO GENERATIONS. The above is paho 1.6.1. paho 2.x returns MQTT_ERR_CONN_LOST
+for EVERY `OSError` from a receive, calls `on_disconnect` and reconnects on its own, so
+the supervisor has nothing to catch; any other exception still escapes it. The tests ask
+the installed paho which of the two it does (`_escapes_paho`) and expect that one by
+name. What a user sees is the same on both: down, loud, back, nothing lost.
+
 A future way of starting a paho loop that does not go through `new_paho_client` is a
 fork of this invariant and must be added here.
 """
@@ -47,8 +53,9 @@ from pathlib import Path
 
 from composeio import bus_client as bc
 from composeio import paho_compat
-from composeio.paho_compat import (new_paho_client, network_loop_state,
-                                   start_network_loop, stop_network_loop)
+from composeio.paho_compat import (MQTT_ERR_CONN_LOST, new_paho_client,
+                                   network_loop_state, start_network_loop,
+                                   stop_network_loop)
 from composeio.transport_mqtt import MQTTTransport
 
 
@@ -81,10 +88,7 @@ class _FakeBroker:
     def down(self):
         """The broker goes away: listener closed (connects are REFUSED, so the
         client's socket is None between attempts) and live sessions dropped."""
-        try:
-            self._lsock.close()
-        except OSError:
-            pass
+        self.refuse()
         for c in list(self._conns):
             try:
                 c.shutdown(socket.SHUT_RDWR)
@@ -98,10 +102,11 @@ class _FakeBroker:
 
     def refuse(self):
         """New connections are REFUSED; live sessions stay open."""
-        try:
-            self._lsock.close()
+        try:            # on Linux a closed listener accepts one more while accept() waits on it
+            self._lsock.shutdown(socket.SHUT_RDWR)
         except OSError:
-            pass
+            pass        # macOS refuses this on a listener, and its close() is enough
+        self._lsock.close()
 
     def _read_packet(self, conn) -> bool:
         first = conn.recv(1)
@@ -167,15 +172,7 @@ class _FakeBroker:
 
     def close(self):
         self._stop = True
-        try:
-            self._lsock.close()
-        except OSError:
-            pass
-        for c in list(self._conns):
-            try:
-                c.close()
-            except OSError:
-                pass
+        self.down()
 
 
 def _arm(client, exc):
@@ -190,6 +187,27 @@ def _arm(client, exc):
         return real(bufsize)
 
     client._sock_recv = _sock_recv
+
+
+def _escapes_paho(exc) -> bool:
+    """Does the INSTALLED paho let `exc`, raised by a receive, out of its loop?
+
+    True: the supervisor catches a crash. False: paho reports a lost connection
+    and reconnects itself. Asked of paho's own `_packet_read`, not of its version."""
+    client = new_paho_client(mqtt=mqtt, client_id="ask", protocol=mqtt.MQTTv5)
+    _arm(client, exc)
+    try:
+        rc = client._packet_read()
+    except type(exc):
+        return True
+    assert rc == MQTT_ERR_CONN_LOST, rc
+    return False
+
+
+def _held(broker, prefix):
+    """What the broker received under `prefix`, in order, repeats included."""
+    return [int(t.rsplit("/", 1)[1]) for t, _ in list(broker.published)
+            if prefix in t]
 
 
 def _wait(pred, timeout=8.0):
@@ -262,7 +280,16 @@ def broker():
 def test_network_loop_survives_any_exception_loudly_and_health_reads_down(
         broker, starter, fault, caplog):
     caplog.set_level(logging.WARNING)
+    escapes = _escapes_paho(FAULTS[fault]())
+    assert escapes or isinstance(FAULTS[fault](), OSError)
     client, connected, stop = STARTERS[starter](broker.port)
+    owner, told = client.on_disconnect, []
+
+    def on_disconnect(c, userdata, rc, properties=None):
+        told.append(rc)
+        if owner is not None:
+            owner(c, userdata, rc, properties)
+    client.on_disconnect = on_disconnect
     try:
         assert _wait(connected), "never connected to the fake broker"
         assert broker.sessions == 1
@@ -279,32 +306,50 @@ def test_network_loop_survives_any_exception_loudly_and_health_reads_down(
             f"{starter}: the network loop died on {fault} and health still "
             f"reads connected=True")
 
-        # 2. The network thread is still running (or was restarted): the
-        #    client still has a live loop thread.
+        # 2. The supervisor caught exactly what paho let out: one crash, or
+        #    none when paho reports the lost connection itself.
         time.sleep(0.3)
         alive, crashes = network_loop_state(client)
-        assert crashes == 1, f"{starter}: the supervisor saw {crashes} crashes"
+        assert crashes == int(escapes), (
+            f"{starter}: the supervisor saw {crashes} crashes")
 
-        # 3. It was LOUD: one ERROR naming the exception type.
+        # 3. It was LOUD. The owner was told the connection was lost, and a
+        #    crash is one ERROR naming the exception type. A loss that paho
+        #    reports is the owner's one WARNING (a bare client has no owner
+        #    that logs).
+        assert told and told[0] == MQTT_ERR_CONN_LOST, told
         name = type(FAULTS[fault]()).__name__
-        assert any(r.levelno >= logging.ERROR and name in r.getMessage()
-                   for r in caplog.records), (
-            f"{starter}: no ERROR log names {name}; the crash was swallowed")
+        crash_lines = [r for r in caplog.records if r.levelno >= logging.ERROR
+                       and "CRASHED" in r.getMessage() and name in r.getMessage()]
+        assert len(crash_lines) == int(escapes), (
+            f"{starter}: {len(crash_lines)} ERROR lines name {name}")
+        if owner is not None:
+            lost = [r for r in caplog.records if r.levelno == logging.WARNING
+                    and "unexpected disconnect" in r.getMessage()]
+            assert len(lost) == 1, [r.getMessage() for r in caplog.records]
+        for i in range(3):
+            client.publish(f"outage/{i}", b"x", qos=1)
 
         # 4. When the broker is back, the SAME loop reconnects on its own.
         broker.gated = False
         assert _wait(connected, timeout=10), (
             f"{starter}: the broker came back but the client never reconnected")
         assert broker.sessions >= 2
-        assert network_loop_state(client) == (True, 1), (
+        assert network_loop_state(client) == (True, int(escapes)), (
             f"{starter}: the paho network loop is not running after {fault}")
+
+        # 5. Nothing published during the outage is lost, repeated or reordered.
+        assert _wait(lambda: len(_held(broker, "outage/")) >= 3)
+        time.sleep(0.1)
+        assert _held(broker, "outage/") == [0, 1, 2]
     finally:
         stop()
 
 
 def test_health_reads_down_when_the_loop_thread_is_gone(broker):
     """Belt and braces: if the loop thread ends by a path the supervisor does
-    NOT catch (a BaseException), health() must not keep reading connected."""
+    NOT catch (a BaseException), health() must not keep reading connected.
+    No on_disconnect runs then, so only the dead thread can say it."""
     t = MQTTTransport(broker="127.0.0.1", port=broker.port, client_id="loop-gone")
     t.start()
     try:
@@ -313,12 +358,10 @@ def test_health_reads_down_when_the_loop_thread_is_gone(broker):
         class _Killed(BaseException):
             pass
 
-        def _die(*a, **k):
-            raise _Killed()
-        t._client.loop_forever = _die          # instance attribute: next pass
-        _arm(t._client, TimeoutError(60, "Operation timed out"))
+        _arm(t._client, _Killed())             # no paho catches a BaseException
         broker.poke()
         assert _wait(lambda: network_loop_state(t._client)[0] is False)
+        assert t._connected is True, "something else marked the link down"
         assert _wait(lambda: t.health()["connected"] is False)
         assert t.is_connected is False
         assert t.health()["loop_alive"] is False
@@ -532,7 +575,8 @@ def test_restarting_a_client_installs_the_publish_wrapper_once(broker):
 
 def test_on_disconnect_runs_once_with_the_clients_userdata(broker):
     """The crash marks the link down with ONE on_disconnect call,
-    carrying the client's userdata, even when the callback raises TypeError."""
+    carrying the client's userdata, even when the callback raises TypeError.
+    The fault is one that every paho lets out of its loop."""
     from composeio.transport_mqtt import connect_with_backoff
     c = new_paho_client(mqtt=mqtt, client_id="ud", protocol=mqtt.MQTTv5,
                         userdata={"owner": "qa"})
@@ -546,7 +590,7 @@ def test_on_disconnect_runs_once_with_the_clients_userdata(broker):
                          min_delay=1, max_delay=1, clean_start=True)
     try:
         assert _wait(c.is_connected)
-        _arm(c, TimeoutError(60, "Operation timed out"))
+        _arm(c, FAULTS["RuntimeError"]())
         broker.poke()
         assert _wait(lambda: network_loop_state(c)[1] == 1)
         time.sleep(0.3)
@@ -555,30 +599,83 @@ def test_on_disconnect_runs_once_with_the_clients_userdata(broker):
         stop_network_loop(c, timeout=3)
 
 
+@pytest.mark.parametrize("fault", [TimeoutError(60, "Operation timed out"),
+                                   ConnectionResetError(54, "Connection reset by peer")],
+                         ids=lambda e: type(e).__name__)
+def test_a_second_on_disconnect_for_one_loss_changes_nothing_a_user_sees(broker, fault):
+    """paho reports a lost connection and the owner's callback raises: that
+    exception leaves paho's loop, so the supervisor marks the link down AGAIN.
+    paho 1.6.1 does this for a ConnectionError, 2.x for every OSError. Both
+    calls come before the reconnect; the link stays down until then, and what
+    was sent before, between and after them arrives once and in order."""
+    from composeio.transport import BusMessage, MessageType
+    t = MQTTTransport(broker="127.0.0.1", port=broker.port, client_id="twice")
+    t.RECONNECT_MIN_DELAY_S = t.RECONNECT_MAX_DELAY_S = 2
+    t.start()
+    calls, n = [], [0]
+
+    def send():
+        t.send(BusMessage(namespace=f"twice/{n[0]}", type=MessageType.EVENT,
+                          value=1, source="qa"))
+        n[0] += 1
+
+    def on_disconnect(client, userdata, rc, properties=None):
+        t._on_disconnect(client, userdata, rc, properties)
+        calls.append((rc, t.health()["connected"], broker.sessions))
+        send()
+        raise TypeError("a bug inside the callback")
+    try:
+        assert _wait(lambda: t.health()["connected"])
+        t._client.on_disconnect = on_disconnect
+        _arm(t._client, fault)
+        broker.poke()
+        assert _wait(lambda: network_loop_state(t._client)[1] == 1)
+        time.sleep(0.3)
+        expected = 1 if _escapes_paho(fault) else 2
+        assert calls == [(MQTT_ERR_CONN_LOST, False, 1)] * expected, calls
+        assert t.health()["connected"] is False
+        send()
+        assert t.health()["pending"] == n[0] == expected + 1
+        t._client.on_disconnect = t._on_disconnect
+        assert _wait(lambda: t.health()["connected"], timeout=10)
+        assert _wait(lambda: len(_held(broker, "twice/")) >= n[0])
+        time.sleep(0.1)
+        assert _held(broker, "twice/") == list(range(n[0]))
+        assert t.health()["pending"] == 0
+        assert network_loop_state(t._client) == (True, 1)
+    finally:
+        t.stop()
+
+
 def _errors(records, since):
     return [r for r in records[since:] if r.levelno >= logging.ERROR]
 
 
-def test_one_loud_line_per_outage(broker, caplog):
+@pytest.mark.parametrize("fault", ["RuntimeError", "TimeoutError-ETIMEDOUT"])
+def test_one_loud_line_per_outage(broker, caplog, fault):
     """An outage with a loop crash logs ONE ERROR (the
     crash); the transport's connect-failed for it is a WARNING. An outage
-    without a crash still logs its connect-failed at ERROR."""
+    without a crash still logs its connect-failed at ERROR. A RuntimeError is
+    a crash on every paho; a TimeoutError is one only where paho lets it out."""
     caplog.set_level(logging.WARNING)
+    escapes = _escapes_paho(FAULTS[fault]())
     t = MQTTTransport(broker="127.0.0.1", port=broker.port, client_id="loud")
     t.RECONNECT_MAX_DELAY_S = 1
     t.start()
     try:
         assert _wait(lambda: t.health()["connected"])
-        # outage 1: the loop crashes and the broker refuses the reconnects
+        # outage 1: the receive fails and the broker refuses the reconnects
         mark = len(caplog.records)
         broker.refuse()
-        _arm(t._client, TimeoutError(60, "Operation timed out"))
+        _arm(t._client, FAULTS[fault]())
         broker.poke()
         assert _wait(lambda: t.health()["connect_failures"] >= 2, timeout=10)
         errs = _errors(caplog.records, mark)
-        assert len(errs) == 1 and "CRASHED" in errs[0].getMessage(), \
+        loud, quiet = (("CRASHED", "failed") if escapes
+                       else ("failed", "unexpected disconnect"))
+        assert len(errs) == 1 and loud in errs[0].getMessage(), \
             [r.getMessage() for r in errs]
-        assert any(r.levelno == logging.WARNING and "failed" in r.getMessage()
+        assert any(r.levelno == logging.WARNING and quiet in r.getMessage()
                    for r in caplog.records[mark:])
         broker.down()
         broker.up()

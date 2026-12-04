@@ -2,12 +2,16 @@
 
 `violations(text)` judges a workflow TEXT: it reads the structure (triggers, conditions, needs, permissions, checkouts) and
 it RUNS the shell steps that decide, taken from the YAML, under `bash -e` (what Actions uses when a step sets no `shell:`):
-  - the gate's `decide` step, over every combination of event, job results and text answer;
+  - the gate's `decide` step, over the combinations of event, job results and text answer that are near an allowed one (GRID);
+  - every step of the hosted test jobs, with stand-ins for python, pip, sudo and others that record their calls: each job must
+    run exactly the commands listed here, and a step must be red when any one of them fails;
   - the leak check's `group` step (event, ref, PR number), over good and hostile refs;
   - its `base` step (the base must be the default branch's tip) and its `fetch` step (the group is exactly one merge of that
     PR), against real git repositories in the test's own folder that stand in for github.com.
-The real file must have no violation, and every planted fault must be caught by the rule it breaks. What GitHub itself does
-(event payloads, the queue's refs and merge commits, branch rules) is not proven here.
+Nothing else may change what a step does: jobs and steps may use only the keys, runners, permissions, shells, environments,
+action versions and checkout settings listed here. ONE MORE TEST JOB needs one entry in HOSTED. The other workflow files may
+not answer for the gate or reach the self-hosted runner (`other_file_violations`). The real file must have no violation, and every planted fault must be caught by the rule it
+breaks. What GitHub itself does (event payloads, the queue's refs and merge commits, branch rules) is not proven here.
 """
 import functools
 import importlib.util
@@ -46,11 +50,73 @@ STEP_ENV = {
                             "RUNNER_PRECONDITIONS": "${{ vars.RUNNER_PRECONDITIONS }}"},
     ("merge-gate", "text"): {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "NUMBER": "${{ needs.leakcheck.outputs.number }}",
                              "REPO": REPOSITORY, "SCANNED": "${{ needs.leakcheck.outputs.pr_text_sha256 }}"},
-    ("merge-gate", "decide"): {"EVENT": "${{ github.event_name }}", "SUITE": "${{ needs.suite.result }}",
-                               "RENDER": "${{ needs.render.result }}", "LEAK": "${{ needs.leakcheck.result }}",
-                               "TEXT_SAME": "${{ steps.text.outputs.same }}"},
 }
 SCAN = 'python3 -I tools/queue_leakcheck.py --head "$HEAD_SHA" --pr "$NUMBER" --repo "$REPO" --output "$GITHUB_OUTPUT"'
+
+
+# What may change how a step runs, as the workflow has it today.
+ADVISORY = "render-x86-advisory"
+WORKFLOW_KEYS = {"name", "on", True, "permissions", "concurrency", "jobs"}
+JOB_KEYS = {"name", "if", "needs", "runs-on", "timeout-minutes", "permissions", "env", "outputs", "steps"}
+STEP_KEYS = {"id", "name", "if", "uses", "with", "env", "run", "shell", "working-directory"}
+CONCURRENCY = {"group": "merge-queue-${{ github.event.pull_request.number || github.ref }}",
+               "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+CHECKOUT = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+UPLOAD = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
+SHELLS = {None: ["-e"], "bash": ["--noprofile", "--norc", "-eo", "pipefail"]}  # a step's `shell:` -> bash's arguments on Actions
+
+
+# ---- the test jobs: ONE list. The gate's fields, its allowed results and every rule below are made from it.
+
+QUIET_PIP = {"COMPOSEIO_OVERLAY_ENV": "none", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+NO_BYTECODE = {**QUIET_PIP, "PYTHONDONTWRITEBYTECODE": "1"}
+HEADLESS = {**QUIET_PIP, "SDL_VIDEODRIVER": "dummy"}
+APT = "sudo apt-get install -y --no-install-recommends"
+SKIA = "144.0.post2"
+RENDER_INSTALL = [
+    "python3 -m venv RT/venv", "pip install --quiet ./python/composebus",
+    f"pip install --quiet -e ./python[render,mqtt,terminal,ws,uart,mcp,dev] skia-python=={SKIA} pillow pysdl2-dll",
+    "pip install --quiet factlattice @ git+https://github.com/BurnettZone/factlattice@19fd34c50f380a914894ccd2dfa4eef4d533fcf4",
+    "python -c import factlattice, factlattice_engine.tools, factlattice_engine.lint, composeio.decision_ops.core; print('factlattice import ok')",
+    "python -c import skia, platform; print('skia-python', skia.__version__, platform.system(), platform.machine())"]
+GOLDEN = [f"# platform key: linux-aarch64-skia-python-{SKIA}", f"pattern_translucent_xform ok golden=platform/linux-aarch64-skia-python-{SKIA}"]
+
+
+def suite(job, tests):
+    return f"python: python -m pytest -q -rfEs -p no:cacheprovider {tests} -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true --junitxml=RT/{job}-out/{job}-junit.xml"
+
+
+def some_passed(job):
+    return {f"{job}-out/{job}-suite.txt": ("12 passed, 3 skipped in 400.10s (0:06:40)",
+                                           ["15 skipped in 3.00s", "3 xfailed in 1.00s", "SKIPPED [1] t.py:1: 5 passed in 1.00s\n15 skipped in 3.00s", ""])}
+
+
+# "commands": every command the job gives to a stand-in, in order ("folder: command" when the folder is not the checkout's).
+# "logs": a file that a step reads -> (a good text, the texts that must turn the job red).
+HOSTED = {
+    "suite": {"runs-on": "ubuntu-latest", "env": None, "logs": {}, "commands": [
+        "python3 -I tests/leakcheck/negative_control.py --synthetic",
+        "python3 -m venv RT/venv", "pip install --quiet ./python/composebus pytest",
+        "python/composebus: python -m pytest -q -p no:cacheprovider tests"]},
+    "render": {"runs-on": "ubuntu-24.04-arm", "env": HEADLESS,
+               "logs": {"render-out/conformance-verify.txt": ("\n".join(GOLDEN), GOLDEN)},  # each line without the other is red
+               "commands": [
+        "sudo apt-get update", f"{APT} libegl1 libgl1 libexpat1 zlib1g", *RENDER_INSTALL, "python -c import skia; print(skia.__version__)",
+        "python: python -m pytest -q -p no:cacheprovider tests/render --basetemp=RT/render-out/pytest --junitxml=RT/render-out/render-junit.xml",
+        "python: python -m composeio.render.conformance --verify --out-dir RT/render-out/conformance"]},
+    "python": {"runs-on": "ubuntu-24.04-arm", "env": HEADLESS, "logs": some_passed("python"), "commands": [
+        "sudo apt-get update", f"{APT} lsof libegl1 libgl1 libexpat1 zlib1g mosquitto", "sudo systemctl disable --now mosquitto",
+        *RENDER_INSTALL, suite("python", "tests --ignore=tests/render")]},
+    "plugins": {"runs-on": "ubuntu-24.04", "env": NO_BYTECODE, "logs": some_passed("plugins"), "commands": [
+        "sudo apt-get update", f"{APT} lsof", "node --version", "python3 -m venv RT/venv", "pip install --quiet ./python/composebus",
+        "pip install --quiet -e ./python[dev] -r python/compose_plugins/tests/requirements.txt psutil",
+        suite("plugins", "compose_plugins/tests")]},
+}
+RUNS_ON = {**{k: j["runs-on"] for k, j in HOSTED.items()}, ADVISORY: "ubuntu-latest", "leakcheck": RUNNER, "merge-gate": "ubuntu-latest"}
+JOB_ENV = {**{k: j["env"] for k, j in HOSTED.items()}, ADVISORY: HEADLESS}
+NO_HISTORY = {"merge-gate", "plugins"}  # these check out one commit; the others take the whole history
+STEP_ENV["merge-gate", "decide"] = {"EVENT": "${{ github.event_name }}", **{k.upper(): f"${{{{ needs.{k}.result }}}}" for k in HOSTED},
+                                    "LEAK": "${{ needs.leakcheck.result }}", "TEXT_SAME": "${{ steps.text.outputs.same }}"}
 
 
 def needs(job):
@@ -83,24 +149,102 @@ def bash_e(script, cwd, env):
 EVENTS = ["pull_request", "merge_group", "pull_request_target", "push", "workflow_dispatch", ""]
 RESULTS = ["success", "failure", "cancelled", "skipped", ""]
 TEXTS = ["true", "false", "unreadable", "not-scanned", ""]
-COMBINATIONS = list(itertools.product(EVENTS, RESULTS, RESULTS, RESULTS, TEXTS))
-ALLOWED = ({("pull_request", "success", "success", "skipped", t) for t in TEXTS}
-           | {("merge_group", "success", "success", "success", "true")})
+JOBS = len(HOSTED)
+FIELDS = [EVENTS, *[RESULTS] * (JOBS + 1), TEXTS]  # event; the test jobs and leakcheck; text
+ALLOWED = ({("pull_request", *["success"] * JOBS, "skipped", t) for t in TEXTS} | {("merge_group", *["success"] * (JOBS + 1), "true")})
+
+
+def others(start, at):
+    """Every combination that has the values of ``start`` outside the two places ``at``."""
+    return itertools.product(*(FIELDS[k] if k in at else [start[k]] for k in range(len(FIELDS))))
+
+
+# What differs from an allowed combination in at most two places, and, on both events, every one or two results that are not
+# `success` with all the others `success`.
+STARTS = [*ALLOWED, *((e, *["success"] * (JOBS + 1), "true") for e in ("pull_request", "merge_group"))]
+GRID = tuple(sorted({c for a in STARTS for at in itertools.combinations(range(len(FIELDS)), 2) for c in others(a, at)}))
 
 
 @functools.lru_cache(maxsize=None)
 def passing(decide):
-    """-> the set of combinations for which the `decide` step exits 0. Each runs in its own `set -e` subshell of one bash."""
-    driver = ("while IFS='|' read -r EVENT SUITE RENDER LEAK TEXT_SAME; do\n"
+    """-> the set of combinations of GRID for which the `decide` step exits 0. Each runs in its own `set -e` subshell of one bash."""
+    driver = (f"while IFS='|' read -r EVENT {' '.join(HOSTED).upper()} LEAK TEXT_SAME; do\n"
               '  ( set -e; . "$STEP" ) >/dev/null 2>&1\n  echo $?\ndone\n')
     with tempfile.TemporaryDirectory() as d:
         f = pathlib.Path(d, "decide.sh")
         f.write_text(decide, encoding="utf-8")
-        r = subprocess.run([BASH, "-c", driver], input="".join("|".join(c) + "\n" for c in COMBINATIONS), cwd=d,
+        r = subprocess.run([BASH, "-c", driver], input="".join("|".join(c) + "\n" for c in GRID), cwd=d,
                            env=clean_env(d, STEP=str(f)), capture_output=True, text=True, timeout=300)
     codes = r.stdout.split()
-    assert len(codes) == len(COMBINATIONS), r.stderr
-    return frozenset(c for c, rc in zip(COMBINATIONS, codes) if rc == "0")
+    assert len(codes) == len(GRID), r.stderr
+    return frozenset(c for c, rc in zip(GRID, codes) if rc == "0")
+
+
+# ---- the hosted test jobs -----------------------------------------------------------------------------------------------
+
+# A stand-in records "folder|PYTEST_ADDOPTS|name arguments", and call number $FAIL exits $CODE.
+STUB = ('#!/bin/bash\necho "$PWD|$PYTEST_ADDOPTS|${0##*/} $*" >> "$CALLS"\n'
+        'if [ "$(wc -l < "$CALLS" | tr -d " ")" = "$FAIL" ]; then exit "$CODE"; fi\n')
+STAND_INS = ["bin/python3", "bin/sudo", "bin/node", "bin/git", "bin/rm", "rt/venv/bin/python", "rt/venv/bin/pip"]
+TESTS_FAILED, NONE_COLLECTED = 1, 5  # pytest's exit codes
+
+
+@functools.lru_cache(maxsize=None)
+def run_hosted(script, shell, folder, logs, fail=0, code=0):
+    """-> (exit, (command, ...), what it wrote for later steps) of one hosted step; ``logs``: ((file, text), ...) it may read."""
+    with tempfile.TemporaryDirectory() as d:
+        root = pathlib.Path(d).resolve()
+        for x in STAND_INS:
+            (root / x).parent.mkdir(parents=True, exist_ok=True)
+            (root / x).write_text(STUB)
+            (root / x).chmod(0o755)
+        for x, text in logs:
+            (root / "rt" / x).parent.mkdir(exist_ok=True)
+            (root / "rt" / x).write_text(text + "\n")
+        for x in ("step.sh", "calls", "later"):
+            (root / x).write_text(script if x == "step.sh" else "")
+        (root / "repo/python/composebus").mkdir(parents=True)
+        env = clean_env(root, RUNNER_TEMP=str(root / "rt"), CALLS=str(root / "calls"), FAIL=str(fail), CODE=str(code),
+                        GITHUB_ENV=str(root / "later"), GITHUB_PATH=str(root / "later"))
+        env["PATH"] = f"{root / 'bin'}{os.pathsep}{env['PATH']}"
+        r = subprocess.run([BASH, *SHELLS[shell], str(root / "step.sh")], cwd=root / "repo" / folder, env=env, capture_output=True, text=True, timeout=60)
+        calls = []
+        for ln in (root / "calls").read_text().splitlines():
+            cwd, options, cmd = ln.replace(str(root / "rt"), "RT").split("|", 2)
+            where = os.path.relpath(cwd, root / "repo")
+            calls.append(("" if where == "." else f"{where}: ") + (f"PYTEST_ADDOPTS={options} " if options else "") + cmd)
+        return r.returncode, tuple(calls), (root / "later").read_text()
+
+
+def hosted_job_faults(name, job):
+    out, ran, logs, red = [], [], HOSTED[name]["logs"], set()
+    good = {f: text for f, (text, _) in logs.items()}
+    for s in job["steps"]:
+        what = f"job {name}, step {s.get('name')!r}"
+        if "run" not in s:
+            continue
+        if s.get("if") not in (None, "${{ !cancelled() }}"):
+            out.append(f"{what}: it runs only if {s['if']!r}")
+        if "| tee" in s["run"] and not s["run"].rstrip().endswith('exit "${PIPESTATUS[0]}"'):
+            out.append(f"{what}: a piped command's own exit code is not the step's")
+        if s.get("shell") not in SHELLS:
+            continue  # reported with the other keys
+        args = (s["run"], s.get("shell"), s.get("working-directory", "."))
+        rc, calls, later = run_hosted(*args, tuple(good.items()))
+        ran += calls
+        if rc != 0:
+            out.append(f"{what}: exit {rc} when every command succeeds")
+        if later:
+            out.append(f"{what}: it changes the environment of later steps: {later.strip()}")
+        out += [f"{what}: green although this failed (exit {code}): {cmd}" for i, cmd in enumerate(calls, 1) for code in (TESTS_FAILED, NONE_COLLECTED)
+                if run_hosted(*args, tuple(good.items()), i, code)[0] == 0]
+        red |= {(f, bad) for f, (_, bads) in logs.items() if f in s["run"] for bad in bads if run_hosted(*args, tuple({**good, f: bad}.items()))[0] != 0}
+    out += [f"job {name}: green when {f} says {bad!r}" for f, (_, bads) in logs.items() for bad in bads if (f, bad) not in red]
+    want = HOSTED[name]["commands"]
+    if ran != want:
+        new, gone = [c for c in ran if c not in want], [c for c in want if c not in ran]
+        out.append(f"job {name} runs {new}, not {gone}" if new or gone else f"job {name} runs its commands in another order or number")
+    return out
 
 
 # ---- the leak check's refs ----------------------------------------------------------------------------------------------
@@ -192,7 +336,7 @@ def base_step_faults(script, origin):
         rc, _, log = bash_e(script, origin["root"], github_env(origin, BASE_SHA=sha, DEFAULT="main"))
         if (rc == 0) is not want:
             out.append(f"base step: {name} gave exit {rc} ({log.strip()})")
-    rc, _, _ = bash_e(script, origin["root"], {**github_env(origin, BASE_SHA="", DEFAULT="main"), "REPO": "owner/unreachable"})
+    rc, _, _ = bash_e(script, origin["root"], {**github_env(origin, BASE_SHA=origin["main"], DEFAULT="main"), "REPO": "owner/unreachable"})
     if rc == 0:
         out.append("base step: passed with no answer from the server")
     return out
@@ -226,10 +370,6 @@ def advisory_violations(wf):
     if adv != ["render-x86-advisory"]:
         return [f"expected exactly one advisory job render-x86-advisory, found {adv}"]
     out = [f"job {k} needs the advisory job" for k, j in jobs.items() if "render-x86-advisory" in needs(j)]
-    if "strategy" in jobs["render"]:
-        out.append("the gating render job has a matrix")
-    if jobs["render"]["runs-on"] != "ubuntu-24.04-arm":
-        out.append("the gating render job is not the ARM runner")
     a = jobs["render-x86-advisory"]
     if a.get("if") != ON_PR:
         out.append("the advisory job does not run on pull_request only")
@@ -243,6 +383,61 @@ def advisory_violations(wf):
     return out
 
 
+def shape_violations(wf):
+    """Anything that could change what a step does without changing the step: a key, shell, environment, action or checkout."""
+    out = []
+
+    def rule(ok, msg):
+        if not ok:
+            out.append(msg)
+    rule(set(wf) <= WORKFLOW_KEYS, f"the workflow sets {sorted(map(str, set(wf) - WORKFLOW_KEYS))}")
+    rule(wf.get("concurrency") == CONCURRENCY, f"concurrency is {wf.get('concurrency')}")
+    for k, j in wf["jobs"].items():
+        extra = set(j) - JOB_KEYS - ({"continue-on-error"} if k == ADVISORY else set())
+        rule(not extra, f"job {k} sets {sorted(extra)}")
+        rule(j.get("name") == ("render (x86_64, advisory)" if k == ADVISORY else k), f"job {k} is named {j.get('name')!r}")
+        rule(j.get("runs-on") == RUNS_ON.get(k), f"job {k} runs on {j.get('runs-on')}")
+        perms = {"contents": "read", **({"pull-requests": "read"} if k == "merge-gate" else {})}
+        rule(j.get("permissions") == perms, f"job {k} permissions are {j.get('permissions')}")
+        rule(j.get("env") == JOB_ENV.get(k), f"job {k} env is {j.get('env')}")
+        rule(isinstance(j.get("timeout-minutes"), int), f"job {k} has no timeout-minutes")
+        for s in j["steps"]:
+            what = f"job {k}, step {s.get('name') or s.get('uses')!r}"
+            rule(set(s) <= STEP_KEYS, f"{what} sets {sorted(set(s) - STEP_KEYS)}")
+            rule(s.get("shell") in SHELLS, f"{what} has the shell {s.get('shell')!r}")
+            rule("env" not in s or (k, s.get("id")) in STEP_ENV or k == ADVISORY, f"{what} has an env")
+            rule(s.get("uses") in (None, CHECKOUT, UPLOAD), f"{what} uses an action or version that is not listed here")
+            if s.get("uses") == CHECKOUT:
+                options = {x: v for x, v in s["with"].items() if x != "ref"}
+                want = {"persist-credentials": False, **({} if k in NO_HISTORY else {"fetch-depth": 0})}
+                rule(options == want, f"{what} checks out with {options}")
+    return out
+
+
+def other_file_violations(name, text):
+    """A workflow file that is not merge-queue.yml: it may not report as `merge-gate`, reach the self-hosted runner, or run with
+    the base's token on a fork's pull request. Runners and names must be written out: an expression could hide one of these."""
+    wf = yaml.safe_load(text)
+    on, out = wf.get("on", wf.get(True)), []
+    if "pull_request_target" in ([on] if isinstance(on, str) else list(on)):
+        out.append(f"{name} starts on pull_request_target")
+    for k, j in wf["jobs"].items():
+        title = str(j.get("name", k))
+        if "merge-gate" in (k, title.strip()) or "${{" in title:
+            out.append(f"{name}: job {k} is named {title!r}")
+        if j.get("runs-on") not in ("ubuntu-latest", "ubuntu-24.04", "ubuntu-24.04-arm"):
+            out.append(f"{name}: job {k} runs on {j.get('runs-on')}")
+    return out
+
+
+def once(origin, faults, script):
+    """``faults(script, origin)``, run once for each different script."""
+    key = (faults.__name__, script)
+    if key not in origin:
+        origin[key] = faults(script, origin)
+    return origin[key]
+
+
 def violations(text, origin):
     wf = yaml.safe_load(text)
     jobs, out = wf["jobs"], []
@@ -250,29 +445,22 @@ def violations(text, origin):
     def rule(ok, msg):
         if not ok:
             out.append(msg)
+    out += shape_violations(wf)
     on = wf.get("on", wf.get(True))  # YAML 1.1 reads the key `on` as true
     rule(on == {"pull_request": None, "merge_group": {"types": ["checks_requested"]}}, f"triggers are {on}")
     rule(wf.get("permissions") == {}, "the top-level permissions are not empty")
-    rule(sorted(jobs) == ["leakcheck", "merge-gate", "render", "render-x86-advisory", "suite"], f"jobs are {sorted(jobs)}")
+    rule(sorted(jobs) == sorted([*HOSTED, ADVISORY, "leakcheck", "merge-gate"]), f"jobs are {sorted(jobs)}")
     for k, j in jobs.items():
-        perms = j.get("permissions")
-        rule(isinstance(perms, dict) and set(perms.values()) <= {"read"}, f"job {k} permissions are {perms}")
-        rule((j["runs-on"] == RUNNER) if k == "leakcheck" else (isinstance(j["runs-on"], str) and j["runs-on"].startswith("ubuntu-")),
-             f"job {k} runs on {j['runs-on']}")
-        rule(k == "render-x86-advisory" or not (j.get("continue-on-error") or any(s.get("continue-on-error") for s in j["steps"])),
-             f"job {k} has continue-on-error: its failure would read as success")
         for s in j["steps"]:
             rule("${{" not in str(s.get("run", "")), f"job {k}: an expression inside a shell line: {s.get('name')}")
-            rule("uses" not in s or re.fullmatch(r"actions/(checkout|upload-artifact)@[0-9a-f]{40}", s["uses"]), f"job {k}: not pinned: {s.get('uses')}")
-            rule(not str(s.get("uses", "")).startswith("actions/checkout") or s["with"].get("persist-credentials") is False,
-                 f"job {k}: the checkout keeps its token")
         checkouts = [s["with"].get("ref") for s in j["steps"] if str(s.get("uses", "")).startswith("actions/checkout")]
         want = BASE if k in ("leakcheck", "merge-gate") else EVENT_HEAD
         rule(checkouts == [want], f"job {k} checks out {checkouts}, not {want}")
     secrets = re.findall(r"secrets\s*[.\[]\s*['\"]?(\w*)", text)
     rule(secrets == ["GITHUB_TOKEN"] and "github.token" not in text, f"secrets read: {secrets}")
-    for k in ("suite", "render"):
+    for k in HOSTED:
         rule("if" not in jobs[k] and not needs(jobs[k]), f"job {k} does not run on both events")
+        out += hosted_job_faults(k, jobs[k])
     out += advisory_violations(wf)
 
     leak, gate = jobs["leakcheck"], jobs["merge-gate"]
@@ -283,7 +471,7 @@ def violations(text, origin):
     rule(not any("if" in s or "shell" in s for s in leak["steps"]), "a leakcheck step is conditional or sets a shell")
     rule(step(leak, "scan").get("run") == SCAN, "leakcheck's scan is not main's queue_leakcheck.py over the group's head")
     rule(gate.get("name") == "merge-gate" and str(gate.get("if")) == "always()", f"merge-gate: name {gate.get('name')!r}, if {gate.get('if')!r}")
-    rule(sorted(needs(gate)) == ["leakcheck", "render", "suite"], f"merge-gate needs {needs(gate)}")
+    rule(sorted(needs(gate)) == sorted([*HOSTED, "leakcheck"]), f"merge-gate needs {needs(gate)}")
     rule([(s.get("id"), s.get("if")) for s in gate["steps"]] == [(None, ON_GROUP), ("text", ON_GROUP), ("decide", None)],
          "merge-gate's steps or their conditions changed")
     for (job, sid), env in STEP_ENV.items():
@@ -294,8 +482,8 @@ def violations(text, origin):
     rule(got == ALLOWED, f"merge-gate's decision: {len(got - ALLOWED)} combination(s) wrongly green, e.g. {sorted(got - ALLOWED)[:2]}; "
                          f"{len(ALLOWED - got)} wrongly red")
     out += group_step_faults(step(leak, "group").get("run", "exit 1"))
-    out += base_step_faults(step(leak, "base").get("run", "exit 1"), origin)
-    out += fetch_step_faults(step(leak, "fetch").get("run", "exit 1"), origin)
+    out += once(origin, base_step_faults, step(leak, "base").get("run", "exit 1"))
+    out += once(origin, fetch_step_faults, step(leak, "fetch").get("run", "exit 1"))
     return out
 
 
@@ -303,23 +491,58 @@ def test_the_workflow_has_no_violation(origin):
     assert violations(WORKFLOW.read_text(encoding="utf-8"), origin) == []
 
 
-def test_the_gate_passes_only_the_allowed_combinations():
-    got = passing(step(yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["merge-gate"], "decide")["run"])
-    assert len(COMBINATIONS) == 6 * 5 * 5 * 5 * 5
-    assert got == ALLOWED and len(got) == 6
+def test_the_other_workflow_files_have_no_violation():
+    files = [f for f in WORKFLOW.parent.iterdir() if f.suffix in (".yml", ".yaml") and f != WORKFLOW]
+    assert [v for f in files for v in other_file_violations(f.name, f.read_text(encoding="utf-8"))] == []
+
+
+OTHER = "name: z\non: pull_request\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: 'true'\n"
+
+
+@pytest.mark.parametrize("old,new,must_say", [
+    ("  x:\n", "  merge-gate:\n", "is named 'merge-gate'"),
+    ("  x:\n", "  x:\n    name: merge-gate\n", "is named 'merge-gate'"),
+    ("  x:\n", "  x:\n    name: ${{ matrix.n }}\n", "is named '${{ matrix.n }}'"),
+    ("ubuntu-latest", "[self-hosted, macOS, composeio-private-vocab]", "runs on ['self-hosted'"),
+    ("ubuntu-latest", "composeio-private-vocab", "runs on composeio-private-vocab"),
+    ("ubuntu-latest", "{group: default}", "runs on {'group'"),
+    ("ubuntu-latest", "${{ matrix.n }}", "runs on ${{"),
+    ("on: pull_request\n", "on: pull_request_target\n", "pull_request_target"),
+    ("on: pull_request\n", "on: [push, pull_request_target]\n", "pull_request_target"),
+    ("on: pull_request\n", "on:\n  pull_request_target:\n    types: [opened]\n", "pull_request_target"),
+])
+def test_NEG_a_fault_in_another_workflow_file_is_caught(old, new, must_say):
+    assert other_file_violations("z.yml", OTHER) == []
+    found = other_file_violations("z.yml", plant(OTHER, old, new))
+    assert len(found) == 1 and must_say in found[0], found
+
+
+def test_the_grid_has_every_one_or_two_results_that_are_not_success():
+    for event in ("pull_request", "merge_group"):
+        results = [r for r in itertools.product(RESULTS, repeat=JOBS + 1) if 1 <= len(r) - r.count("success") <= 2]
+        assert len(results) == 4 * (JOBS + 1) + 16 * (JOBS + 1) * JOBS // 2
+        assert {(event, *r, "true") for r in results} <= set(GRID)
 
 
 # (name, text to replace, replacement, what the caught violation must say)
 FAULTS = [
     ("skipped leakcheck accepted on merge_group", '[ "$LEAK" = success ] && [ "$TEXT_SAME" = true ]', '[ "$LEAK" != failure ] && [ "$TEXT_SAME" = true ]', "wrongly green"),
     ("changed PR text accepted", '[ "$LEAK" = success ] && [ "$TEXT_SAME" = true ]', '[ "$LEAK" = success ]', "wrongly green"),
-    ("render not read on merge_group", '[ "$RENDER" = success ] && [ "$LEAK" = success ]', '[ "$LEAK" = success ]', "wrongly green"),
+    ("suite not read", '[ "$SUITE" = success ] && [ "$RENDER"', '[ "$RENDER"', "wrongly green"),
+    ("render not read", '[ "$RENDER" = success ] && ', "", "wrongly green"),
+    ("python not read", '[ "$PYTHON" = success ] && ', "", "wrongly green"),
+    ("plugins not read", ' && [ "$PLUGINS" = success ]', "", "wrongly green"),
+    ("a skipped plugins accepted", '[ "$PLUGINS" = success ]', '[ "$PLUGINS" != failure ]', "wrongly green"),
+    ("the test jobs not read on merge_group", '[ "$tests" = GREEN ] && [ "$LEAK" = success ]', '[ "$LEAK" = success ]', "wrongly green"),
     ("any event judged as pull_request", "            pull_request)\n", "            *)\n", "wrongly green"),
     ("the verdict is printed, not returned", '          test "$verdict" = GREEN\n', "", "wrongly green"),
-    ("leakcheck dropped from needs", "needs: [suite, render, leakcheck]", "needs: [suite, render]", "merge-gate needs"),
-    ("the advisory job in needs", "needs: [suite, render, leakcheck]", "needs: [suite, render, leakcheck, render-x86-advisory]", "needs the advisory job"),
+    ("leakcheck dropped from needs", ", leakcheck]", "]", "merge-gate needs"),
+    ("the advisory job in needs", ", leakcheck]", ", leakcheck, render-x86-advisory]", "needs the advisory job"),
+    ("python dropped from needs", "needs: [suite, render, python", "needs: [suite, render", "merge-gate needs"),
+    ("plugins dropped from needs", "needs: [suite, render, python, plugins", "needs: [suite, render, python", "merge-gate needs"),
     ("the gate can be skipped (GitHub reads that as passed)", "if: always()", "if: success()", "merge-gate: name"),
     ("the gate reads the wrong job", "LEAK: ${{ needs.leakcheck.result }}", "LEAK: ${{ needs.suite.result }}", "merge-gate/decide env"),
+    ("the gate reads suite for plugins", "PLUGINS: ${{ needs.plugins.result }}", "PLUGINS: ${{ needs.suite.result }}", "merge-gate/decide env"),
     ("leakcheck's failure reads as success", "    name: leakcheck\n", "    name: leakcheck\n    continue-on-error: true\n", "continue-on-error"),
     ("leakcheck runs on pull_request too", f"    name: leakcheck\n    if: {ON_GROUP}\n", "    name: leakcheck\n", "not on merge_group only"),
     ("the event check removed", '          if [ "$EVENT" != merge_group ]; then refuse "the event is not merge_group"; fi\n', "", "accepted event 'push'"),
@@ -329,12 +552,15 @@ FAULTS = [
     ("leakcheck checks out the head in place of the base", f"          ref: {BASE}\n          persist-credentials: false\n          fetch-depth: 0\n",
      f"          ref: {HEAD}\n          persist-credentials: false\n          fetch-depth: 0\n", "job leakcheck checks out"),
     ("the base need not be main's tip", 'if [ "$tip" != "$BASE_SHA" ]; then', 'if [ -z "$tip" ]; then', "another queued group's head"),
+    ("no answer from the server accepted", 'if [ "$tip" != "$BASE_SHA" ]; then', 'if [ -n "$tip" ] && [ "$tip" != "$BASE_SHA" ]; then', "no answer from the server"),
+    ("the workflow's default shell never runs a step", "permissions: {}\n", "permissions: {}\ndefaults:\n  run:\n    shell: 'true {0}'\n", "the workflow sets ['defaults']"),
+    ("another vocabulary through the workflow's env", "permissions: {}\n", "permissions: {}\nenv:\n  COMPOSEIO_LEAKCHECK_PRIVATE: /tmp/x\n", "the workflow sets ['env']"),
+    ("merge group runs cancel each other", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: true", "concurrency is"),
+    ("one concurrency group for everything", "group: merge-queue-${{ github.event.pull_request.number || github.ref }}", "group: merge-queue", "concurrency is"),
     ("the group may hold two PRs", 'if [ "$(git rev-list --parents -n 1 "$HEAD_SHA")" != "$HEAD_SHA $BASE_SHA $(git rev-parse refs/leakcheck/pr)" ]; then',
      "if false; then", "not one merge of PR 7 onto main: two"),
     ("the fetched head is not the event's", 'if [ "$(git rev-parse refs/leakcheck/group)" != "$HEAD_SHA" ]; then', "if false; then", "accepted a head that is not"),
     ("suite on the self-hosted runner", "    name: suite\n    runs-on: ubuntu-latest\n", "    name: suite\n    runs-on: [self-hosted, macOS, composeio-private-vocab]\n", "job suite runs on"),
-    ("suite tests another commit than the event's", f"  suite:\n    name: suite\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with:\n          ref: {EVENT_HEAD}\n",
-     f"  suite:\n    name: suite\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with:\n          ref: {BASE}\n", "job suite checks out"),
     ("pull_request_target comes back", "on:\n  pull_request:\n", "on:\n  pull_request_target:\n  pull_request:\n", "triggers are"),
     ("workflow_dispatch comes back", "on:\n  pull_request:\n", "on:\n  workflow_dispatch:\n  pull_request:\n", "triggers are"),
     ("a write permission", "      pull-requests: read\n", "      pull-requests: read\n      statuses: write\n", "permissions are"),
@@ -343,11 +569,68 @@ FAULTS = [
 ]
 
 
+CHECKOUT_OPTIONS = "          persist-credentials: false\n          fetch-depth: 0\n"
+PIPE_EXIT = '; exit "${PIPESTATUS[0]}"\n'
+# (job, name, text to replace in that job, replacement, what the caught violation must say)
+JOB_FAULTS = [
+    ("merge-gate", "the job's default shell never runs a step", "    timeout-minutes: 5\n", "    timeout-minutes: 5\n    defaults:\n      run:\n        shell: 'true {0}'\n", "job merge-gate sets ['defaults']"),
+    ("merge-gate", "the deciding step's shell never runs it", "      - id: decide\n", "      - id: decide\n        shell: 'true {0}'\n", "has the shell 'true {0}'"),
+    ("merge-gate", "a matrix changes the check's name", "    timeout-minutes: 5\n", "    timeout-minutes: 5\n    strategy:\n      matrix:\n        x: [1]\n", "job merge-gate sets ['strategy']"),
+    (ADVISORY, "a second job named merge-gate", "    name: render (x86_64, advisory)\n", "    name: merge-gate\n", "job render-x86-advisory is named 'merge-gate'"),
+    ("leakcheck", "another vocabulary through the job's env", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    env:\n      COMPOSEIO_LEAKCHECK_PRIVATE: /tmp/x\n", "job leakcheck env is"),
+    ("leakcheck", "the checkout is another repository", CHECKOUT_OPTIONS, CHECKOUT_OPTIONS + "          repository: someone/else\n", "checks out with"),
+    ("leakcheck", "the checkout takes submodules", CHECKOUT_OPTIONS, CHECKOUT_OPTIONS + "          submodules: recursive\n", "checks out with"),
+    ("leakcheck", "the checkout action at an unknown commit", CHECKOUT, "actions/checkout@" + "0" * 40, "not listed here"),
+    ("suite", "it tests another commit than the event's", f"          ref: {EVENT_HEAD}\n", f"          ref: {BASE}\n", "job suite checks out"),
+    ("suite", "a failing pytest is swallowed", "-p no:cacheprovider tests\n", "-p no:cacheprovider tests || true\n", "green although this failed"),
+    ("suite", "the composebus tests are not run", ' && "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests\n', "\n", "job suite runs"),
+    ("suite", "the negative control is not run", "python3 -I tests/leakcheck/negative_control.py --synthetic", "echo skipped", "job suite runs"),
+    ("suite", "a container runs the steps", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    container: someone/image\n", "job suite sets ['container']"),
+    ("render", "the suite's exit code is dropped", 'render-suite.txt"' + PIPE_EXIT, 'render-suite.txt"\n', "own exit code is not the step's"),
+    ("render", "the suite's exit code is dropped, without pipefail", 'render-suite.txt"' + PIPE_EXIT + "        shell: bash\n", 'render-suite.txt"\n', "green although this failed"),
+    ("render", "the conformance check never runs", "shows both results.\n        if: ${{ !cancelled() }}\n", "shows both results.\n        if: ${{ failure() }}\n", "it runs only if"),
+    ("render", "another platform's golden accepted", '|| { echo "render: the ratified platform golden was not the one compared"; exit 1; }', "|| true", "green when render-out/conformance-verify.txt says '# platform key"),
+    ("python", "its exit code is dropped, without pipefail", PIPE_EXIT + "        shell: bash\n", "\n", "green although this failed"),
+    ("python", "the folder left out is too large", "--ignore=tests/render", "--ignore=tests", "job python runs"),
+    ("python", "no limit for one test", "-o faulthandler_exit_on_timeout=true ", "", "job python runs"),
+    ("python", "skips are not printed", "pytest -q -rfEs", "pytest -q", "job python runs"),
+    ("python", "another skia-python than the render job's", f"skia-python=={SKIA}", "skia-python==144.0", "job python runs"),
+    ("python", "only failed tests are swallowed", '-junit.xml" 2>&1', '-junit.xml" 2>&1 || test $? = 1', "green although this failed (exit 1): python: python -m pytest"),
+    ("python", "pytest takes options from the step's environment", '          mkdir -p "$RUNNER_TEMP/python-out"\n', '          export PYTEST_ADDOPTS=--collect-only; mkdir -p "$RUNNER_TEMP/python-out"\n', "job python runs ['python: PYTEST_ADDOPTS=--collect-only"),
+    ("python", "pytest takes options from an earlier step", "          sudo apt-get update\n", '          echo "PYTEST_ADDOPTS=-k version" >> "$GITHUB_ENV"\n          sudo apt-get update\n', "the environment of later steps"),
+    ("python", "main's files over the change's", "          sudo apt-get update\n", "          git checkout -q origin/main -- python || true\n          sudo apt-get update\n", "job python runs ['git checkout"),
+    ("python", "green when no test passed", '|| { echo "python: no test passed"; exit 1; }', "|| true", "green when python-out/python-suite.txt says '15 skipped in 3.00s'"),
+    ("python", "factlattice from another owner", "github.com/BurnettZone/factlattice@", "github.com/someone-else/factlattice@", "job python runs"),
+    ("python", "it does not run on a merge group", "    name: python\n", f"    name: python\n    if: {ON_PR}\n", "job python does not run on both events"),
+    ("python", "it tests another commit than the event's", f"          ref: {EVENT_HEAD}\n", f"          ref: {BASE}\n", "job python checks out"),
+    ("plugins", "a failing suite is swallowed", PIPE_EXIT, " || true\n", "green although this failed"),
+    ("plugins", "a runner label that only looks hosted", "runs-on: ubuntu-24.04", "runs-on: ubuntu-private-box", "job plugins runs on ubuntu-private-box"),
+    ("plugins", "more read permissions", "      contents: read\n", "      contents: read\n      packages: read\n", "job plugins permissions are"),
+    ("plugins", "another package index", "pip\" install --quiet -e", "pip\" install --quiet --extra-index-url https://example.invalid -e", "job plugins runs"),
+    ("plugins", "the check that a test passed is gone", """grep -qE '^[1-9][0-9]* passed.* in [0-9.]+s'""", "grep -q ''", "green when plugins-out"),
+    ("plugins", "it runs one file", "compose_plugins/tests \\\n", "compose_plugins/tests/test_version.py \\\n", "job plugins runs"),
+    ("plugins", "its failure reads as success", "    name: plugins\n", "    name: plugins\n    continue-on-error: true\n", "continue-on-error"),
+    ("plugins", "no limit for the job", "    timeout-minutes: 30\n", "", "job plugins has no timeout-minutes"),
+]
+
+
+def plant(text, old, new):
+    assert text.count(old) == 1, "the fault was not planted: its text is not there exactly once"
+    return text.replace(old, new)
+
+
 @pytest.mark.parametrize("old,new,must_say", [f[1:] for f in FAULTS], ids=[f[0] for f in FAULTS])
 def test_NEG_a_planted_fault_is_caught(origin, old, new, must_say):
-    text = WORKFLOW.read_text(encoding="utf-8")
-    assert text.count(old) == 1, "the fault was not planted: its text is not in the workflow exactly once"
-    found = violations(text.replace(old, new), origin)
+    found = violations(plant(WORKFLOW.read_text(encoding="utf-8"), old, new), origin)
+    assert any(must_say in v for v in found), found
+
+
+@pytest.mark.parametrize("job,old,new,must_say", [(f[0], *f[2:]) for f in JOB_FAULTS], ids=[f"{f[0]}: {f[1]}" for f in JOB_FAULTS])
+def test_NEG_a_fault_planted_in_one_job_is_caught(origin, job, old, new, must_say):
+    parts = re.split(r"(?m)^(?=  [a-z][a-z0-9-]*:\n)", WORKFLOW.read_text(encoding="utf-8"))
+    [i] = [n for n, part in enumerate(parts) if part.startswith(f"  {job}:\n")]
+    parts[i] = plant(parts[i], old, new)
+    found = violations("".join(parts), origin)
     assert any(must_say in v for v in found), found
 
 

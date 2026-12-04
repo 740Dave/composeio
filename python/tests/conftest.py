@@ -248,31 +248,41 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# [CXC-SOB-NETWORK-LOOP-SURVIVES]: no test module may LEAK a supervised MQTT
-# loop thread. A leaked `mqtt-loop-*` thread keeps reconnecting until the
-# session ends (a raw `loop_stop()` teardown once did this, which is a
-# silent no-op on a supervised client). Checked per MODULE, so the error lands
-# on the module that leaked it; a short grace lets a stopping loop finish.
+# [CXC-SOB-NETWORK-LOOP-SURVIVES]: no test may LEAK a thread of an MQTT client
+# that was not stopped: a supervised loop (`mqtt-loop-*`, which reconnects until
+# the session ends) or a transport's held-queue retry. A leaked one is counted by
+# a later test and fails that test. Checked per test, so the error lands on the
+# test that leaked it, and per module, for a client of a wider fixture. A loop gets
+# a short grace to finish; stop() joins a retry, and its grace is shorter than the
+# retry interval (1 s), so a retry that would end by itself is seen too.
 # --------------------------------------------------------------------------- #
 import threading as _threading  # noqa: E402
 import time as _time  # noqa: E402
 
+_MQTT_THREAD_GRACE_S = {"mqtt-loop-": 3.0, "mqtt-held-retry": 0.5}
 
-def _live_loop_threads(exclude) -> list:
-    return [t for t in _threading.enumerate()
-            if t.name.startswith("mqtt-loop-") and t.is_alive() and t not in exclude]
+
+def _report_leaked_mqtt_threads(where):
+    before = set(_threading.enumerate())
+    yield
+    began = _time.monotonic()
+    for prefix, grace in _MQTT_THREAD_GRACE_S.items():
+        while True:
+            leaked = [t.name for t in _threading.enumerate()
+                      if t.name.startswith(prefix) and t not in before]
+            if not leaked or _time.monotonic() - began >= grace:
+                break
+            _time.sleep(0.05)
+        if leaked:
+            pytest.fail(f"{where} leaked MQTT thread(s) {leaked}: stop the transport, or the "
+                        f"client with paho_compat.stop_network_loop", pytrace=False)
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _no_leaked_mqtt_loop_thread(request):
-    before = set(_threading.enumerate())
-    yield
-    deadline = _time.monotonic() + 3.0
-    leaked = _live_loop_threads(before)
-    while leaked and _time.monotonic() < deadline:
-        _time.sleep(0.05)
-        leaked = _live_loop_threads(before)
-    if leaked:
-        pytest.fail(f"{request.module.__name__} leaked supervised MQTT loop "
-                    f"thread(s) {[t.name for t in leaked]}: stop each client "
-                    f"with paho_compat.stop_network_loop", pytrace=False)
+def _no_mqtt_thread_leaked_by_the_module(request):
+    yield from _report_leaked_mqtt_threads(request.module.__name__)
+
+
+@pytest.fixture(autouse=True)
+def _no_mqtt_thread_leaked_by_the_test(request):
+    yield from _report_leaked_mqtt_threads(request.node.name)
