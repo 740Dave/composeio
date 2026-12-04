@@ -589,13 +589,7 @@ def validate_manifest(manifest: Any, *, host: str,
             "(manifest)", f"must be a JSON object, got {type(manifest).__name__}")])
 
     # 1. The contract version, FIRST and alone.
-    try:
-        if "contract" in manifest:
-            check_contract(manifest["contract"], host_contract)
-        else:
-            check_contract(host_contract=host_contract)
-    except ContractVersionRefused as exc:
-        raise ManifestRefused([Refusal("contract", str(exc).removeprefix("contract: "))]) from exc
+    _check_contract_alone(manifest, host_contract)
 
     out: list[Refusal] = []
 
@@ -606,37 +600,63 @@ def validate_manifest(manifest: Any, *, host: str,
     # it STATES, so a 0.2 key in a manifest that states an earlier contract is
     # refused naming the key (its value is then not checked).
     stated = manifest.get("contract")
-    from_0_2 = parse_contract(stated) >= (0, 2) if stated is not None else False
-    for key in FIELDS_FROM_0_2:
-        if key in manifest and not from_0_2:
-            refuse(key, f"defined from contract 0.2; this manifest states contract "
-                        f"{stated!r}, which does not define it (a manifest is read by "
-                        "the contract it states)")
-
+    from_0_2 = _refuse_keys_of_a_later_contract(manifest, stated, 2, FIELDS_FROM_0_2, refuse)
     # (0.3) [CXC-PC-V03-VERSION-0-3] rule (3): the same reading for the 0.3 keys
-    from_0_3 = parse_contract(stated) >= (0, 3) if stated is not None else False
-    for key in FIELDS_FROM_0_3:
-        if key in manifest and not from_0_3:
-            refuse(key, f"defined from contract 0.3; this manifest states contract "
-                        f"{stated!r}, which does not define it (a manifest is read by "
-                        "the contract it states)")
-
+    from_0_3 = _refuse_keys_of_a_later_contract(manifest, stated, 3, FIELDS_FROM_0_3, refuse)
     # (0.4) [CXC-PC-V04-MAY-NOT-EMBED] rule (3): the same reading for the 0.4 key
-    from_0_4 = parse_contract(stated) >= (0, 4) if stated is not None else False
-    for key in FIELDS_FROM_0_4:
-        if key in manifest and not from_0_4:
-            refuse(key, f"defined from contract 0.4; this manifest states contract "
-                        f"{stated!r}, which does not define it (a manifest is read by "
-                        "the contract it states)")
-
+    from_0_4 = _refuse_keys_of_a_later_contract(manifest, stated, 4, FIELDS_FROM_0_4, refuse)
     # (0.5) [CXC-PC-V05-UI] rule (3): the same reading for the 0.5 key
-    from_0_5 = parse_contract(stated) >= (0, 5) if stated is not None else False
-    for key in FIELDS_FROM_0_5:
-        if key in manifest and not from_0_5:
-            refuse(key, f"defined from contract 0.5; this manifest states contract "
+    from_0_5 = _refuse_keys_of_a_later_contract(manifest, stated, 5, FIELDS_FROM_0_5, refuse)
+
+    # 2. Unknown / reserved top-level keys, and 3. missing required fields.
+    _check_key_set(manifest, refuse)
+
+    # 4. Field values, in this order: the fields of contract 0.1, then the
+    # fields each later contract added, then ``hosts``.
+    domain_ok = _check_identity_fields(manifest, refuse)
+    _check_describing_fields(manifest, refuse)
+    _check_run_fields(manifest, refuse)
+    _check_declared_blocks(manifest, domain_ok, package, refuse)
+    _check_fields_from_0_2(manifest, from_0_2, package, out)
+    _check_fields_from_0_3(manifest, from_0_3, refuse)
+    _check_may_not_embed(manifest, from_0_4, refuse)
+    ui_valid = _check_ui(manifest, from_0_5, out, refuse)
+    _check_hosts(manifest, host, section_validator, ui_valid, refuse)
+
+    if out:
+        raise ManifestRefused(out)
+    advisories = config_advisories(manifest.get("config_schema")) if from_0_3 else ()
+    return Manifest(data=manifest, advisories=advisories)
+
+
+def _check_contract_alone(manifest: dict, host_contract: str) -> None:
+    """The contract version rule: a manifest this host cannot read is refused
+    for its ``contract`` and for nothing else."""
+    try:
+        if "contract" in manifest:
+            check_contract(manifest["contract"], host_contract)
+        else:
+            check_contract(host_contract=host_contract)
+    except ContractVersionRefused as exc:
+        raise ManifestRefused([Refusal("contract", str(exc).removeprefix("contract: "))]) from exc
+
+
+def _refuse_keys_of_a_later_contract(manifest: dict, stated: Any, minor: int,
+                                     keys: "tuple[str, ...]", refuse) -> bool:
+    """True iff the contract the manifest STATES is 0.``minor`` or later, so that
+    it defines ``keys``. When it does not, each of ``keys`` the manifest carries
+    is refused naming the key."""
+    defined = parse_contract(stated) >= (0, minor) if stated is not None else False
+    for key in keys:
+        if key in manifest and not defined:
+            refuse(key, f"defined from contract 0.{minor}; this manifest states contract "
                         f"{stated!r}, which does not define it (a manifest is read by "
                         "the contract it states)")
+    return defined
 
+
+def _check_key_set(manifest: dict, refuse) -> None:
+    """Which top-level keys the manifest holds, whatever their values."""
     # 2. Unknown / reserved top-level keys.
     for key in manifest:
         if key not in CORE_FIELDS:
@@ -651,7 +671,10 @@ def validate_manifest(manifest: Any, *, host: str,
                "(run `compose-plugin build`; config_schema is always present "
                "in a built manifest)")
 
-    # 4. Field values.
+
+def _check_identity_fields(manifest: dict, refuse) -> bool:
+    """``domain``, ``name`` and ``version``. True iff the manifest holds a
+    ``domain`` that was not refused."""
     domain_ok = False
     if "domain" in manifest:
         v = manifest["domain"]
@@ -671,7 +694,11 @@ def validate_manifest(manifest: Any, *, host: str,
         if not matches("version", v):
             refuse("version", f"{v!r} is not a SemVer version (contract 0.1 "
                    "accepts SemVer only, for example 1.0.0)")
+    return domain_ok
 
+
+def _check_describing_fields(manifest: dict, refuse) -> None:
+    """``description``, ``documentation``, ``issue_tracker`` and ``codeowners``."""
     if "description" in manifest:
         v = manifest["description"]
         if not isinstance(v, str) or is_blank(v):
@@ -693,59 +720,27 @@ def validate_manifest(manifest: Any, *, host: str,
             refuse("issue_tracker", f"{v!r} must be a URL (http:// or https://)")
 
     if "codeowners" in manifest:
-        v = manifest["codeowners"]
-        if not isinstance(v, list):
-            refuse("codeowners", f"{v!r} must be a list of '@user' or '@org/team' strings")
-        else:
-            for i, item in enumerate(v):
-                if not matches("codeowner", item):
-                    refuse(f"codeowners[{i}]", f"{item!r} is not '@user' or '@org/team' "
-                           "(must match ^@[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$)")
+        _check_codeowners(manifest["codeowners"], refuse)
 
+
+def _check_codeowners(v: Any, refuse) -> None:
+    if not isinstance(v, list):
+        refuse("codeowners", f"{v!r} must be a list of '@user' or '@org/team' strings")
+    else:
+        for i, item in enumerate(v):
+            if not matches("codeowner", item):
+                refuse(f"codeowners[{i}]", f"{item!r} is not '@user' or '@org/team' "
+                       "(must match ^@[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$)")
+
+
+def _check_run_fields(manifest: dict, refuse) -> None:
+    """What the plug-in needs and how it runs: ``requirements``, ``run``,
+    ``isolation_floor`` and ``config_schema``."""
     if "requirements" in manifest:
-        v = manifest["requirements"]
-        if not isinstance(v, list):
-            refuse("requirements", f"{v!r} must be a list of exact pins "
-                   "('name==version'; may be [])")
-        else:
-            for i, item in enumerate(v):
-                if not matches("pin", item):
-                    refuse(f"requirements[{i}]", f"{item!r} is not an exact pin "
-                           "'name==version' (contract 0.1 accepts == only)")
-                    continue
-                raw_name = item.split("==", 1)[0]
-                norm, _ = parse_pin(item)
-                if norm in HOST_PROVIDED_PACKAGES:
-                    refuse(f"requirements[{i}]", f"{item!r} names {raw_name!r} "
-                           f"(PEP 503: {norm!r}), "
-                           f"a package the HOST provides ({', '.join(HOST_PROVIDED_PACKAGES)}); "
-                           "a plug-in may not require it")
+        _check_requirements(manifest["requirements"], refuse)
 
     if "run" in manifest:
-        v = manifest["run"]
-        if not isinstance(v, dict):
-            refuse("run", f"{v!r} must be an object {{form, entry}}")
-        else:
-            for key in v:
-                if key not in RUN_FIELDS:
-                    refuse(f"run.{key}", _describe_unknown_key(key, "run"))
-            for key in RUN_FIELDS:
-                if key not in v:
-                    refuse(f"run.{key}", "required field missing")
-            if "form" in v:
-                form = v["form"]
-                if form in RUN_FORMS_RESERVED:
-                    refuse("run.form", f"{form!r} is reserved for v0.2; only "
-                           f"'python' is valid in contract 0.1")
-                elif form != RUN_FORM:
-                    refuse("run.form", f"{form!r} is not valid; only 'python' "
-                           "is valid in contract 0.1")
-            if "entry" in v:
-                entry = v["entry"]
-                if not matches("entry", entry):
-                    refuse("run.entry", f"{entry!r} is not of the form 'module:object' "
-                           "(a Python entry-point object reference, for example "
-                           "'hello_world.plugin:HelloWorld')")
+        _check_run(manifest["run"], refuse)
 
     if "isolation_floor" in manifest:
         v = manifest["isolation_floor"]
@@ -758,66 +753,141 @@ def validate_manifest(manifest: Any, *, host: str,
             refuse("config_schema", f"must be a JSON Schema object, got "
                    f"{type(v).__name__}")
 
+
+def _check_requirements(v: Any, refuse) -> None:
+    if not isinstance(v, list):
+        refuse("requirements", f"{v!r} must be a list of exact pins "
+               "('name==version'; may be [])")
+    else:
+        for i, item in enumerate(v):
+            if not matches("pin", item):
+                refuse(f"requirements[{i}]", f"{item!r} is not an exact pin "
+                       "'name==version' (contract 0.1 accepts == only)")
+                continue
+            raw_name = item.split("==", 1)[0]
+            norm, _ = parse_pin(item)
+            if norm in HOST_PROVIDED_PACKAGES:
+                refuse(f"requirements[{i}]", f"{item!r} names {raw_name!r} "
+                       f"(PEP 503: {norm!r}), "
+                       f"a package the HOST provides ({', '.join(HOST_PROVIDED_PACKAGES)}); "
+                       "a plug-in may not require it")
+
+
+def _check_run(v: Any, refuse) -> None:
+    if not isinstance(v, dict):
+        refuse("run", f"{v!r} must be an object {{form, entry}}")
+    else:
+        for key in v:
+            if key not in RUN_FIELDS:
+                refuse(f"run.{key}", _describe_unknown_key(key, "run"))
+        for key in RUN_FIELDS:
+            if key not in v:
+                refuse(f"run.{key}", "required field missing")
+        if "form" in v:
+            form = v["form"]
+            if form in RUN_FORMS_RESERVED:
+                refuse("run.form", f"{form!r} is reserved for v0.2; only "
+                       f"'python' is valid in contract 0.1")
+            elif form != RUN_FORM:
+                refuse("run.form", f"{form!r} is not valid; only 'python' "
+                       "is valid in contract 0.1")
+        if "entry" in v:
+            entry = v["entry"]
+            if not matches("entry", entry):
+                refuse("run.entry", f"{entry!r} is not of the form 'module:object' "
+                       "(a Python entry-point object reference, for example "
+                       "'hello_world.plugin:HelloWorld')")
+
+
+def _check_declared_blocks(manifest: dict, domain_ok: bool, package: Any, refuse) -> None:
+    """What the plug-in declares it uses: ``bus``, ``standard_questions`` and
+    ``permissions``."""
     if "bus" in manifest:
         _validate_bus(manifest["bus"], manifest.get("domain") if domain_ok else None,
                       refuse)
 
     if "standard_questions" in manifest:
-        v = manifest["standard_questions"]
-        if not isinstance(v, str):
-            refuse("standard_questions", f"{v!r} must be a string path")
-        else:
-            problem = _sq_path_problem(v)
-            if problem is not None:
-                refuse("standard_questions", f"{v!r} {problem}")
-            elif package is NO_PACKAGE:
-                refuse("standard_questions", f"{v!r} cannot be checked without "
-                       "the package (validate with the PackageSource it came from)")
-            elif not package.has_directory(v):
-                refuse("standard_questions", f"{v!r} does not exist as a directory "
-                       "inside the package")
+        _check_standard_questions(manifest["standard_questions"], package, refuse)
 
     if "permissions" in manifest:
         _validate_permissions(manifest["permissions"], refuse)
 
-    if "license" in manifest and from_0_2:
+
+def _check_standard_questions(v: Any, package: Any, refuse) -> None:
+    if not isinstance(v, str):
+        refuse("standard_questions", f"{v!r} must be a string path")
+    else:
+        problem = _sq_path_problem(v)
+        if problem is not None:
+            refuse("standard_questions", f"{v!r} {problem}")
+        elif package is NO_PACKAGE:
+            refuse("standard_questions", f"{v!r} cannot be checked without "
+                   "the package (validate with the PackageSource it came from)")
+        elif not package.has_directory(v):
+            refuse("standard_questions", f"{v!r} does not exist as a directory "
+                   "inside the package")
+
+
+def _check_fields_from_0_2(manifest: dict, defined: bool, package: Any,
+                           out: "list[Refusal]") -> None:
+    """``license`` and ``eula``, read only if the stated contract defines them."""
+    if "license" in manifest and defined:
         problem = license_problem(manifest["license"])
         if problem is not None:
-            refuse("license", problem)
+            out.append(Refusal("license", problem))
 
-    if "eula" in manifest and from_0_2:
-        v = manifest["eula"]
-        problem = eula_path_problem(v)
-        if problem is not None:
-            refuse("eula", problem)
-        elif package is NO_PACKAGE:
-            refuse("eula", f"{v!r} cannot be checked without the package (validate with "
-                   "the PackageSource it came from)")
-        else:
-            try:
-                read_eula(package, v)
-            except ManifestRefused as exc:
-                out.extend(exc.refusals)
+    if "eula" in manifest and defined:
+        out.extend(_eula_refusals(manifest["eula"], package))
 
-    if "capabilities" in manifest and from_0_3:
+
+def _eula_refusals(v: Any, package: Any) -> "list[Refusal]":
+    """The refusals of an ``eula`` value: of its path by shape, or else of the
+    file it names inside the package, as the package reader refuses it."""
+    problem = eula_path_problem(v)
+    if problem is not None:
+        return [Refusal("eula", problem)]
+    if package is NO_PACKAGE:
+        return [Refusal("eula", f"{v!r} cannot be checked without the package (validate with "
+                        "the PackageSource it came from)")]
+    try:
+        read_eula(package, v)
+    except ManifestRefused as exc:
+        return exc.refusals
+    return []
+
+
+def _check_fields_from_0_3(manifest: dict, defined: bool, refuse) -> None:
+    """``capabilities`` and ``warnings``, read only if the stated contract
+    defines them."""
+    if "capabilities" in manifest and defined:
         _validate_capabilities(manifest["capabilities"], refuse)
 
-    if "warnings" in manifest and from_0_3:
+    if "warnings" in manifest and defined:
         _validate_warnings(manifest["warnings"], refuse)
 
+
+def _check_may_not_embed(manifest: dict, defined: bool, refuse) -> None:
     # (0.4) [CXC-PC-V04-MAY-NOT-EMBED] rule (4): a JSON boolean and nothing else
-    if "may_not_embed" in manifest and from_0_4:
+    if "may_not_embed" in manifest and defined:
         v = manifest["may_not_embed"]
         if not isinstance(v, bool):
             refuse("may_not_embed", f"{v!r} must be a JSON boolean (true or false)")
 
+
+def _check_ui(manifest: dict, defined: bool, out: "list[Refusal]", refuse) -> bool:
+    """True iff the manifest holds a ``ui`` that was read and not refused."""
     # (0.5) [CXC-PC-V05-UI] rules (1) to (8)
     ui_valid = False
-    if "ui" in manifest and from_0_5:
+    if "ui" in manifest and defined:
         before = len(out)
         _validate_ui(manifest["ui"], refuse)
         ui_valid = len(out) == before
+    return ui_valid
 
+
+def _check_hosts(manifest: dict, host: str, section_validator: SectionValidator,
+                 ui_valid: bool, refuse) -> None:
+    """``hosts``: its shape, its keys, and the installing host's own section."""
     if "hosts" in manifest:
         v = manifest["hosts"]
         if not isinstance(v, dict):
@@ -833,19 +903,21 @@ def validate_manifest(manifest: Any, *, host: str,
         elif host not in v:
             refuse("hosts", f"not supported on host {host}")
         else:
-            for r in section_validator(v[host]):
-                field = f"hosts.{host}" + (f".{r.field}" if r.field else "")
-                refuse(field, r.message)
-            # every other host's section, and unknown host keys: IGNORED
-            # (0.5) [CXC-PC-V05-HOST-SECTION-AGREEMENT]: the installing host's
-            # OWN section is compared with the core ui; no other section is read
-            if ui_valid and isinstance(v[host], dict):
-                _check_ui_agreement(manifest["ui"], host, v[host], refuse)
+            _check_own_host_section(manifest, v, host, section_validator, ui_valid, refuse)
 
-    if out:
-        raise ManifestRefused(out)
-    advisories = config_advisories(manifest.get("config_schema")) if from_0_3 else ()
-    return Manifest(data=manifest, advisories=advisories)
+
+def _check_own_host_section(manifest: dict, v: dict, host: str,
+                            section_validator: SectionValidator, ui_valid: bool,
+                            refuse) -> None:
+    """The installing host's own section of the ``hosts`` object ``v``."""
+    for r in section_validator(v[host]):
+        field = f"hosts.{host}" + (f".{r.field}" if r.field else "")
+        refuse(field, r.message)
+    # every other host's section, and unknown host keys: IGNORED
+    # (0.5) [CXC-PC-V05-HOST-SECTION-AGREEMENT]: the installing host's
+    # OWN section is compared with the core ui; no other section is read
+    if ui_valid and isinstance(v[host], dict):
+        _check_ui_agreement(manifest["ui"], host, v[host], refuse)
 
 
 def ui_port_arg_tokens(value: Any) -> "list[str] | None":
