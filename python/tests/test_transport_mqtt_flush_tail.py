@@ -1,10 +1,11 @@
 """[w-32] a flush that raises partway must not lose the unsent tail.
 
-`_flush_pending` swaps the held queue out and then sends it message by
-message. When paho raises mid-flush (the link drops again during the
-reconnect flush) the rest of the held list used to vanish: out of `_pending`,
-not counted in `_pending_dropped`, not logged. These tests assert on what is
-re-queued, in which order, and what is counted.
+`_flush_pending` sends the held queue from the front, message by message.
+When paho raises mid-flush (the link drops again during the reconnect flush)
+the rest of the held list used to vanish: out of `_pending`, not counted in
+`_pending_dropped`, not logged. These tests assert on what stays queued, in
+which order, and what is counted. Which failures are retried, and when, is
+tested in test_transport_mqtt_send_failures.py.
 """
 
 from __future__ import annotations
@@ -60,9 +61,12 @@ def test_failure_on_third_of_five_requeues_the_tail_in_order(caplog):
     assert fake.published == ["composeio/global/m1", "composeio/global/m2"]
     assert _ns(t._pending) == ["m3", "m4", "m5"]       # none lost, in order
     assert t._pending_dropped == 0
+    # The failed message logs ONE WARNING, with its topic and the exception class
+    # ([CXC-SOB-HQ-R4-TRANSIENT]); the old "re-queued" summary line is gone.
     warns = [r.getMessage() for r in caplog.records
              if r.levelno >= logging.WARNING]
-    assert any("3 message(s) re-queued" in w for w in warns), warns
+    assert len(warns) == 1 and "composeio/global/m3" in warns[0] \
+        and "OSError" in warns[0], warns
 
 
 def test_requeued_tail_goes_ahead_of_messages_queued_meanwhile():
@@ -85,32 +89,6 @@ def test_next_flush_sends_the_requeued_tail_with_nothing_lost():
     t._flush_pending()
     assert fake.published == [f"composeio/global/m{i}" for i in range(1, 6)]
     assert t._pending == []
-
-
-def test_do_not_hold_message_in_the_tail_is_dropped_and_counted():
-    t, fake = _held(5, fail_on={3})
-    t._pending[3] = _msg(4, hold=False)                # in the tail
-    t._flush_pending()
-    assert _ns(t._pending) == ["m3", "m5"]
-    assert t._pending_dropped == 1
-    assert t._pending_unheld == 1
-
-
-def test_requeue_crossing_pending_max_drops_oldest_and_counts():
-    t, fake = _held(5, fail_on={3})
-    t.PENDING_MAX = 4
-    orig = fake.publish
-
-    def publish(*a, **k):
-        if fake.calls == 1:                            # 3 newer land meanwhile
-            t._pending.extend([_msg(90), _msg(91), _msg(92)])
-        return orig(*a, **k)
-    fake.publish = publish
-    t._flush_pending()
-    # tail m3 m4 m5 + m90 m91 m92 = 6, cap 4: the two oldest (m3, m4) go
-    assert _ns(t._pending) == ["m5", "m90", "m91", "m92"]
-    assert t._pending_dropped == 2
-    assert t._pending_unheld == 0
 
 
 def test_flush_failure_does_not_break_the_reconnect_path():

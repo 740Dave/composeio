@@ -178,6 +178,187 @@ created: 2026-08-08
 - see-also: [CXC-SOB-THREAD-SAFETY], [DX-NARROW-WAIST]
 - part-of: [SPEC:CXC-SOURCES-ON-BUS]
 - do-not-hold: exception, 2026-11-30: a message marked BusMessage.hold = False (stamped by the bus from a namespace declared hold=False; today _bus/heartbeat and _bus/time) is NOT held: while the link is down, before start or after a drop, send() drops it and counts it in pending_dropped, which therefore counts cap overflows plus these drops. Every other message is held and flushed exactly as this node requires. The flush WARNING names only cap overflows; the designed drops are an INFO count. Verified by python/tests/test_transport_mqtt_do_not_hold.py.
+- requirement: [A] composeux-architect, 2026-12-02: what the queue does when a send from it fails (wire order after a failed send, a retry while the link is up, a message that can never be sent, the retry limit) is specified by [CXC-SOB-HELD-QUEUE-SEND-FAILURES], which extends this queue and this lock and adds none. The guarantee above that below the cap no message is lost or duplicated holds except for a message dropped there for a failed send, which is counted.
+- changed-by: CIO-0007
+
+### When a send from the held queue fails, the queue keeps wire order, retries a transient failure a bounded number of times while the link is up, and drops a message that can never be sent, counted and logged, without stopping the others [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+
+- constraint: [A] composeux-architect, 2026-12-02: SCOPE. This node specifies what `MQTTTransport` does when publishing a message from, or through, its held queue fails. It EXTENDS the queue of [CXC-SOB-PRE-START-HOLD] (`MQTTTransport._pending`, cap `PENDING_MAX`, lock `_pending_lock`); it adds no second queue, no second lock and no second cap. Not in scope: `bus_client` (keeps no queue), `PeerLink`'s `ReplayBuffer` (its failure path is not specified here), and a publish that reports failure by RETURN CODE instead of raising (see the question in the roadmap item).
+- constraint: [A] composeux-architect, 2026-12-02: STRUCTURE. The requirements are the nodes [CXC-SOB-HQ-R1-ORDER], [CXC-SOB-HQ-R1B-REPLAY], [CXC-SOB-HQ-R2-RETRY], [CXC-SOB-HQ-R3-PERMANENT], [CXC-SOB-HQ-R4-TRANSIENT], [CXC-SOB-HQ-R5-UNCHANGED], [CXC-SOB-HQ-R6-THREADS]; the backbone interfaces they use are the nodes [CXC-SOB-IF-SEND-ERROR-MODEL], [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS], [CXC-SOB-IF-RETRY-POLICY], [CXC-SOB-IF-QUEUE-LOCKING]. The defaults and preconditions are in the interface nodes.
+- definition: [A] composeux-architect, 2026-12-02: "link up" means `health()["connected"]` is True (the link flag and a network loop not known dead, [CXC-SOB-NETWORK-LOOP-SURVIVES]); "link down" means it is False. "The queue" is the held queue; its length is `health()["pending"]`. A "send" is a call of `MQTTTransport.send(message)`. A "failed attempt" is one try to publish one message that raised an `Exception`. A default message has `hold` True (`BusMessage.hold`).
+- delegated: [A] composeux-architect, 2026-12-02: DELEGATED TO THE BUILDER (routine, and a test must not depend on them): the names of internal helpers, the data structure behind the queue, how the retry is scheduled (a timer thread or a loop), where the attempt count is stored, the exact wording of log lines beyond what R3 and R4 require, and whether a send triggers an attempt (R2).
+- constraint: [A] composeux-architect, 2026-12-02: the landed text of [CXC-SOB-PRE-START-HOLD] says that below the cap no message is lost or duplicated. That holds except for a message dropped by R3 or R4, which is counted. This node adds that exception and changes nothing else about the hold: its scope, its cap, its do-not-hold exception and the flush order are as landed.
+- rationale: [A] composeux-architect, 2026-12-02: the landed failure path (a flush that raises puts the unsent tail back and the next connect retries it; commit 760f302) had no spec text, and two defects follow from it. A flush that fails with the link still up leaves the tail queued while `send()` publishes new messages directly, so the wire order was 1, 4, 2, 3 and an old retained value could end up after a new one. And one message that can never be serialised sits first in the queue and blocks everything behind it on every reconnect, until 64 newer messages push it out. The hold's promise is: held, flushed in order on connect, never silently lost. This node keeps it and says what happens when a send from the queue fails.
+- evidence: EMPTY
+- pre-integration-question: (1) does anything other than `send()`, `_flush_pending` and the connect path publish from `_pending`? `python/tests/test_transport_mqtt_flush_tail.py` calls `_flush_pending` and reads `_pending` directly and will be superseded by tests written from this node. (2) does `bus_client` build its `health()` through the same `LinkHealth.health()`? It does, so the two new keys appear there as None. (3) does any code outside `MQTTTransport` read `health()["pending_dropped"]` as the count of all drops? Check the console and the launcher health readers before the keys are split.
+- verify-machine: specified by the test node [CXC-SOB-TEST-HELD-QUEUE-SEND-FAILURES]; the file is `python/tests/test_transport_mqtt_send_failures.py`, written from this node by the independent test writer before the build.
+- verify-machine-result: EMPTY
+- verify-human: EMPTY (no glass component; a peer-visible check: with `mosquitto_sub -v -t 'composeio/#'` on a console whose transport is made to raise on one message, the other messages arrive in the order sent and one WARNING names the dropped topic)
+- evidence-fills-with: the raw output of the new test file against the built tree and of the planted faults of the test node, each with the commit and the sha256 of the output file
+- relates-to: [CXC-SOB-PRE-START-HOLD], [CXC-SOB-THREAD-SAFETY]
+- see-also: [CXC-SOB-PRE-START-HOLD], [CXC-SOB-RETAINED-REASSERT-ON-RECONNECT], [CXC-SOB-NETWORK-LOOP-SURVIVES]
+- part-of: [SPEC:CXC-SOURCES-ON-BUS]
+- changed-by: CIO-0007
+
+### A send that arrives while the queue is not empty joins the back of it, link up or down, so a retained topic never ends on an older value [CXC-SOB-HQ-R1-ORDER]
+
+- requirement: [A] composeux-architect, 2026-12-02: R1, ORDER. While the queue is not empty, a send of a message with `hold` True appends it to the BACK of the queue and returns without publishing it, whether the link is up or down. It never reaches the wire ahead of a message already queued. With the queue empty and the link up, a send publishes at once, as before. A message in flight (taken for publishing and not yet published or dropped) counts as queued, so a send that arrives during a flush joins the back. Messages that reach the wire do so in the order their sends took their place: the order one thread called them in, and across threads the order in which each send took the queue lock. Consequence: a retained topic never ends on an older value than the last one sent for it.
+- uses-interface: [CXC-SOB-IF-QUEUE-LOCKING]
+- uses-interface: [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS]
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-HELD-QUEUE-SEND-FAILURES], [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### The retained replay skips a topic that still has a message in the queue, so it never publishes a value older than the queued one [CXC-SOB-HQ-R1B-REPLAY]
+
+- requirement: [A] composeux-architect, 2026-12-02: R1b, THE REPLAY. The retained replay of [CXC-SOB-RETAINED-REASSERT-ON-RECONNECT] MUST also skip every topic that still has a message in the queue, because the cached value is older than the queued one and replaying it would end the retained topic on the older value. The skip lasts until that queued message is published or dropped; a dropped message was never sent, so it leaves the cache entry as it was.
+- uses-interface: [CXC-SOB-IF-QUEUE-LOCKING]
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-HELD-QUEUE-SEND-FAILURES], [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### A failed flush with the link up is retried at a fixed interval with no further send and no reconnect, and a burst of sends cannot use up the limit [CXC-SOB-HQ-R2-RETRY]
+
+- requirement: [A] composeux-architect, 2026-12-02: R2, RETRY WHILE THE LINK IS UP. When an attempt to publish the front message fails with the link up and the queue is not empty, the transport MUST try the front message again FLUSH_RETRY_INTERVAL_S after that failed attempt, with no further send and no reconnect needed, and keep trying at that interval until the queue is empty, the link goes down (the next connect flushes), or `stop()` is called. A connect flushes at once, whatever the interval. A send MAY also trigger an attempt. Except at a connect, which attempts the front message at once, the same message is never attempted twice within FLUSH_RETRY_INTERVAL_S of its last failed attempt, whatever the trigger, so a burst of sends cannot use up the retry limit. After `stop()` returns no attempt is made and no thread of the retry is left running. The retry runs in a thread of its own, never the paho network thread.
+- uses-interface: [CXC-SOB-IF-RETRY-POLICY]
+- uses-interface: [CXC-SOB-IF-QUEUE-LOCKING]
+- interface-definition: delegated (how the retry is scheduled; the rest is specified by the retry policy)
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-HELD-QUEUE-SEND-FAILURES], [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### A message that can never be sent is dropped when found, counted and logged once, and the flush goes on to the next message [CXC-SOB-HQ-R3-PERMANENT]
+
+- requirement: [A] composeux-architect, 2026-12-02: R3, A MESSAGE THAT CAN NEVER BE SENT. An attempt that raises `TypeError`, `ValueError`, `OverflowError` or `RecursionError`, from serialising the message or from the client's publish call, is a PERMANENT failure (an `UnserialisableValue` is a `TypeError`; the client's rejection of a topic or payload as invalid is a `ValueError` or `TypeError`). Found in a flush or a retry, the message is removed from the queue, `health()["send_dropped_permanent"]` rises by 1, ONE WARNING is logged with the MQTT topic (the namespace when the topic cannot be computed) and the exception class name, and the flush goes on to the next message at once, with no wait. The exception text and the message value are never logged. Found at send time (the send itself attempts the publish: link up and queue empty), the message is not queued, the SAME exception the caller gets today propagates out of `send()` unchanged (`UnserialisableValue` for a value JSON cannot carry), and the message is counted and logged once as above. A message that is queued is not serialised by the send; it is found later, with no exception to a caller.
+- uses-interface: [CXC-SOB-IF-SEND-ERROR-MODEL]
+- uses-interface: [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS]
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-HELD-QUEUE-SEND-FAILURES], [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### Any other failure keeps the message at the front and is retried to the limit, counting only attempts made with the link up, then dropped, counted and logged [CXC-SOB-HQ-R4-TRANSIENT]
+
+- requirement: [A] composeux-architect, 2026-12-02: R4, ANY OTHER FAILURE. An attempt that raises any other `Exception` is TRANSIENT. The message stays at the FRONT and no message behind it is attempted before it is published or dropped. The failed attempt counts toward the limit only if the link is up when the failure is caught; a failure caught with the link down (the link dropped during the publish) does not count, the message stays, and the next connect attempts it at once. The count is per message and is not reset by a reconnect. At the FLUSH_RETRY_MAX_ATTEMPTS-th counted failed attempt the message is removed, `health()["send_dropped_transient"]` rises by 1, and ONE WARNING is logged with the MQTT topic, the exception class name and the attempt count, as in R3. A failure that does not drop the message logs one WARNING the first time that message fails, with the topic and the exception class name, and nothing above DEBUG for its repeats. So a message that fails to the limit logs exactly two WARNINGs: its first failure and its drop. With a limit of 1 the drop WARNING is the only one. A first attempt at send time (link up, queue empty, `hold` True) that fails transiently queues the message at the front as attempt 1 and does NOT raise to the caller; a raise there would make the caller send it again and put it on the wire twice.
+- uses-interface: [CXC-SOB-IF-SEND-ERROR-MODEL]
+- uses-interface: [CXC-SOB-IF-RETRY-POLICY]
+- uses-interface: [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS]
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-HELD-QUEUE-SEND-FAILURES], [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### The cap, the do-not-hold rule, the counters and one warning per outage are unchanged, and a do-not-hold message goes out at once with the link up [CXC-SOB-HQ-R5-UNCHANGED]
+
+- requirement: [A] composeux-architect, 2026-12-02: R5, EXISTING RULES UNCHANGED. (a) The cap: when a send would take the queue past `PENDING_MAX`, the OLDEST queued message that is not in flight is dropped and counted in `health()["pending_dropped"]`, with the overflow WARNING of [CXC-SOB-PRE-START-HOLD], now also when the link is up. A shed message's attempt count goes with it. (b) The do-not-hold rule: a message with `hold` False is never queued. With the link down it is dropped and counted in `pending_dropped`, as before. With the link up it is published at once, even when the queue is not empty, ahead of the queue (it carries no order promise and is never retained), and it is not counted as dropped. If that publish fails, the exception propagates to the caller as today, the message is not queued and not retried, and it is counted in `send_dropped_permanent` or `send_dropped_transient` by the classes of R3 and R4 and logged once. (c) A message dropped by R3 or R4 is NOT counted in `pending_dropped`, and the flush log's cap-overflow count is unchanged. (d) One WARNING per outage is unchanged. (e) No exception leaves the connect callback, a flush or the retry thread; the retained replay still runs after a flush that failed.
+- uses-interface: [CXC-SOB-IF-SEND-ERROR-MODEL]
+- uses-interface: [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS]
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-HELD-QUEUE-SEND-FAILURES], [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### Sends, flushes, the connect callback and the retry may run on different threads and R1 still holds [CXC-SOB-HQ-R6-THREADS]
+
+- requirement: [A] composeux-architect, 2026-12-02: R6, THREADS. Sends, the connect callback and the retry may run on different threads, and R1 holds under that. The locking rule is the node [CXC-SOB-IF-QUEUE-LOCKING].
+- uses-interface: [CXC-SOB-IF-QUEUE-LOCKING]
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-HELD-QUEUE-SEND-FAILURES], [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### The send error model has two classes, permanent and transient, and send() raises to its caller in exactly two cases [CXC-SOB-IF-SEND-ERROR-MODEL]
+
+- node-kind: interface
+- interface-class: backbone
+- interface-definition: specified
+- inputs: [A] composeux-architect, 2026-12-02: a message offered to the publish path: by `send(message)` (a `BusMessage`, `hold` default True), by a flush at connect, or by a retry.
+- returns: [A] composeux-architect, 2026-12-02: `send()` returns None whether the message was published, queued or dropped. A flush and a retry return nothing to a caller.
+- refusals: [A] composeux-architect, 2026-12-02: PERMANENT, raised by serialising the message or by the client's publish: `TypeError` (an `UnserialisableValue` is one), `ValueError`, `OverflowError`, `RecursionError`; drop at once, counted in `send_dropped_permanent`. TRANSIENT: every other `Exception`; retried up to the limit, then counted in `send_dropped_transient`. `BaseException` that is not an `Exception` is not caught.
+- error-model: [A] composeux-architect, 2026-12-02: `send()` raises to its caller in exactly two cases: (1) a permanent failure found at send time (the send itself attempts the publish: link up and queue empty); (2) any failure of a `hold` False message published at once. It never raises for a message it queued. The caller gets the exception it gets today (`UnserialisableValue` for a value JSON cannot carry). No exception leaves the connect callback, a flush or the retry thread. A drop logs ONE WARNING with the MQTT topic (the namespace when the topic cannot be computed) and the exception class name, never the exception text or the value. Every log line of this transport goes to the logger `composeio.transport.mqtt`. `UnserialisableValue` is `composebus.transport.UnserialisableValue`.
+- concurrency: [A] composeux-architect, 2026-12-02: classification is per attempt and holds no state shared with another message; see [CXC-SOB-IF-QUEUE-LOCKING] for who may publish.
+- preconditions: [A] composeux-architect, 2026-12-02: `health()["connected"]` True means link up; the classes are defined by exception type only; defaults are those of [CXC-SOB-IF-RETRY-POLICY].
+- test-seam: [A] composeux-architect, 2026-12-02: a fake client is any object with `publish(topic, payload, qos=0, retain=False, properties=None)` and `subscribe(topic, qos=1, options=None)`, set as `transport._client`; the link is brought up with `transport._connected = True`, or through `transport._on_connect(client, None, {}, 0)` to run the connect flush and replay, and taken down with `transport._connected = False`. Existing examples: `FlakyClient` in `python/tests/test_transport_mqtt_flush_tail.py` and `FakeBroker` in `python/tests/test_transport_mqtt_reconnect.py`. A valid message: `BusMessage(namespace="m1", value=1, type=MessageType.EVENT, scope="global")`, topic `composeio/global/m1`; a STATE (retained) message has `type=MessageType.STATE`; a value JSON cannot carry is a `set`.
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### The queue's length and its two send-failure counters are read only through health(), and neither counter is ever reset [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS]
+
+- node-kind: interface
+- interface-class: backbone
+- interface-definition: specified
+- inputs: [A] composeux-architect, 2026-12-02: none: `MQTTTransport.health()` takes no argument.
+- returns: [A] composeux-architect, 2026-12-02: a dict; the existing keys keep their meaning. `pending`: messages accepted and not yet published or dropped, INCLUDING the message in flight and one waiting for a retry; it never reads below the true number of unsent messages, also during a flush. `send_dropped_permanent` (integer): messages dropped by R3, plus do-not-hold messages that failed with a permanent exception at send time. `send_dropped_transient` (integer): messages dropped by R4, plus do-not-hold messages that failed with a transient exception at send time. A message lost to a failed send is in exactly one of the two and never in `pending_dropped`.
+- refusals: [A] composeux-architect, 2026-12-02: none: `health()` does not raise.
+- error-model: [A] composeux-architect, 2026-12-02: the two keys are built by the one `LinkHealth.health()`, always present, and None on `bus_client`, which keeps no queue, like `pending`.
+- concurrency: [A] composeux-architect, 2026-12-02: `health()` may be called from any thread at any time; a flush or a retry never makes it read a lower `pending` than the true count.
+- preconditions: [A] composeux-architect, 2026-12-02: a new transport reads 0 for both counters; both count since construction and are not reset by a flush, a connect or a read (unlike `pending_dropped`). Tests read the queue only through `health()["pending"]`.
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### A message is dropped after 5 counted failed attempts, and a failed message is not tried again within 1.0 seconds except at a connect [CXC-SOB-IF-RETRY-POLICY]
+
+- node-kind: interface
+- interface-class: backbone
+- interface-definition: specified
+- inputs: [A] composeux-architect, 2026-12-02: `MQTTTransport.FLUSH_RETRY_MAX_ATTEMPTS` = 5 (integer, counted failed attempts per message) and `MQTTTransport.FLUSH_RETRY_INTERVAL_S` = 1.0 (seconds, fixed, no back-off), class attributes next to `PENDING_MAX` (= 64, unchanged). These two and `PENDING_MAX` are read each time they are used, never captured at import or construction, so a test may set them on the class or on one instance. Time is the module's monotonic clock `_monotonic`.
+- returns: [A] composeux-architect, 2026-12-02: none: they are configuration. The first attempt, at send time or in a flush, is attempt 1, so at most 5 publishes of one message are made with the link up and about 4 intervals pass before the drop.
+- refusals: [A] composeux-architect, 2026-12-02: none.
+- error-model: [A] composeux-architect, 2026-12-02: the limit is reached only by failures counted under R4 (link up when the failure is caught); the count is per message and not reset by a reconnect.
+- concurrency: [A] composeux-architect, 2026-12-02: the retry runs in a thread of its own, never the paho network thread; no attempt is made and no thread of the retry is left running after `stop()` returns; except at a connect, which attempts it at once, the same message is never attempted twice within the interval of its last failed attempt, whatever the trigger.
+- preconditions: [A] composeux-architect, 2026-12-02: defaults as in inputs; a test sets them small (for example 3 and 0.05) and waits for an outcome with a deadline, never with a fixed sleep.
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### One re-entrant lock fixes a message's place in the order, and no lock is held while calling into user code [CXC-SOB-IF-QUEUE-LOCKING]
+
+- node-kind: interface
+- interface-class: backbone
+- interface-definition: specified
+- inputs: [A] composeux-architect, 2026-12-02: the existing re-entrant `_pending_lock`, taken by `send()`, the connect callback, a flush and the retry.
+- returns: [A] composeux-architect, 2026-12-02: none: it is a rule. A message's place in the wire order is fixed when its `send()` takes the lock; messages are published from the queue in that order.
+- refusals: [A] composeux-architect, 2026-12-02: none.
+- error-model: [A] composeux-architect, 2026-12-02: a violation shows as a deadlock or a reordered wire; it is not signalled.
+- concurrency: [A] composeux-architect, 2026-12-02: (1) the lock guards the queue, each message's attempt count, the link flag's change and the retry schedule. (2) Only one publisher works the queue at a time: a flush and a retry never overlap, and a send publishes directly only when the queue is empty and no flush is in flight. (3) NO LOCK IS HELD WHILE CALLING INTO USER CODE: no subscriber callback and no logging call (a log handler is user code and may publish on the bus, or wait on another thread) runs with the lock held; log lines are written after it is released. (4) Calling the client's `publish` with the lock held is allowed, as [CXC-SOB-RETAINED-REASSERT-ON-RECONNECT] requires, because it does not wait on the network. A send on another thread may therefore wait until that publish returns; it then joins the back of the queue, or publishes directly if the queue is empty. (5) `health()` does not take this lock.
+- preconditions: [A] composeux-architect, 2026-12-02: the landed text of [CXC-SOB-PRE-START-HOLD] is unchanged: check-the-link-then-hold and mark-connected-then-flush each run as one step under this lock.
+- part-of: [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- see-also: [CXC-SOB-PRE-START-HOLD]
+- changed-by: CIO-0007
+
+### The test for held-queue send failures: one test per requirement, each naming the wrong implementation it would fail [CXC-SOB-TEST-HELD-QUEUE-SEND-FAILURES]
+
+- verify-machine: `python/tests/test_transport_mqtt_send_failures.py`, from [CXC-SOB-HELD-QUEUE-SEND-FAILURES] alone. Fixtures and seams are the test-seam field of [CXC-SOB-IF-SEND-ERROR-MODEL]. Planted values differ from the defaults (limit 3 and interval 0.05, never 5 and 1.0; `PENDING_MAX` 10). One mechanism per test; no assertion on an empty result before asserting that the thing happened.
+- verify-machine: R1 `::test_a_send_after_a_failed_publish_with_the_link_up_goes_behind_the_queue`: link up, client raises `OSError` on the first publish of m2 only, send m1, m2, m3, m4; assert the wire is m1, m2, m3, m4 and that m3 and m4 are never on the wire before m2. Fails the landed behaviour, where the send of m2 raises to the caller and m2 is lost (wire m1, m3, m4).
+- verify-machine: R1 `::test_a_send_after_a_failed_flush_goes_behind_the_requeued_tail`: m1 and m2 are held with the link down, interval 5.0; the connect's flush fails on m1 once and the link stays up; m3 is sent; then one more connect. Assert the wire is m1, m2, m3. Fails the landed behaviour (defect DEFECT-MQTT-TRANSPORT-SENDS-OUT-OF-638ADC: m3 goes out at once, wire m3, m1, m2).
+- verify-machine: R1 `::test_a_retained_topic_never_ends_on_the_older_value`: STATE, one namespace, interval 5.0; OLD is held with the link down, the connect's flush fails on it once and the link stays up, NEW is sent, then one more connect; assert the topic's publishes are OLD then NEW. Fails the landed behaviour, which publishes NEW at once and OLD at the next connect, so the broker keeps OLD.
+- verify-machine: R1 `::test_a_send_that_arrives_during_a_flush_joins_the_back`: m1 is queued before the connect; the fake client's publish blocks on an event while m1 is in flight; a second thread sends m2, and may wait for the lock or return; `health()["pending"]`, read from the test thread while m1 is blocked, is at least 1 and, once the second thread has returned or has had 0.2 s to run, m2 has not been offered to the client; after release both threads end and the wire is m1, m2. Fails an implementation that swaps the queue out (pending reads 0 while m1 is in flight) or that publishes m2 ahead of m1.
+- verify-machine: R1b `::test_the_replay_skips_a_topic_that_still_has_a_queued_message`: a STATE value for topic T is cached from an earlier send; a newer message for T is queued and its first attempt at the connect flush fails; assert the cached older payload is NOT published for T by that connect, and the newer one is delivered at the retry. Fails a replay that runs unconditionally after a failed flush.
+- verify-machine: R1b `::test_a_dropped_message_leaves_the_cached_value_to_be_replayed`: OLD is cached for topic T by an earlier send; with the link down a STATE message for T whose value JSON cannot carry is held; at the connect it is dropped as permanent, and the same connect replays OLD for T. Fails an implementation that keeps skipping T after the drop, or forgets the cache entry.
+- verify-machine: R2 `::test_a_failed_flush_with_the_link_up_retries_with_no_further_send`: one queued message fails once; no send and no reconnect follow; assert it is on the wire within a deadline and `health()["pending"]` reaches 0. Fails an implementation that retries only on the next send or the next connect (pending stays 1).
+- verify-machine: R2 `::test_a_burst_of_sends_does_not_use_up_the_retry_limit`: the front message fails every time, limit 3, interval 0.2; send 50 more messages; assert all attempts of the front message (the connect's and at least one later one) are at least 0.15 s apart, however long the burst took. Fails an implementation that retries on every send.
+- verify-machine: R2 `::test_stop_ends_the_retry`: limit 100, interval 0.1, the front message failing always; wait until the retry has made a second attempt with no send and no reconnect, so a retry is known to be running; call `stop()`; assert at once that no thread started by the transport is alive, and that no further publish is made within 5 intervals. Fails a retry thread that outlives `stop()`, and fails today because there is no retry.
+- verify-machine: R2 `::test_a_retry_that_comes_due_during_a_connect_flush_does_not_publish_twice`: interval 0.05; m1 fails at a first connect, so a retry is due; a second connect on another thread publishes m1 and the fake client blocks it for 0.3 s; assert m1 was offered to the client exactly twice in all and is on the wire exactly once. Fails an implementation where a flush and a retry overlap.
+- verify-machine: R3 `::test_one_unserialisable_message_does_not_stop_the_others`: interval 5.0; queue a set-valued message first, then m_a and m_b, connect; within 1 s (no wait between a permanent drop and the next message) assert the wire is m_a, m_b, `health()["pending"]` is 0, `health()["send_dropped_permanent"]` is 1, and exactly one WARNING record names the topic and `UnserialisableValue`, and none contains a marker string planted inside the set. Fails the landed behaviour (the poison blocks the tail, pending stays 3), a silent drop (counter 0), and a log that prints the value.
+- verify-machine: R3 `::test_a_client_rejection_of_a_topic_is_dropped_not_retried`: once for each of the four permanent classes (`ValueError`, `TypeError`, `OverflowError`, `RecursionError`): the fake client raises it for m2's topic always, with a marker string as its text; assert m2 is dropped after exactly ONE publish call, m3 is delivered, `send_dropped_permanent` is 1, `send_dropped_transient` is 0, and no log record, its traceback included, contains the marker. Fails an implementation that treats `ValueError` as transient (it would call publish 3 times and count it as transient).
+- verify-machine: R3 `::test_an_unserialisable_value_sent_with_the_link_up_raises_as_before`: link up, queue empty, `send` of a set-valued message; assert `UnserialisableValue` (as a `TypeError`) is raised to the caller, `pending` is 0, `send_dropped_permanent` is 1, one WARNING. Fails an implementation that swallows it, or queues it.
+- verify-machine: R3 `::test_an_unserialisable_value_sent_behind_a_queue_does_not_raise`: link up, the front message failing transiently so the queue is not empty, then `send` of a set-valued message; assert no exception, `pending` 2, and after the front message goes out the set-valued one is dropped and counted, with exactly one WARNING naming its topic (the front message's own first-failure WARNING is expected beside it). The interval is 0.5, so no retry runs between the sends and the reads. Fails an implementation whose caller-visible behaviour depends on serialising at enqueue.
+- verify-machine: R4 `::test_a_transient_failure_is_dropped_after_exactly_the_limit_and_the_next_message_goes`: limit 3, `OSError` always for m1, m2 behind it; assert m1 had exactly 3 publish calls, then `send_dropped_transient` is 1, m2 is on the wire after, exactly two WARNINGs name m1's topic and `OSError`, the first failure and the drop, the last one contains the attempt count 3, and no log record contains the exception's text. Fails an unbounded retry, a drop at the first failure (1 call), and a hard-coded 5 (5 calls).
+- verify-machine: R4 `::test_no_message_behind_a_failing_front_message_is_attempted_before_it`: the front message fails twice then succeeds, m2 and m3 behind; assert the publish call order is m1, m1, m1, m2, m3. Fails an implementation that skips ahead to m2 on a failure.
+- verify-machine: R4 `::test_failures_with_the_link_down_do_not_count`: limit 3; the fake client's publish sets `transport._connected = False` and raises `OSError`, four times across four connects; assert after them `pending` is 1 and `send_dropped_transient` is 0, and on the fifth connect (publish succeeds) the message is delivered once. Fails an implementation that counts every failure whatever the link.
+- verify-machine: R4 `::test_the_attempt_count_survives_a_reconnect`: limit 3, interval 5.0 so that only connects make attempts; m1 fails always with the link up; three connects, the link taken down before the second and the third; assert pending is 1 after the second and that m1 is dropped at the third (3 publish calls in all, `send_dropped_transient` 1). Fails an implementation that resets the count at connect, and one whose connect waits for the interval.
+- verify-machine: R4 `::test_a_transient_failure_at_send_time_queues_and_does_not_raise`: link up, queue empty, interval 0.5, `OSError` on the first publish only; assert `send` returns, `pending` is 1, and the message reaches the wire exactly once. Fails an implementation that raises (the message is lost) and one that re-sends it (two copies).
+- verify-machine: R5 `::test_a_do_not_hold_message_goes_out_at_once_with_the_link_up_behind_a_queue`: interval 2.0, the queue holds one failing message, link up; send a `hold` False message; assert it is on the wire at once, `pending` still 1, `pending_dropped` still 0. With the link down the same message is dropped and `pending_dropped` rises by 1. Fails an implementation that queues it, or drops it with the link up.
+- verify-machine: R5 `::test_a_do_not_hold_message_that_fails_raises_and_is_counted_not_queued`: link up, `hold` False, `OSError` on its publish; assert the exception reaches the caller, `pending` is 0, `send_dropped_transient` is 1, publish was called once. Fails an implementation that queues or retries it.
+- verify-machine: R5 `::test_the_cap_applies_with_the_link_up_and_a_shed_message_is_not_a_send_failure`: `PENDING_MAX` 10, interval 2.0 so that no retry runs during the burst, the first message failing always, 25 sends in well under 2 s; assert `pending` never exceeds 10, `pending_dropped` is 15, `send_dropped_permanent` and `send_dropped_transient` are 0, at least one WARNING is logged during the burst after the first message's own failure WARNING, and, once the client stops failing and a connect runs, the wire is exactly the newest 10 messages in order. Fails an implementation with no cap while the link is up and one that counts shedding as a send failure.
+- verify-machine: R5 `::test_nothing_raises_out_of_the_connect_callback_and_the_replay_still_runs`: the client fails on every publish; call `_on_connect(client, None, {}, 0)`; assert it returns, and that a replay of a cached topic not in the queue was still attempted. Fails an implementation that lets the flush's exception skip the replay.
+- verify-machine: R6 `::test_a_log_handler_that_waits_for_another_thread_does_not_deadlock`: a handler on the logger `composeio.transport.mqtt` blocks, on every WARNING, until a new second thread's `send()` returns (2 s limit each). Four cases, each asserting that the WARNING under test came and that every one of those sends returned within its limit: a permanent drop found at send time; a permanent drop found in a connect flush; a drop at the limit found by the retry thread; and the cap-overflow WARNING with the link up. Fails an implementation that logs with `_pending_lock` held, the connect callback's own hold of it included.
+- verify-machine: R6 `::test_concurrent_senders_with_random_transient_failures_keep_per_thread_order_and_lose_nothing_uncounted`: `PENDING_MAX` 500 so that the cap sheds nothing (a flush resets `pending_dropped`, so a sum over it is not stable); 4 threads, 50 messages each, fixed seed, the client raises `OSError` on every 7th publish call and the interval is 0.01; assert per thread the wire order is the send order, no duplicate, and wire count plus both new counters equals 200 once `pending` is 0, and `pending_dropped` is 0. Fails any implementation that reorders under contention, duplicates on retry, or loses a message without counting it.
+- verify-machine: counters `::test_the_new_health_keys_are_integers_start_at_zero_and_are_none_on_bus_client`: assert both keys on a new `MQTTTransport` are the integer 0, are not reset by a flush or a connect after a drop, and are present and None in `composeio.bus_client.health("mqtt://localhost:1883")`, which makes no connection. Fails an implementation that resets them at a flush (as `pending_dropped` is) or omits them from `bus_client`.
+- verify-machine: property `::test_any_sequence_of_sends_and_failures_arrives_in_order_and_one_bad_message_never_blocks_the_rest`: fixed seeds; random mixes of good sends, values JSON cannot carry, transient failures below the limit, and disconnect/connect, each sequence under the cap; at the end the good messages are on the wire in send order with no duplicate and every bad one is counted once in `send_dropped_permanent`.
+- negative-control: the locked test file run against commit 5bc915e, which holds the landed flush itself, before the build: the order, poison, retry and counter tests fail there on assertions. The raw output and its sha256 are kept with the roadmap item. No stub copies the landed behaviour.
+- verify-machine-result: EMPTY
+- evidence: EMPTY
+- see-also: [CXC-SOB-HELD-QUEUE-SEND-FAILURES], [CXC-SOB-PRE-START-HOLD]
+- part-of: [SPEC:CXC-SOURCES-ON-BUS]
 
 ### A source that publishes a retained STATE namespace only on change re-sends its current value at least once per third of the expiry horizon, or declares a refresh cadence, so the retained copy never expires while the source is alive [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]
 
@@ -876,6 +1057,33 @@ created: 2026-08-08
 - [DD-SOB-RETAINED-HORIZON-ACCESSOR] DOCUMENTS [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]
 - [DD-SOB-ROSTER-REASSERT-OR-CADENCE] DOCUMENTS [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]
 - [DD-SOB-RETAINED-REPLAY-SCOPE] DOCUMENTS [CXC-SOB-RETAINED-REASSERT-ON-RECONNECT]
+- [CXC-SOB-HELD-QUEUE-SEND-FAILURES] DEPENDS_ON [CXC-SOB-PRE-START-HOLD]
+- [CXC-SOB-HELD-QUEUE-SEND-FAILURES] RELATED_TO [CXC-SOB-RETAINED-REASSERT-ON-RECONNECT]
+- [CXC-SOB-TEST-HELD-QUEUE-SEND-FAILURES] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-HQ-R1-ORDER] USES [CXC-SOB-IF-QUEUE-LOCKING]
+- [CXC-SOB-HQ-R1-ORDER] USES [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS]
+- [CXC-SOB-HQ-R1B-REPLAY] USES [CXC-SOB-IF-QUEUE-LOCKING]
+- [CXC-SOB-HQ-R2-RETRY] USES [CXC-SOB-IF-RETRY-POLICY]
+- [CXC-SOB-HQ-R2-RETRY] USES [CXC-SOB-IF-QUEUE-LOCKING]
+- [CXC-SOB-HQ-R3-PERMANENT] USES [CXC-SOB-IF-SEND-ERROR-MODEL]
+- [CXC-SOB-HQ-R3-PERMANENT] USES [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS]
+- [CXC-SOB-HQ-R4-TRANSIENT] USES [CXC-SOB-IF-SEND-ERROR-MODEL]
+- [CXC-SOB-HQ-R4-TRANSIENT] USES [CXC-SOB-IF-RETRY-POLICY]
+- [CXC-SOB-HQ-R4-TRANSIENT] USES [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS]
+- [CXC-SOB-HQ-R5-UNCHANGED] USES [CXC-SOB-IF-SEND-ERROR-MODEL]
+- [CXC-SOB-HQ-R5-UNCHANGED] USES [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS]
+- [CXC-SOB-HQ-R6-THREADS] USES [CXC-SOB-IF-QUEUE-LOCKING]
+- [CXC-SOB-HQ-R1-ORDER] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-HQ-R1B-REPLAY] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-HQ-R2-RETRY] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-HQ-R3-PERMANENT] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-HQ-R4-TRANSIENT] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-HQ-R5-UNCHANGED] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-HQ-R6-THREADS] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-IF-SEND-ERROR-MODEL] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-IF-RETRY-POLICY] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [CXC-SOB-IF-QUEUE-LOCKING] DEPENDS_ON [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
 
 ### Entity
 
@@ -912,6 +1120,19 @@ created: 2026-08-08
 - [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [DD-SOB-RETAINED-HORIZON-ACCESSOR]
 - [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [DD-SOB-ROSTER-REASSERT-OR-CADENCE]
 - [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [DD-SOB-RETAINED-REPLAY-SCOPE]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-HELD-QUEUE-SEND-FAILURES]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-TEST-HELD-QUEUE-SEND-FAILURES]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-HQ-R1-ORDER]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-HQ-R1B-REPLAY]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-HQ-R2-RETRY]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-HQ-R3-PERMANENT]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-HQ-R4-TRANSIENT]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-HQ-R5-UNCHANGED]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-HQ-R6-THREADS]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-IF-SEND-ERROR-MODEL]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-IF-QUEUE-HEALTH-COUNTERS]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-IF-RETRY-POLICY]
+- [SPEC:CXC-SOURCES-ON-BUS] CONTAINS [CXC-SOB-IF-QUEUE-LOCKING]
 
 ### Temporal
 

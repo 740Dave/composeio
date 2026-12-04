@@ -462,6 +462,103 @@ def outage_log_level(link, client) -> int:
     return logging.ERROR
 
 
+#: exceptions that mean the message can NEVER be sent, whether raised by
+#: serialising it or by the client's publish ([CXC-SOB-HQ-R3-PERMANENT]).
+#: Every other `Exception` is transient. `UnserialisableValue` is a TypeError.
+_PERMANENT_ERRORS = (TypeError, ValueError, OverflowError, RecursionError)
+
+#: outcomes of one attempt to publish the front message of the held queue.
+_SENT = "sent"
+_DROPPED_PERMANENT = "dropped-permanent"
+_DROPPED_TRANSIENT = "dropped-transient"
+_FAILED = "failed"
+
+
+class _DeferringLock:
+    """A re-entrant lock that holds back the log lines written while it is held.
+
+    A log handler is user code: it may publish on the bus, or wait on another
+    thread that does. A line written while this lock is held would then run
+    that code with the lock held. So a line logged through `log()` by a thread
+    that holds the lock is kept in a per-thread list and written when that
+    thread's OUTERMOST hold ends, after the lock is released. A thread that
+    does not hold the lock logs at once.
+    """
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._tls = threading.local()
+
+    def _state(self):
+        tls = self._tls
+        if not hasattr(tls, "depth"):
+            tls.depth = 0
+            tls.lines = []
+        return tls
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        got = self._lock.acquire(blocking, timeout)
+        if got:
+            self._state().depth += 1
+        return got
+
+    def release(self) -> None:
+        self._lock.release()
+        tls = self._state()
+        tls.depth -= 1
+        if tls.depth == 0 and tls.lines:
+            lines, tls.lines = tls.lines, []
+            for lg, level, text in lines:
+                self._emit(lg, level, text)
+
+    def held_by_me(self) -> bool:
+        """The calling thread holds the lock (also when a signal handler that
+        interrupted the holder asks)."""
+        return self._lock._is_owned()
+
+    def wait_free(self, timeout: float) -> bool:
+        """Wait until no other thread holds the lock. -> False at the timeout.
+        At once for a thread that holds it. It keeps nothing and writes no
+        deferred line, so a signal handler may call it."""
+        if not self._lock.acquire(timeout=timeout):
+            return False
+        self._lock.release()
+        return True
+
+    def __enter__(self) -> "_DeferringLock":
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        self.release()
+        return False
+
+    def log(self, lg, level: int, text: str) -> None:
+        tls = self._state()
+        if tls.depth > 0:
+            tls.lines.append((lg, level, text))
+        else:
+            self._emit(lg, level, text)
+
+    @staticmethod
+    def _emit(lg, level: int, text: str) -> None:
+        try:
+            lg.log(level, text)
+        except Exception:                                    # noqa: BLE001
+            pass     # a failing handler must not break the publish path
+
+
+class _DeferredLog:
+    """The `log` a `LinkHealth` writes to, routed through a `_DeferringLock`."""
+
+    def __init__(self, lg, lock: _DeferringLock):
+        self._lg = lg
+        self._lock = lock
+
+    def log(self, level: int, text: str) -> None:
+        self._lock.log(self._lg, level, text)
+
+
 class LinkHealth:
     """The connection state of one MQTT link, and its failure log, in ONE place.
 
@@ -552,7 +649,8 @@ class LinkHealth:
 
     def health(self, *, started: bool, pending, pending_dropped,
                retained_cached=None, retained_replayed=None,
-               loop_alive=None, loop_crashes=None) -> dict:
+               loop_alive=None, loop_crashes=None,
+               send_dropped_permanent=None, send_dropped_transient=None) -> dict:
         """The health() structure of MQTTTransport and bus_client, key for key.
 
         `pending` is how many messages are held for the first (or next)
@@ -574,6 +672,11 @@ class LinkHealth:
         to False whatever the link flag says: a crashed thread runs no
         `on_disconnect`, so the flag alone would keep reading True for a
         socket that is gone (seen on the live console, 2026-11-29).
+
+        `send_dropped_permanent` and `send_dropped_transient` count messages
+        lost to a failed send, since construction and never reset
+        ([CXC-SOB-HQ-R3-PERMANENT], [CXC-SOB-HQ-R4-TRANSIENT]); None on
+        bus_client, which keeps no queue.
         """
         snap = self.snapshot()
         if loop_alive is False:
@@ -582,7 +685,9 @@ class LinkHealth:
                 "pending_dropped": pending_dropped,
                 "retained_cached": retained_cached,
                 "retained_replayed": retained_replayed,
-                "loop_alive": loop_alive, "loop_crashes": loop_crashes}
+                "loop_alive": loop_alive, "loop_crashes": loop_crashes,
+                "send_dropped_permanent": send_dropped_permanent,
+                "send_dropped_transient": send_dropped_transient}
 
 
 class MQTTTransport(Transport):
@@ -629,6 +734,9 @@ class MQTTTransport(Transport):
         self._password = password
         self._topic_prefix = topic_prefix
         self._client = None
+        # The one queue lock ([CXC-SOB-IF-QUEUE-LOCKING], below). Created
+        # first because the link's log goes through it.
+        self._pending_lock = _DeferringLock()
         #: connected flag, consecutive failed connect attempts since the last
         #: CONNACK Success (counted from paho's on_connect_fail, so an outage
         #: is a NUMBER a health check can read, not a log line nobody does),
@@ -636,7 +744,8 @@ class MQTTTransport(Transport):
         #: `bus_client` through `LinkHealth`; the `_connected`,
         #: `_connect_failures`, `_last_connect_error` and `_fail_log`
         #: properties below read and write it.
-        self._link = LinkHealth(f"{broker}:{port}", log=logger,
+        self._link = LinkHealth(f"{broker}:{port}",
+                                log=_DeferredLog(logger, self._pending_lock),
                                 summary_every_s=self.FAILURE_LOG_SUMMARY_S)
         self._subscribers: dict[str, list[Callable[[BusMessage], None]]] = defaultdict(list)
         self._all_subscribers: list[Callable[[BusMessage], None]] = []
@@ -670,7 +779,34 @@ class MQTTTransport(Transport):
         # Re-entrant because the connect path logs while holding it, and a
         # log handler that publishes on the bus would re-enter `send()` on
         # the same thread: a plain Lock would deadlock paho's thread there.
-        self._pending_lock = threading.RLock()
+        #
+        # Held by `send()`, the connect callback, a flush and the retry
+        # ([CXC-SOB-IF-QUEUE-LOCKING]). A message stays in `_pending` while it
+        # is being published, so `health()["pending"]` never reads low. No log
+        # line is written with it held: `_DeferringLock` writes them after
+        # the outermost release.
+        self._send_dropped_permanent = 0
+        self._send_dropped_transient = 0
+        #: attempt state of the FRONT message only: only the front message is
+        #: ever attempted, so one count and one flag are enough. Both reset
+        #: when the front leaves the queue (published, dropped or shed).
+        self._front_attempts = 0
+        self._front_warned = False
+        #: the front message is being published (it is never shed at the cap).
+        self._inflight = False
+        #: monotonic time before which the retry thread attempts nothing; set
+        #: from the last failed attempt, so a burst of sends cannot move it.
+        self._next_attempt_at = 0.0
+        #: set by `stop()`, cleared by `start()`; no retry runs while set.
+        self._stopped = False
+        #: the retry threads and their stop events. `_retry_active` is the one
+        #: that may still attempt; a retired one is only finishing its log
+        #: lines. `_retry_ctl` guards the dict; it may be taken with the queue
+        #: lock held, never the other way round. Re-entrant, because a signal
+        #: handler that calls `stop()` may interrupt the thread that holds it.
+        self._retry_ctl = threading.RLock()
+        self._retry_threads: dict = {}
+        self._retry_active = None
         # [CXC-SOB-RETAINED-REASSERT-ON-RECONNECT] the last STATE payload this
         # transport sent per retained topic, replayed on every (re)connect so a
         # broker that lost its retained store is healed without waiting for a
@@ -695,6 +831,17 @@ class MQTTTransport(Transport):
     #: how many pre-connect messages to hold before dropping the OLDEST.
     #: A scene's startup burst is a handful; this is slack, not a buffer.
     PENDING_MAX = 64
+
+    #: a held message is dropped at its FLUSH_RETRY_MAX_ATTEMPTS-th counted
+    #: failed publish, and a failed message is not tried again within
+    #: FLUSH_RETRY_INTERVAL_S seconds, except at a connect
+    #: ([CXC-SOB-IF-RETRY-POLICY]). Read each time they are used, so a test
+    #: may set them on the class or on one instance.
+    FLUSH_RETRY_MAX_ATTEMPTS = 5
+    FLUSH_RETRY_INTERVAL_S = 1.0
+
+    #: how long `stop()` waits for a retry thread that is publishing.
+    STOP_JOIN_TIMEOUT_S = 10.0
 
     #: paho's reconnect backoff, in seconds: the first retry after RECONNECT_
     #: MIN_DELAY_S, doubling to a cap of RECONNECT_MAX_DELAY_S, reset on a
@@ -846,10 +993,22 @@ class MQTTTransport(Transport):
         The same bounded queue holds them; a never-started transport is visible
         through the cap, the counted overflow and `health()` (`started: False`,
         `pending: N`), not by discarding data.
+
+        A SEND WHILE THE QUEUE IS NOT EMPTY JOINS THE BACK of it, with the link
+        up or down ([CXC-SOB-HQ-R1-ORDER]); only a send that finds the queue
+        empty and the link up publishes, and that publish is its first attempt.
+        `send()` raises in exactly two cases ([CXC-SOB-IF-SEND-ERROR-MODEL]): a
+        permanent failure of that first attempt, and any failure of a `hold`
+        False message. A message that is queued is never serialised here.
         """
+        to_raise = None
+        # `hold` defaults to True: a message from a composebus that predates the
+        # field is an ordinary, held message.
+        hold = getattr(message, "hold", True)
         with self._pending_lock:
-            if not self._connected or self._client is None:
-                if not message.hold:
+            up = self._link_up()
+            if not hold:
+                if not up:
                     # THE DO-NOT-HOLD MARK ([BLOCK-TRANSPORT-MQTT]). The
                     # message declared itself worthless once stale; flushed on
                     # reconnect it would be aged from its arrival and read as
@@ -859,37 +1018,152 @@ class MQTTTransport(Transport):
                     self._pending_dropped += 1
                     self._pending_unheld += 1
                     return
+                # With the link up it goes out at once, ahead of the queue: it
+                # carries no order promise and is never retained. A failure
+                # reaches the caller, is counted and logged, and is not retried.
+                try:
+                    self._send_now(message)
+                except Exception as e:                       # noqa: BLE001
+                    self._count_lost_send(message, e)
+                    to_raise = e
+            elif self._pending or not up:
                 first_pre_start = self._client is None and not self._pending
                 self._pending.append(message)
                 if len(self._pending) > self.PENDING_MAX:
-                    self._pending.pop(0)
-                    self._pending_dropped += 1
-                    # VISIBLE, not per message: the first drop at the cap is
-                    # one WARNING, repeats are thinned on the same throttle as
-                    # connect failures (LinkHealth, SUMMARY_EVERY_S), and the
-                    # count is in health()["pending_dropped"]. A transport that
-                    # never connects would otherwise drop silently.
-                    self._link.throttled_log(
-                        logging.WARNING, "pre-connect queue overflow",
-                        f"MQTT pre-connect queue is full (cap "
-                        f"{self.PENDING_MAX}, transport "
-                        f"{'not started' if self._client is None else 'not connected'}); "
-                        f"dropping the oldest held message, first: "
-                        f"'{message.namespace}'",
-                        "MQTT pre-connect queue still full, dropping the oldest",
-                        extra=lambda: (f", {self._pending_dropped} dropped "
-                                       f"since the last flush"))
-                hold = True
+                    self._shed_oldest(message)
+                self._ensure_retry()
+                if first_pre_start:
+                    self._log(
+                        logging.INFO,
+                        f"MQTT transport not started yet; holding messages "
+                        f"until the first connect "
+                        f"(first: '{message.namespace}')")
             else:
-                hold = False
-        if hold:
-            if first_pre_start:
-                logger.info(
-                    f"MQTT transport not started yet; holding messages until "
-                    f"the first connect (first: '{message.namespace}')")
-            return
+                # Queue empty, link up: the message is the front, in flight
+                # (it counts in `pending` while it is published).
+                self._pending.append(message)
+                kind, exc = self._attempt_front()
+                if kind is _DROPPED_PERMANENT:
+                    to_raise = exc
+                elif kind is _FAILED:
+                    self._ensure_retry()
+        if to_raise is not None:
+            raise to_raise
 
-        self._send_now(message)
+    def _link_up(self) -> bool:
+        """The one "link up" signal: `health()["connected"]`, the link flag
+        AND a network loop not known dead, and a client to send through."""
+        return self._client is not None and self.is_connected
+
+    def _log(self, level: int, text: str) -> None:
+        """Log a line of this transport after the queue lock is released: at
+        once when the calling thread does not hold it."""
+        self._pending_lock.log(logger, level, text)
+
+    def _topic_or_namespace(self, message: BusMessage) -> str:
+        try:
+            return self._topic_for(message)
+        except Exception:                                    # noqa: BLE001
+            return str(getattr(message, "namespace", "?"))
+
+    def _shed_oldest(self, newest: BusMessage) -> None:
+        """The cap: drop the OLDEST queued message that is not in flight,
+        counted in `pending_dropped`, with the overflow WARNING (thinned on the
+        link's throttle). A shed message's attempt count goes with it."""
+        index = 1 if self._inflight else 0
+        del self._pending[index]
+        if index == 0:
+            self._front_attempts = 0
+            self._front_warned = False
+        self._pending_dropped += 1
+        # VISIBLE, not per message: the first drop at the cap is one WARNING,
+        # repeats are thinned on the same throttle as connect failures
+        # (LinkHealth, SUMMARY_EVERY_S), and the count is in
+        # health()["pending_dropped"]. A transport that never connects would
+        # otherwise drop silently.
+        state = ("not started" if self._client is None
+                 else "connected, retrying a failed send" if self._link_up()
+                 else "not connected")
+        self._link.throttled_log(
+            logging.WARNING, "pre-connect queue overflow",
+            f"MQTT pre-connect queue is full (cap "
+            f"{self.PENDING_MAX}, transport {state}); "
+            f"dropping the oldest held message, first: "
+            f"'{newest.namespace}'",
+            "MQTT pre-connect queue still full, dropping the oldest",
+            extra=lambda: (f", {self._pending_dropped} dropped "
+                           f"since the last flush"))
+
+    def _count_lost_send(self, message: BusMessage, exc: BaseException) -> None:
+        """A message that is gone for a failed send: count it in the counter of
+        its class and log ONE WARNING with the topic and the exception class,
+        never the exception text or the value ([CXC-SOB-IF-SEND-ERROR-MODEL])."""
+        topic = self._topic_or_namespace(message)
+        if isinstance(exc, _PERMANENT_ERRORS):
+            self._send_dropped_permanent += 1
+            self._log(logging.WARNING,
+                      f"MQTT dropped a message that can never be sent: "
+                      f"'{topic}' ({type(exc).__name__})")
+        else:
+            self._send_dropped_transient += 1
+            self._log(logging.WARNING,
+                      f"MQTT dropped a message after a failed send: "
+                      f"'{topic}' ({type(exc).__name__})")
+
+    def _pop_front(self) -> None:
+        del self._pending[0]
+        self._front_attempts = 0
+        self._front_warned = False
+
+    def _attempt_front(self):
+        """Publish the front message once. Called with the lock held; the
+        message stays in `_pending` while it is published.
+
+        -> `(kind, exception)`: `_SENT`; `_DROPPED_PERMANENT` or
+        `_DROPPED_TRANSIENT` (removed, counted, logged: the caller goes on to
+        the next message); or `_FAILED` (a transient failure that does not
+        drop it: it stays at the FRONT and nothing behind it is attempted)."""
+        message = self._pending[0]
+        self._inflight = True
+        try:
+            self._send_now(message)
+        except Exception as e:                               # noqa: BLE001
+            self._inflight = False
+            return self._after_failed_attempt(message, e)
+        finally:
+            self._inflight = False
+        self._pop_front()
+        return _SENT, None
+
+    def _after_failed_attempt(self, message: BusMessage, exc: Exception):
+        topic = self._topic_or_namespace(message)
+        name = type(exc).__name__
+        if isinstance(exc, _PERMANENT_ERRORS):
+            self._pop_front()
+            self._count_lost_send(message, exc)
+            return _DROPPED_PERMANENT, exc
+        # TRANSIENT. Only an attempt that failed with the link up counts.
+        if self._link_up():
+            self._front_attempts += 1
+        attempts = self._front_attempts
+        if attempts >= self.FLUSH_RETRY_MAX_ATTEMPTS:
+            self._pop_front()
+            self._send_dropped_transient += 1
+            self._log(logging.WARNING,
+                      f"MQTT dropped a message after {attempts} failed "
+                      f"send attempt(s): '{topic}' ({name})")
+            return _DROPPED_TRANSIENT, exc
+        self._next_attempt_at = _monotonic() + self.FLUSH_RETRY_INTERVAL_S
+        if not self._front_warned:
+            self._front_warned = True
+            self._log(logging.WARNING,
+                      f"MQTT send of '{topic}' failed ({name}); the message "
+                      f"stays at the front of the queue and is retried")
+        else:
+            self._log(logging.DEBUG,
+                      f"MQTT send of '{topic}' failed again ({name}), "
+                      f"attempt {attempts}")
+        return _FAILED, exc
 
     def _send_now(self, message: BusMessage):
         topic = self._topic_for(message)
@@ -920,14 +1194,16 @@ class MQTTTransport(Transport):
             # first line carries the fact; the storm carried nothing.
             if message.namespace not in self._large_payload_warned:
                 self._large_payload_warned.add(message.namespace)
-                logger.warning(
+                self._log(
+                    logging.WARNING,
                     f"Message to '{message.namespace}' is {size} bytes "
                     f"(over the {self.LARGE_PAYLOAD_WARN_BYTES}-byte runaway "
                     f"threshold). Reported ONCE per namespace per process; "
                     f"further oversized sends to this namespace are silent."
                 )
         elif size > self.GUIDELINE_PAYLOAD_BYTES:
-            logger.debug(
+            self._log(
+                logging.DEBUG,
                 f"Message to '{message.namespace}' is {size} bytes "
                 f"(exceeds the {self.GUIDELINE_PAYLOAD_BYTES}-byte DP-CIO-18 "
                 f"guideline; fine on MQTT, would need fragmenting on CAN/UART)"
@@ -1063,6 +1339,11 @@ class MQTTTransport(Transport):
 
     def start(self):
         """Connect to MQTT broker."""
+        # A transport that was stopped and is started again retries again.
+        with self._pending_lock:
+            with self._retry_ctl:
+                self._stopped = False
+            self._ensure_retry()
         if self._client is not None:
             return  # Already started (guard against double-start from bus + app)
 
@@ -1189,7 +1470,28 @@ class MQTTTransport(Transport):
         return SubscribeOptions(qos=1, noLocal=True)
 
     def stop(self):
-        """Disconnect from MQTT broker."""
+        """Disconnect from MQTT broker.
+
+        The held-queue retry ends first: it makes no attempt after `stop()`
+        returns. A connect flush that is running is NOT ended: what was held
+        goes out on the first connect ([CXC-SOB-PRE-START-HOLD]), so `stop()`
+        waits for it before it closes the connection.
+
+        Both waits share one limit, STOP_JOIN_TIMEOUT_S, so neither a publish
+        that does not return nor a flush that does not end can hang `stop()`.
+        It never waits for its own thread: not when a log handler on the retry
+        thread calls it, and not when a signal handler calls it on a thread
+        that holds the queue lock (see `_stop_retry`).
+        """
+        deadline = time.monotonic() + self.STOP_JOIN_TIMEOUT_S
+        self._stop_retry(deadline)
+        # The connect callback holds the queue lock from "connected" to
+        # "flushed", so once the lock is free no flush is under way.
+        if not self._pending_lock.wait_free(
+                max(0.0, deadline - time.monotonic())):
+            logger.warning("MQTT flush or send still running "
+                           f"{self.STOP_JOIN_TIMEOUT_S}s after stop(); "
+                           "closing the connection")
         if self._client:
             # disconnect() behind every pending packet, then join the loop.
             stop_network_loop(self._client)
@@ -1249,7 +1551,9 @@ class MQTTTransport(Transport):
                                  pending_dropped=self._pending_dropped,
                                  retained_cached=len(self._retained_cache),
                                  retained_replayed=self._retained_replayed,
-                                 loop_alive=alive, loop_crashes=crashes)
+                                 loop_alive=alive, loop_crashes=crashes,
+                                 send_dropped_permanent=self._send_dropped_permanent,
+                                 send_dropped_transient=self._send_dropped_transient)
 
     def _on_connect_fail(self, client, userdata):
         """paho could not open the connection; its loop thread will retry."""
@@ -1334,9 +1638,11 @@ class MQTTTransport(Transport):
         connect_started = _monotonic()
         try:
             if failed:
-                logger.info(f"MQTT connected after {failed} failed attempt(s)")
-            logger.info(f"MQTT connected to {self._broker}:{self._port} "
-                        f"(MQTT 5)")
+                self._log(logging.INFO,
+                          f"MQTT connected after {failed} failed attempt(s)")
+            self._log(logging.INFO,
+                      f"MQTT connected to {self._broker}:{self._port} "
+                      f"(MQTT 5)")
             opts = self._subscribe_options()
             namespaces = list(self._subscribers)
             patterns = list(self._pattern_topics)
@@ -1366,8 +1672,20 @@ class MQTTTransport(Transport):
             # ON-RECONNECT]): a topic sent by the flush is newer than any cached
             # copy and must go out once, so the replay runs after it and skips
             # whatever was sent from `connect_started` on.
-            self._flush_pending()
-            self._replay_retained(connect_started)
+            #
+            # Nothing raises out of the connect callback, and the replay runs
+            # whatever the flush did ([CXC-SOB-HQ-R5-UNCHANGED] (e)).
+            try:
+                self._flush_pending()
+            except Exception as e:                           # noqa: BLE001
+                self._log(logging.ERROR,
+                          f"MQTT flush on connect failed: {type(e).__name__}")
+            try:
+                self._replay_retained(connect_started)
+            except Exception as e:                           # noqa: BLE001
+                self._log(logging.ERROR,
+                          f"MQTT retained replay failed: {type(e).__name__}")
+            self._ensure_retry()
 
     def _replay_retained(self, connect_started: float) -> int:
         """Re-publish each cached retained STATE value, byte for byte, with its
@@ -1382,10 +1700,18 @@ class MQTTTransport(Transport):
         life is the live source's job, not this one's.
         """
         now = _monotonic()
-        replayed = skipped_flushed = skipped_expired = 0
+        replayed = skipped_flushed = skipped_expired = skipped_queued = 0
+        # A topic that still has a message in the queue is skipped: the cached
+        # value is older than the queued one ([CXC-SOB-HQ-R1B-REPLAY]). The
+        # skip ends when that message is published or dropped; a dropped one
+        # was never sent and leaves the cache entry as it was.
+        queued = {self._topic_or_namespace(m) for m in self._pending}
         for topic, entry in list(self._retained_cache.items()):
             if entry["sent_at"] >= connect_started:
                 skipped_flushed += 1
+                continue
+            if topic in queued:
+                skipped_queued += 1
                 continue
             remaining = entry["expiry"] - int(now - entry["sent_at"])
             if remaining < 1:
@@ -1397,14 +1723,16 @@ class MQTTTransport(Transport):
                     properties=_publish_properties(remaining))
                 replayed += 1
             except Exception as e:                           # noqa: BLE001
-                logger.error(f"MQTT retained replay of '{topic}' failed: "
-                             f"{type(e).__name__}: {e}")
+                self._log(logging.ERROR,
+                          f"MQTT retained replay of '{topic}' failed: "
+                          f"{type(e).__name__}: {e}")
         self._retained_replayed = replayed
-        logger.info(
+        self._log(
+            logging.INFO,
             f"MQTT retained replay: {replayed} topic(s) replayed, "
-            f"{skipped_flushed + skipped_expired} skipped "
+            f"{skipped_flushed + skipped_expired + skipped_queued} skipped "
             f"({skipped_flushed} sent by this connect's flush, "
-            f"{skipped_expired} expired)")
+            f"{skipped_expired} expired, {skipped_queued} still queued)")
         return replayed
 
     def _forget_if_superseded(self, topic: str, payload: dict, mqtt_msg) -> None:
@@ -1421,15 +1749,15 @@ class MQTTTransport(Transport):
             if entry is not None and entry["identity"] != identity:
                 del self._retained_cache[topic]
 
-    @staticmethod
-    def _resub(do, what: str) -> None:
+    def _resub(self, do, what: str) -> None:
         """One re-subscribe on connect; a failure is logged, never fatal to
         the rest of the connect (the other subscriptions and the flush)."""
         try:
             do()
         except Exception as e:                               # noqa: BLE001
-            logger.error(f"MQTT re-subscribe of '{what}' on connect failed: "
-                         f"{type(e).__name__}: {e}")
+            self._log(logging.ERROR,
+                      f"MQTT re-subscribe of '{what}' on connect failed: "
+                      f"{type(e).__name__}: {e}")
 
     @staticmethod
     def _sub(client, topic: str, options) -> None:
@@ -1440,67 +1768,158 @@ class MQTTTransport(Transport):
             client.subscribe(topic, options=options)
 
     def _flush_pending(self) -> int:
-        """Publish everything held across the connect boundary, in order."""
-        unheld, self._pending_unheld = self._pending_unheld, 0
-        if not self._pending:
-            if unheld:
-                self._pending_dropped = 0
-                logger.info(f"MQTT reconnected; {unheld} do-not-hold "
-                            f"message(s) were dropped while disconnected")
-            return 0
-        held, self._pending = self._pending, []
-        dropped, self._pending_dropped = self._pending_dropped, 0
-        for i, msg in enumerate(held):
-            try:
-                self._send_now(msg)
-            except Exception as e:                           # noqa: BLE001
-                # [w-32] paho can raise mid-flush (the link drops again during
-                # the reconnect flush). The queue was already swapped out, so
-                # the unsent tail, the message that raised included, would be
-                # gone: not in `_pending`, not counted, not logged. Put it
-                # back and RETURN rather than re-raise: this runs in the
-                # `finally` of `_on_connect_ok`, where an exception would skip
-                # the retained replay and surface in paho's network thread.
-                self._requeue_unsent(held[i:], dropped, unheld, e)
-                return i
-        overflow = dropped - unheld
-        unheld_note = (f"; {unheld} do-not-hold message(s) dropped while "
-                       f"disconnected" if unheld else "")
-        if overflow:
-            logger.warning(
-                f"MQTT flushed {len(held)} pre-connect message(s); "
-                f"{overflow} older one(s) were dropped "
-                f"(queue cap {self.PENDING_MAX}){unheld_note}")
-        else:
-            logger.info(f"MQTT flushed {len(held)} pre-connect "
-                        f"message(s){unheld_note}")
-        return len(held)
+        """Publish everything held, in order, from the front. -> how many went
+        out.
 
-    def _requeue_unsent(self, tail: list, dropped: int, unheld: int,
-                        error: Exception) -> None:
-        """Put a flush's unsent tail back at the FRONT of `_pending`, ahead of
-        anything queued while the flush ran, in order [w-32].
-
-        The same rules as `send()` while disconnected: a do-not-hold message is
-        never held (dropped, counted in `_pending_dropped` and
-        `_pending_unheld`), and the queue stays within PENDING_MAX by dropping
-        the OLDEST, counted in `_pending_dropped`. The drop counts the flush
-        had already taken (and not yet reported) are put back, so the next
-        flush reports them."""
+        A flush attempts the front message at once, whatever the retry
+        interval ([CXC-SOB-HQ-R2-RETRY]). A message that can never be sent is
+        dropped, counted and logged, and the flush goes on to the next at
+        once; any other failure keeps the message at the FRONT and ends the
+        flush, and the retry thread (or the next connect) tries it again. The
+        queue is never swapped out: a message stays in `_pending` while it is
+        published, so a send that arrives meanwhile joins the back."""
         with self._pending_lock:
-            kept = [m for m in tail if m.hold]
-            not_held = len(tail) - len(kept)
-            queue = kept + self._pending
-            over = max(0, len(queue) - self.PENDING_MAX)
-            self._pending = queue[over:]
-            self._pending_dropped += dropped + not_held + over
-            self._pending_unheld += unheld + not_held
-            requeued = len(self._pending)
-        logger.warning(
-            f"MQTT flush failed ({type(error).__name__}: {error}); "
-            f"{len(kept)} message(s) re-queued "
-            f"({requeued} held now, {not_held} do-not-hold dropped, "
-            f"{over} oldest dropped at the cap {self.PENDING_MAX})")
+            if not self._pending:
+                unheld, self._pending_unheld = self._pending_unheld, 0
+                if unheld:
+                    self._pending_dropped = 0
+                    self._log(logging.INFO,
+                              f"MQTT reconnected; {unheld} do-not-hold "
+                              f"message(s) were dropped while disconnected")
+                return 0
+            return self._drain()
+
+    def _drain(self, retry: bool = False) -> int:
+        """Attempt the front message until the queue is empty or a transient
+        failure keeps one at the front. The lock is held. -> messages sent.
+        After `stop()` the RETRY attempts no further message: the rest stays
+        queued and pending. A connect flush finishes what it started, and
+        `stop()` waits for it."""
+        sent = 0
+        while self._pending:
+            if retry and self._stopped:
+                return sent
+            kind, _ = self._attempt_front()
+            if kind is _SENT:
+                sent += 1
+            elif kind is _FAILED:
+                return sent
+        # The queue is empty: report the drops counted since the last report.
+        unheld, self._pending_unheld = self._pending_unheld, 0
+        dropped, self._pending_dropped = self._pending_dropped, 0
+        if sent or dropped:
+            overflow = dropped - unheld
+            unheld_note = (f"; {unheld} do-not-hold message(s) dropped while "
+                           f"disconnected" if unheld else "")
+            if overflow:
+                self._log(
+                    logging.WARNING,
+                    f"MQTT flushed {sent} pre-connect message(s); "
+                    f"{overflow} older one(s) were dropped "
+                    f"(queue cap {self.PENDING_MAX}){unheld_note}")
+            else:
+                self._log(logging.INFO,
+                          f"MQTT flushed {sent} pre-connect "
+                          f"message(s){unheld_note}")
+        return sent
+
+    # ------------------------------------------------------------------
+    # The retry ([CXC-SOB-HQ-R2-RETRY]). A thread of its own, never paho's.
+    # ------------------------------------------------------------------
+    def _ensure_retry(self) -> None:
+        """Start the retry thread if there is something to retry: the link is
+        up, the queue is not empty, nothing is running and `stop()` has not
+        been called. The lock is held. The thread ends when the queue is empty
+        or the link is down, so an idle transport has no thread.
+
+        Nothing is raised. The stop flag, the registration and the start are
+        one step under `_retry_ctl`, so a `stop()` on another thread never sees
+        a thread that has not started, and none starts after it set its flag.
+        (A `stop()` from a signal handler on THIS thread can land inside the
+        step: the thread may then still start, and ends without an attempt.)
+        If the thread cannot start, nothing records a retry as running: one
+        WARNING is logged and the next send or connect tries again.
+        `_retry_ctl` is taken with the queue lock held, never the other way
+        round."""
+        if (self._stopped or not self._pending
+                or self._retry_active is not None or not self._link_up()):
+            return
+        stop_event = threading.Event()
+        thread = threading.Thread(target=self._retry_main, args=(stop_event,),
+                                  name="mqtt-held-retry", daemon=True)
+        failed = None
+        with self._retry_ctl:
+            if self._stopped:
+                return
+            self._retry_threads[thread] = stop_event
+            try:
+                thread.start()
+            except Exception as e:                           # noqa: BLE001
+                self._retry_threads.pop(thread, None)
+                failed = e
+            else:
+                self._retry_active = thread
+        if failed is not None:
+            self._log(logging.WARNING,
+                      f"MQTT held-queue retry could not start "
+                      f"({type(failed).__name__}); will try again on the "
+                      f"next send or connect")
+
+    def _retry_main(self, stop_event: threading.Event) -> None:
+        """Try the front message again `FLUSH_RETRY_INTERVAL_S` after its last
+        failed attempt, until the queue is empty, the link is down (the next
+        connect flushes) or `stop()` is called. Each pass takes the queue lock
+        and releases it before waiting, and its log lines are written after
+        the release."""
+        me = threading.current_thread()
+        try:
+            while True:
+                wait = None
+                with self._pending_lock:
+                    if (stop_event.is_set() or self._stopped
+                            or not self._pending or not self._link_up()):
+                        if self._retry_active is me:
+                            self._retry_active = None
+                        return
+                    now = _monotonic()
+                    if now >= self._next_attempt_at:
+                        self._drain(retry=True)
+                    else:
+                        wait = self._next_attempt_at - now
+                if wait is not None:
+                    stop_event.wait(wait)
+        except Exception as e:                               # noqa: BLE001
+            logger.error(f"MQTT held-queue retry stopped: {type(e).__name__}")
+        finally:
+            with self._pending_lock:
+                if self._retry_active is me:
+                    self._retry_active = None
+            with self._retry_ctl:
+                self._retry_threads.pop(me, None)
+
+    def _stop_retry(self, deadline: float) -> None:
+        """End the retry: no attempt after this returns, no thread left.
+
+        A caller that holds the queue lock is a signal handler (or a publish)
+        on a thread inside `send()`, `start()` or the connect. It joins
+        nothing: the retry thread may not have started yet, and it needs that
+        lock to end. It cannot be publishing, since a publish holds the lock.
+        Its event and `_stopped` are set, so it ends without an attempt as
+        soon as the interrupted call releases the lock."""
+        with self._retry_ctl:
+            self._stopped = True
+            running = list(self._retry_threads.items())
+        for _, stop_event in running:
+            stop_event.set()
+        if self._pending_lock.held_by_me():
+            return
+        me = threading.current_thread()
+        for thread, _ in running:
+            if thread is not me:
+                thread.join(max(0.0, deadline - time.monotonic()))
+                if thread.is_alive():
+                    logger.warning("MQTT held-queue retry did not end within "
+                                   f"{self.STOP_JOIN_TIMEOUT_S}s of stop()")
 
     def _on_disconnect(self, client, userdata, rc, properties=None):
         self._connected = False

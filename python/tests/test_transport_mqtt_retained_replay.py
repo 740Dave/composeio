@@ -395,13 +395,19 @@ def test_a_failed_publish_is_not_cached_and_so_never_replayed(world):
     """The entry is recorded only after publish returned without raising: a send
     that failed was never on the wire, so it is not a value to restore."""
     world.connect()
+    # One attempt only: the failed message is dropped at once ([CXC-SOB-HQ-R4-TRANSIENT]),
+    # so after the restart nothing is queued for the topic and only a wrong replay of
+    # it could reach the broker.
+    world.t.FLUSH_RETRY_MAX_ATTEMPTS = 1
     world.client.fail_publish = True
-    with pytest.raises(RuntimeError):
-        world.t.send(_state())
+    world.t.send(_state())
     world.client.fail_publish = False
+    assert world.t.health()["pending"] == 0
+    assert world.t.health()["send_dropped_transient"] == 1
     assert TOPIC not in world.t._retained_cache
     world.outage_and_restart()
-    assert world.broker.read(TOPIC) is None, "a send that raised was replayed"
+    assert TOPIC not in world.t._retained_cache
+    assert world.broker.read(TOPIC) is None, "a send that failed was replayed"
     assert world.broker.count(TOPIC) == 0
 
 
@@ -410,12 +416,18 @@ def test_a_failed_publish_leaves_the_previous_good_value_cached(world):
     world.t.send(_state(value=[{"id": "good"}]))
     good = _first_payload(world)
     world.client.fail_publish = True
-    with pytest.raises(RuntimeError):
-        world.t.send(_state(value=[{"id": "lost"}]))
+    # A transient failure of the first attempt queues the newer message and does
+    # not raise ([CXC-SOB-HQ-R4-TRANSIENT]); the cache keeps the previous good entry.
+    world.t.send(_state(value=[{"id": "lost"}]))
+    assert world.t.health()["pending"] == 1
+    _check_byte_equal(good, world.t._retained_cache[TOPIC]["payload"])
     world.client.fail_publish = False
     world.outage_and_restart()
+    # The replay skips a topic that still has a message in the queue
+    # ([CXC-SOB-HQ-R1B-REPLAY]): the connect's flush publishes the newer value,
+    # and the broker does not end on the older cached one.
     got, _ = world.broker.read(TOPIC)
-    _check_byte_equal(good, got)
+    assert "lost" in got and "good" not in got
 
 
 def test_only_state_is_cached(world):
@@ -559,7 +571,14 @@ def test_planted_replay_before_flush_is_caught(world, monkeypatch):
     real_replay = MQTTTransport._replay_retained
 
     def replay_first(self):
-        real_replay(self, float("inf"))             # replays everything, knows no flush
+        # replays everything, knows neither the flush nor the queue (the replay
+        # skips a queued topic, [CXC-SOB-HQ-R1B-REPLAY], so the queue is hidden)
+        with self._pending_lock:
+            queued, self._pending = self._pending, []
+            try:
+                real_replay(self, float("inf"))
+            finally:
+                self._pending = queued
         return real_flush(self)
     monkeypatch.setattr(MQTTTransport, "_flush_pending", replay_first)
     world.connect()
