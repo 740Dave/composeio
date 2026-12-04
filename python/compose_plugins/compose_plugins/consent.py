@@ -350,6 +350,129 @@ def eula_text_shown(rendered: str, prompt: Any) -> bool:
     return eula.text in rendered
 
 
+def _check_runs_as(manifest: Manifest, runs_as: str) -> None:
+    """``runs_as`` must be a known isolation level, and not below the
+    manifest's ``isolation_floor``."""
+    if runs_as not in ISOLATION_LEVELS:
+        raise ConsentRefused(f"runs_as {runs_as!r} REFUSED: must be one of "
+                             f"{list(ISOLATION_LEVELS)}")
+    floor = manifest.isolation_floor
+    if ISOLATION_LEVELS.index(runs_as) < ISOLATION_LEVELS.index(floor):
+        raise ConsentRefused(f"runs_as {runs_as!r} REFUSED: below the plug-in's "
+                             f"isolation floor {floor!r}")
+
+
+def _line(prev: "set[str] | None", label: str, value: str, grant: "str | None" = None,
+          kind: str = "field") -> ConsentLine:
+    """One consent line. ``prev`` is the previously granted set, None on a
+    first install; the line is ``added`` when it carries a grant that ``prev``
+    does not cover."""
+    return ConsentLine(label, value, grant,
+                       added=bool(grant and prev is not None and not _covered(grant, prev)),
+                       kind=kind)
+
+
+def _code_owners_line(prev: "set[str] | None", data: dict) -> ConsentLine:
+    owners = data.get("codeowners")
+    if owners is None:
+        return _line(prev, "code owners", ABSENT)
+    if not owners:
+        return _line(prev, "code owners", NONE_DECLARED)
+    return _line(prev, "code owners", ", ".join(owners)
+                 + " (as declared by the package; not a verified publisher identity)")
+
+
+def _runs_as_line(prev: "set[str] | None", previous_runs_as: "str | None",
+                  runs_as: str) -> ConsentLine:
+    """The "runs as" line, marked ``added`` when a re-consent would run the
+    plug-in with LESS isolation than before."""
+    dropped = prev is not None and level_drops(previous_runs_as, runs_as)
+    return ConsentLine("runs as", runs_as if not dropped else
+                       f"{runs_as} (was {previous_runs_as}: LESS isolation than before)",
+                       None, added=dropped)
+
+
+def _code_lines(prev: "set[str] | None", data: dict) -> "list[ConsentLine]":
+    reqs = data["requirements"]
+    if not reqs:
+        return [_line(prev, "code this installs", NONE_DECLARED)]
+    return [_line(prev, "code this installs", r, code_grant(r)) for r in reqs]
+
+
+def _bus_lines(prev: "set[str] | None", manifest: Manifest) -> "list[ConsentLine]":
+    if "bus" not in manifest.data:
+        return [_line(prev, "publishes", ABSENT + " — no bus needed"),
+                _line(prev, "subscribes", ABSENT + " — no bus needed")]
+    out = []
+    if not manifest.publishes:
+        out.append(_line(prev, "publishes", NONE_DECLARED))
+    out.extend(_line(prev, "publishes", f"{ns} {t}", bus_publish_grant(ns, t))
+               for ns, t in manifest.publishes)
+    if not manifest.subscribes:
+        out.append(_line(prev, "subscribes", NONE_DECLARED))
+    out.extend(_line(prev, "subscribes", f"{ns} {t}", bus_subscribe_grant(ns, t))
+               for ns, t in manifest.subscribes)
+    return out
+
+
+def _permission_lines(prev: "set[str] | None", manifest: Manifest) -> "list[ConsentLine]":
+    """The declared permissions under their one heading; nothing at all when
+    none is declared."""
+    net, fs = manifest.network_permissions, manifest.filesystem_permissions
+    out = []
+    if net or fs:
+        out.append(_line(prev, "permissions", PERMISSIONS_HEADING, kind="heading"))
+        out.extend(_line(prev, "permission", f"{d} {t}: {why}", network_grant(d, t),
+                         "permission")
+                   for d, t, why in net)
+        out.extend(_line(prev, "permission", f"{a} {p}: {why}", filesystem_grant(a, p),
+                         "permission")
+                   for a, p, why in fs)
+    return out
+
+
+def _host_lines(prev: "set[str] | None", manifest: Manifest, host: str,
+                render_host_section: HostSectionRenderer) -> "list[ConsentLine]":
+    """The lines of THIS host's own section, as the host renders them."""
+    perms = _host_permissions(manifest, host, render_host_section)
+    label = f"{host} permissions"
+    if not perms:
+        return [_line(prev, label, NONE_DECLARED)]
+    return [_line(prev, label, p.text, p.grant) for p in perms]
+
+
+def _ui_line(manifest: Manifest) -> ConsentLine:
+    ui = manifest.ui
+    return ConsentLine("ui", "none declared" if ui is None else "; ".join(
+        f"{k}: {json.dumps(ui[k])}" if k in ui else f"{k}: none declared"
+        for k in ("port_arg", "ui_path", "health_path")))
+
+
+def _declaration_lines(manifest: Manifest, caps: "tuple[str, ...]",
+                       ui_exposure: str) -> "list[ConsentLine]":
+    # (0.3) the capabilities line, then one advisory line each, after the
+    # permission lines and before the EULA block; nothing at all for a manifest
+    # that declares none, so a 0.2 manifest renders as under 0.2
+    out = []
+    if caps:
+        out.append(ConsentLine("capabilities", ", ".join(caps) + CAPABILITIES_SUFFIX))
+    if ui_exposure == "beyond-loopback":     # (0.5) [CXC-PC-V05-UI-EXPOSURE] rule (5)
+        out.append(_ui_line(manifest))
+    out.extend(ConsentLine("advisory", ADVISORY_LINE.format(pointer=a.field), kind="advisory")
+               for a in manifest.advisories)
+    return out
+
+
+def _consent_warnings(manifest: Manifest,
+                      host_warnings: "Iterable[dict] | None") -> "tuple[ConsentWarning, ...]":
+    """Every warning shown: the plug-in's in declared order, then the host's."""
+    warnings = tuple(ConsentWarning("plugin", w["id"], w["title"], w["text"])
+                     for w in manifest.warnings)
+    warnings += tuple(ConsentWarning("host", w["id"], w["title"], w["text"])
+                      for w in (host_warnings or ()))
+    return warnings
+
+
 def render_consent(manifest: Manifest, *, host: str, runs_as: str,
                    render_host_section: HostSectionRenderer,
                    previous_granted: "Iterable[str] | None" = None,
@@ -371,89 +494,28 @@ def render_consent(manifest: Manifest, *, host: str, runs_as: str,
     """
     if not isinstance(manifest, Manifest):
         raise TypeError("render_consent takes a validated Manifest")
-    if runs_as not in ISOLATION_LEVELS:
-        raise ConsentRefused(f"runs_as {runs_as!r} REFUSED: must be one of "
-                             f"{list(ISOLATION_LEVELS)}")
-    floor = manifest.isolation_floor
-    if ISOLATION_LEVELS.index(runs_as) < ISOLATION_LEVELS.index(floor):
-        raise ConsentRefused(f"runs_as {runs_as!r} REFUSED: below the plug-in's "
-                             f"isolation floor {floor!r}")
+    _check_runs_as(manifest, runs_as)
     data = manifest.data
     prev = None if previous_granted is None else set(previous_granted)
 
-    def line(label: str, value: str, grant: "str | None" = None,
-             kind: str = "field") -> ConsentLine:
-        return ConsentLine(label, value, grant,
-                           added=bool(grant and prev is not None and not _covered(grant, prev)),
-                           kind=kind)
-
     out: list[ConsentLine] = [
-        line("name", data["name"]),
-        line("version", data["version"]),
-        line("description", data["description"]),
+        _line(prev, "name", data["name"]),
+        _line(prev, "version", data["version"]),
+        _line(prev, "description", data["description"]),
+        _code_owners_line(prev, data),
+        _line(prev, "documentation", data["documentation"]),
     ]
-    owners = data.get("codeowners")
-    if owners is None:
-        out.append(line("code owners", ABSENT))
-    elif not owners:
-        out.append(line("code owners", NONE_DECLARED))
-    else:
-        out.append(line("code owners", ", ".join(owners)
-                        + " (as declared by the package; not a verified publisher identity)"))
-    out.append(line("documentation", data["documentation"]))
     if "license" in data:      # 0.2 license-line: no line at all when not declared
-        out.append(line("license", data["license"] + LICENSE_SUFFIX))
-    out.append(line("run form", data["run"]["form"]))
-    dropped = prev is not None and level_drops(previous_runs_as, runs_as)
-    out.append(ConsentLine("runs as", runs_as if not dropped else
-                           f"{runs_as} (was {previous_runs_as}: LESS isolation than before)",
-                           None, added=dropped))
-    reqs = data["requirements"]
-    if not reqs:
-        out.append(line("code this installs", NONE_DECLARED))
-    else:
-        out.extend(line("code this installs", r, code_grant(r)) for r in reqs)
-    if "bus" not in data:
-        out.append(line("publishes", ABSENT + " — no bus needed"))
-        out.append(line("subscribes", ABSENT + " — no bus needed"))
-    else:
-        if not manifest.publishes:
-            out.append(line("publishes", NONE_DECLARED))
-        out.extend(line("publishes", f"{ns} {t}", bus_publish_grant(ns, t))
-                   for ns, t in manifest.publishes)
-        if not manifest.subscribes:
-            out.append(line("subscribes", NONE_DECLARED))
-        out.extend(line("subscribes", f"{ns} {t}", bus_subscribe_grant(ns, t))
-                   for ns, t in manifest.subscribes)
-    net, fs = manifest.network_permissions, manifest.filesystem_permissions
-    if net or fs:
-        out.append(line("permissions", PERMISSIONS_HEADING, kind="heading"))
-        out.extend(line("permission", f"{d} {t}: {why}", network_grant(d, t), "permission")
-                   for d, t, why in net)
-        out.extend(line("permission", f"{a} {p}: {why}", filesystem_grant(a, p), "permission")
-                   for a, p, why in fs)
-    perms = _host_permissions(manifest, host, render_host_section)
-    label = f"{host} permissions"
-    if not perms:
-        out.append(line(label, NONE_DECLARED))
-    out.extend(line(label, p.text, p.grant) for p in perms)
-    # (0.3) the capabilities line, then one advisory line each, after the
-    # permission lines and before the EULA block; nothing at all for a manifest
-    # that declares none, so a 0.2 manifest renders as under 0.2
+        out.append(_line(prev, "license", data["license"] + LICENSE_SUFFIX))
+    out.append(_line(prev, "run form", data["run"]["form"]))
+    out.append(_runs_as_line(prev, previous_runs_as, runs_as))
+    out += _code_lines(prev, data)
+    out += _bus_lines(prev, manifest)
+    out += _permission_lines(prev, manifest)
+    out += _host_lines(prev, manifest, host, render_host_section)
     caps = manifest.capabilities
-    if caps:
-        out.append(ConsentLine("capabilities", ", ".join(caps) + CAPABILITIES_SUFFIX))
-    if ui_exposure == "beyond-loopback":     # (0.5) [CXC-PC-V05-UI-EXPOSURE] rule (5)
-        ui = manifest.ui
-        out.append(ConsentLine("ui", "none declared" if ui is None else "; ".join(
-            f"{k}: {json.dumps(ui[k])}" if k in ui else f"{k}: none declared"
-            for k in ("port_arg", "ui_path", "health_path"))))
-    out.extend(ConsentLine("advisory", ADVISORY_LINE.format(pointer=a.field), kind="advisory")
-               for a in manifest.advisories)
-    warnings = tuple(ConsentWarning("plugin", w["id"], w["title"], w["text"])
-                     for w in manifest.warnings)
-    warnings += tuple(ConsentWarning("host", w["id"], w["title"], w["text"])
-                      for w in (host_warnings or ()))
+    out += _declaration_lines(manifest, caps, ui_exposure)
+    warnings = _consent_warnings(manifest, host_warnings)
 
     granted = sorted({ln.grant for ln in out if ln.grant})
     added = tuple(added_grants(prev, granted)) if prev is not None else ()
