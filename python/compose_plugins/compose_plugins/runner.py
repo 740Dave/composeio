@@ -47,7 +47,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from composebus.transport import BusMessage, MessageType
 
@@ -385,9 +385,18 @@ class SubprocessPlugin:
         if (msg.namespace, msg.type.name) in self.subscribes:
             self._send(frame_from_message(msg))
 
+    def _lines(self) -> "Iterator[bytes]":
+        """What the child sends, to the end of the stream. A child that ends with the host's
+        bytes unread RESETS the link on Linux, where macOS gives an end of file: the same end,
+        and ``_on_eof`` reads the reason from the child's exit."""
+        try:
+            yield from self._rfile
+        except ConnectionResetError:
+            return
+
     def _read_loop(self) -> None:
         try:
-            for raw in self._rfile:
+            for raw in self._lines():
                 self._handle_line(raw)
                 if self.status.startswith("failed"):
                     break

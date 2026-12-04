@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **On Linux, a plug-in process that ends early is reported with its own reason.** When the
+  process ended before it had read everything the host sent, the status was
+  `failed(reader error ConnectionResetError: ...)`, even when the host had asked it to stop. It is
+  now the exit code or signal and the process's last line on stderr, as on macOS.
+
 ## 0.5.3 (2026-12-04)
 
 ### Added
