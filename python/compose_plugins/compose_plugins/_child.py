@@ -30,34 +30,94 @@ HEALTH_POLL_S = 0.2
 RUNNER_OPTIONS = {"--fd": True}
 
 
-def main(argv: "list[str] | None" = None) -> int:
-    # the runner's OWN options, by name; each is read once, from the front. Whatever follows
-    # them is the tokens a host appended for a declared ``ui``: read once, below, to recover
-    # the port, and passed to nothing else. A valid port declaration such as "--fd {port}" or
-    # "-h {port}" therefore cannot collide (its words come after the runner's own).
-    words = list(sys.argv[1:] if argv is None else argv)
+def _leading_options(words: "list[str]") -> "tuple[dict[str, str], int] | None":
+    """The runner's own options at the front of ``words``, each read once, and how many words
+    they took. None, with the reason on stderr, when one has no value or the first word is an
+    option the runner does not know."""
     given: "dict[str, str]" = {}
     i = 0
     while i < len(words) and words[i] in RUNNER_OPTIONS and words[i] not in given:
         if i + 1 >= len(words):
             print(f"runner option {words[i]} needs a value", file=sys.stderr)
-            return 2
+            return None
         given[words[i]] = words[i + 1]
         i += 2
     if i == 0 and words and words[0].startswith("-"):
         print(f"unknown runner option {words[0]!r} (the options are {sorted(RUNNER_OPTIONS)})",
               file=sys.stderr)
-        return 2
+        return None
+    return given, i
+
+
+def _runner_words(words: "list[str]") -> "tuple[argparse.Namespace, list[str]] | None":
+    """The runner's own options as a namespace, and the words after them (what a host
+    appended). None, with the reason on stderr, when the options are refused."""
+    leading = _leading_options(words)
+    if leading is None:
+        return None
+    given, i = leading
     missing = [o for o, required in RUNNER_OPTIONS.items() if required and o not in given]
     if missing:
         print(f"runner option {missing[0]} is required", file=sys.stderr)
-        return 2
+        return None
     try:
         args = argparse.Namespace(fd=int(given["--fd"]))
     except ValueError:
         print(f"runner option --fd {given['--fd']!r} is not an int", file=sys.stderr)
+        return None
+    return args, words[i:]
+
+
+def _handshake(read_obj) -> "dict | None":
+    """Read ``configure`` then ``start``; the configure frame, or None, with the reason on
+    stderr, when either frame is another one."""
+    cfg = read_obj()
+    if cfg.get("_ctl") != "configure":
+        print("protocol: first frame must be _ctl=configure", file=sys.stderr)
+        return None
+    if read_obj().get("_ctl") != "start":
+        print("protocol: second frame must be _ctl=start", file=sys.stderr)
+        return None
+    return cfg
+
+
+def _extra_word_refused(template: "list[str] | None", appended: "list[str]") -> bool:
+    """True, with the reason on stderr, when a word stands before the port tokens (or, with no
+    ``ui`` declared, anywhere after the runner's own options)."""
+    extra = appended[:len(appended) - len(template)] if template else appended
+    if not extra:
+        return False
+    # a word before the port tokens that is not a runner option
+    what = "duplicate" if extra[0] in RUNNER_OPTIONS else "unknown"
+    # the ui-port heading only when the plug-in declares a ui (otherwise there are no
+    # port tokens to speak of)
+    why = ("ui port not recovered: " if template else "") + \
+        f"{what} runner option {extra[0]!r}" + (" before the port tokens" if template else "")
+    print(f"{why} (the options are {sorted(RUNNER_OPTIONS)})", file=sys.stderr)
+    return True
+
+
+def _recovered_ui_port(template: "list[str] | None", appended: "list[str]",
+                       from_sys_argv: bool) -> "int | None":
+    """The port a host appended for a declared ``ui``, or None when the manifest declares
+    none. Raises ``RunnerRefused`` when the tokens do not give one."""
+    if template is None:
+        return None
+    ui_port = recover_ui_port(template, appended)
+    if from_sys_argv:       # the plug-in must not see the port tokens in sys.argv
+        del sys.argv[len(sys.argv) - len(template):]
+    return ui_port
+
+
+def main(argv: "list[str] | None" = None) -> int:
+    # the runner's OWN options, by name; each is read once, from the front. Whatever follows
+    # them is the tokens a host appended for a declared ``ui``: read once, below, to recover
+    # the port, and passed to nothing else. A valid port declaration such as "--fd {port}" or
+    # "-h {port}" therefore cannot collide (its words come after the runner's own).
+    parsed = _runner_words(list(sys.argv[1:] if argv is None else argv))
+    if parsed is None:
         return 2
-    appended = words[i:]
+    args, appended = parsed
     sock = socket.socket(fileno=args.fd)
     rfile = sock.makefile("rb")
     wlock = threading.Lock()
@@ -78,35 +138,20 @@ def main(argv: "list[str] | None" = None) -> int:
             raise SystemExit(4)
         return obj
 
-    cfg = read_obj()
-    if cfg.get("_ctl") != "configure":
-        print("protocol: first frame must be _ctl=configure", file=sys.stderr)
-        return 4
-    if read_obj().get("_ctl") != "start":
-        print("protocol: second frame must be _ctl=start", file=sys.stderr)
+    cfg = _handshake(read_obj)
+    if cfg is None:
         return 4
     for p in reversed(cfg["sys_path"]):
         sys.path.insert(0, p)
     publishes = {tuple(x) for x in cfg["publishes"]}
     template = cfg.get("ui_port_arg")      # None: the manifest declares no ``ui``
-    ui_port = None
-    extra = appended[:len(appended) - len(template)] if template else appended
-    if extra:       # a word before the port tokens that is not a runner option
-        what = "duplicate" if extra[0] in RUNNER_OPTIONS else "unknown"
-        # the ui-port heading only when the plug-in declares a ui (otherwise there are no
-        # port tokens to speak of)
-        why = ("ui port not recovered: " if template else "") + \
-            f"{what} runner option {extra[0]!r}" + (" before the port tokens" if template else "")
-        print(f"{why} (the options are {sorted(RUNNER_OPTIONS)})", file=sys.stderr)
+    if _extra_word_refused(template, appended):
         return 2
-    if template is not None:
-        try:
-            ui_port = recover_ui_port(template, appended)
-            if argv is None:       # the plug-in must not see the port tokens in sys.argv
-                del sys.argv[len(sys.argv) - len(template):]
-        except RunnerRefused as exc:
-            print(str(exc), file=sys.stderr)
-            return 3
+    try:
+        ui_port = _recovered_ui_port(template, appended, from_sys_argv=argv is None)
+    except RunnerRefused as exc:
+        print(str(exc), file=sys.stderr)
+        return 3
 
     from composebus.bus import ComposeIOBus
     bus = ComposeIOBus(bus_id=f"child-{cfg['domain']}")
