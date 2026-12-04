@@ -511,6 +511,20 @@ class _DeferringLock:
             for lg, level, text in lines:
                 self._emit(lg, level, text)
 
+    def held_by_me(self) -> bool:
+        """The calling thread holds the lock (also when a signal handler that
+        interrupted the holder asks)."""
+        return self._lock._is_owned()
+
+    def wait_free(self, timeout: float) -> bool:
+        """Wait until no other thread holds the lock. -> False at the timeout.
+        At once for a thread that holds it. It keeps nothing and writes no
+        deferred line, so a signal handler may call it."""
+        if not self._lock.acquire(timeout=timeout):
+            return False
+        self._lock.release()
+        return True
+
     def __enter__(self) -> "_DeferringLock":
         self.acquire()
         return self
@@ -787,8 +801,10 @@ class MQTTTransport(Transport):
         self._stopped = False
         #: the retry threads and their stop events. `_retry_active` is the one
         #: that may still attempt; a retired one is only finishing its log
-        #: lines. `_retry_ctl` guards the dict, never held with the lock.
-        self._retry_ctl = threading.Lock()
+        #: lines. `_retry_ctl` guards the dict; it may be taken with the queue
+        #: lock held, never the other way round. Re-entrant, because a signal
+        #: handler that calls `stop()` may interrupt the thread that holds it.
+        self._retry_ctl = threading.RLock()
         self._retry_threads: dict = {}
         self._retry_active = None
         # [CXC-SOB-RETAINED-REASSERT-ON-RECONNECT] the last STATE payload this
@@ -1456,14 +1472,26 @@ class MQTTTransport(Transport):
     def stop(self):
         """Disconnect from MQTT broker.
 
-        The held-queue retry ends first: no attempt is made after `stop()`
-        returns and its thread has been joined. It takes no queue lock, so it
-        cannot deadlock with a retry that is publishing (it waits for that
-        publish, up to STOP_JOIN_TIMEOUT_S), and it does not join the calling
-        thread itself, which is the case when a log handler running on the
-        retry thread calls it: that thread ends as the handler returns.
+        The held-queue retry ends first: it makes no attempt after `stop()`
+        returns. A connect flush that is running is NOT ended: what was held
+        goes out on the first connect ([CXC-SOB-PRE-START-HOLD]), so `stop()`
+        waits for it before it closes the connection.
+
+        Both waits share one limit, STOP_JOIN_TIMEOUT_S, so neither a publish
+        that does not return nor a flush that does not end can hang `stop()`.
+        It never waits for its own thread: not when a log handler on the retry
+        thread calls it, and not when a signal handler calls it on a thread
+        that holds the queue lock (see `_stop_retry`).
         """
-        self._stop_retry()
+        deadline = time.monotonic() + self.STOP_JOIN_TIMEOUT_S
+        self._stop_retry(deadline)
+        # The connect callback holds the queue lock from "connected" to
+        # "flushed", so once the lock is free no flush is under way.
+        if not self._pending_lock.wait_free(
+                max(0.0, deadline - time.monotonic())):
+            logger.warning("MQTT flush or send still running "
+                           f"{self.STOP_JOIN_TIMEOUT_S}s after stop(); "
+                           "closing the connection")
         if self._client:
             # disconnect() behind every pending packet, then join the loop.
             stop_network_loop(self._client)
@@ -1761,14 +1789,15 @@ class MQTTTransport(Transport):
                 return 0
             return self._drain()
 
-    def _drain(self) -> int:
+    def _drain(self, retry: bool = False) -> int:
         """Attempt the front message until the queue is empty or a transient
         failure keeps one at the front. The lock is held. -> messages sent.
-        After `stop()` no further message is attempted: the rest stays queued
-        and pending."""
+        After `stop()` the RETRY attempts no further message: the rest stays
+        queued and pending. A connect flush finishes what it started, and
+        `stop()` waits for it."""
         sent = 0
         while self._pending:
-            if self._stopped:
+            if retry and self._stopped:
                 return sent
             kind, _ = self._attempt_front()
             if kind is _SENT:
@@ -1804,11 +1833,14 @@ class MQTTTransport(Transport):
         or the link is down, so an idle transport has no thread.
 
         Nothing is raised. The stop flag, the registration and the start are
-        one step under `_retry_ctl`, so `stop()` never sees a thread that has
-        not started and no thread starts after `stop()` set its flag. If the
-        thread cannot start, nothing records a retry as running: one WARNING
-        is logged and the next send or connect tries again. `_retry_ctl` is
-        taken with the queue lock held, never the other way round."""
+        one step under `_retry_ctl`, so a `stop()` on another thread never sees
+        a thread that has not started, and none starts after it set its flag.
+        (A `stop()` from a signal handler on THIS thread can land inside the
+        step: the thread may then still start, and ends without an attempt.)
+        If the thread cannot start, nothing records a retry as running: one
+        WARNING is logged and the next send or connect tries again.
+        `_retry_ctl` is taken with the queue lock held, never the other way
+        round."""
         if (self._stopped or not self._pending
                 or self._retry_active is not None or not self._link_up()):
             return
@@ -1851,7 +1883,7 @@ class MQTTTransport(Transport):
                         return
                     now = _monotonic()
                     if now >= self._next_attempt_at:
-                        self._drain()
+                        self._drain(retry=True)
                     else:
                         wait = self._next_attempt_at - now
                 if wait is not None:
@@ -1865,17 +1897,26 @@ class MQTTTransport(Transport):
             with self._retry_ctl:
                 self._retry_threads.pop(me, None)
 
-    def _stop_retry(self) -> None:
-        """End the retry: no attempt after this returns, no thread left."""
+    def _stop_retry(self, deadline: float) -> None:
+        """End the retry: no attempt after this returns, no thread left.
+
+        A caller that holds the queue lock is a signal handler (or a publish)
+        on a thread inside `send()`, `start()` or the connect. It joins
+        nothing: the retry thread may not have started yet, and it needs that
+        lock to end. It cannot be publishing, since a publish holds the lock.
+        Its event and `_stopped` are set, so it ends without an attempt as
+        soon as the interrupted call releases the lock."""
         with self._retry_ctl:
             self._stopped = True
             running = list(self._retry_threads.items())
         for _, stop_event in running:
             stop_event.set()
+        if self._pending_lock.held_by_me():
+            return
         me = threading.current_thread()
         for thread, _ in running:
             if thread is not me:
-                thread.join(self.STOP_JOIN_TIMEOUT_S)
+                thread.join(max(0.0, deadline - time.monotonic()))
                 if thread.is_alive():
                     logger.warning("MQTT held-queue retry did not end within "
                                    f"{self.STOP_JOIN_TIMEOUT_S}s of stop()")
