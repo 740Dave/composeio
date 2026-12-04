@@ -149,10 +149,10 @@ def test_leakcheck_job_references_no_token():
 
 # ---- the gate's decision on a merge group: its one line names which answer ------------------------------------------------
 
-def _decide(tmp_path, text_same, suite="success", leak="success", render="success"):
-    env = {"EVENT": "merge_group", "SUITE": suite, "LEAK": leak, "TEXT_SAME": text_same}
-    if render is not None:  # None = RENDER not in the environment at all (the step's env is a fixed list)
-        env["RENDER"] = render
+def _decide(tmp_path, text_same, **results):
+    """Every job succeeded, except as ``results`` says; None = not in the environment at all (the step's env is a fixed list)."""
+    env = {"EVENT": "merge_group", "TEXT_SAME": text_same, **dict.fromkeys(["SUITE", "RENDER", "PYTHON", "PLUGINS", "LEAK"], "success"), **results}
+    env = {k: v for k, v in env.items() if v is not None}
     rc, _, log = _run_step(_step("decide"), tmp_path, env, {})
     return rc, log
 
@@ -179,12 +179,13 @@ def test_decide_success_only_when_text_unchanged(tmp_path):
 
 
 @needs_bash
-@pytest.mark.parametrize("render", ["failure", "cancelled", "skipped", None])
-def test_decide_fails_and_names_render_when_render_is_not_success(tmp_path, render):
-    # everything else green: suite, leakcheck and the PR text; only the render job's result differs
-    rc, log = _decide(tmp_path, "true", render=render)
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", None])
+@pytest.mark.parametrize("job", ["render", "python", "plugins"])
+def test_decide_fails_and_names_the_job_that_is_not_success(tmp_path, job, result):
+    # everything else green: the other jobs and the PR text; only this job's result differs
+    rc, log = _decide(tmp_path, "true", **{job.upper(): result})
     assert rc != 0, log
-    assert f"render: {render or ''}" in log
+    assert f"; {job}: {result or ''};" in log
 
 
 # ---- the tool: a read failure is a distinct exit, and nothing but a digest is ever printed -----------------------------

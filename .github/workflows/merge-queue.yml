@@ -1,12 +1,14 @@
 # merge-queue: the checks behind GitHub's merge queue, the only route to main once the branch rules require `merge-gate`.
 #
 # WHAT RUNS WHEN. The branch rules require one check, the job `merge-gate`. It decides, and it names what it needs:
-#   pull_request   `suite` and `render` on the PR's head. Both must succeed before GitHub lets the PR be queued.
-#                  `leakcheck` is skipped by design. `render (x86_64, advisory)` runs here only, and gates nothing.
+#   pull_request   `suite`, `render`, `python` and `plugins` on the PR's head. All four must succeed before GitHub lets the PR
+#                  be queued. `leakcheck` is skipped by design. `render (x86_64, advisory)` runs here only, and gates nothing.
 #   merge_group    GitHub has made the commit that would land (a merge of the PR onto main, on a gh-readonly-queue/ branch).
-#                  `suite`, `render` and `leakcheck` run on that commit, all three must succeed, and the PR's title and body
-#                  must still be the text the leak check scanned. GitHub then moves main to that same commit.
+#                  Those four and `leakcheck` run on that commit, all five must succeed, and the PR's title and body must still
+#                  be the text the leak check scanned. GitHub then moves main to that same commit.
 #   anything else  red. A skipped, cancelled, failed or missing result is never a yes.
+# The test folders: `suite` runs python/composebus/tests, `render` python/tests/render, `python` the rest of python/tests, and
+# `plugins` python/compose_plugins/tests. The other suites (tests/, scripts/tests, services/, ...) run in the commit hook only.
 #
 # THE LEAK CHECK runs on the self-hosted runner that holds the private vocabulary, which never goes into a GitHub secret, a
 # hosted runner or a log. The job RUNS NO CODE OF THE CHANGE: it checks out the group's base, which must be main's tip (so every
@@ -225,6 +227,111 @@ jobs:
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
           case "$msg" in "ADVISORY FAIL"*) echo "::warning title=render x86_64 advisory::$msg" ;; esac
 
+  python:
+    # python/tests without tests/render (the `render` job has that folder). The same runner, packages and install lines as
+    # `render`, because these tests import the render engine too.
+    name: python
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      COMPOSEIO_OVERLAY_ENV: none
+      SDL_VIDEODRIVER: dummy
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: system libraries skia-python needs (see `render`), and mosquitto for the real-broker tests
+        # Those tests start their own broker on a free loopback port. The package also starts one on port 1883 as a service:
+        # it is stopped, so that no test can reach a broker it did not start.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libexpat1 zlib1g mosquitto
+          sudo systemctl disable --now mosquitto
+      - name: install composebus, composeio (editable, from this checkout) and the dependencies (the lines of `render`)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet ./python/composebus
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -e "./python[render,mqtt,terminal,ws,uart,mcp,dev]" \
+            "skia-python==144.0.post2" pillow pysdl2-dll
+          # factlattice (public release snapshot) is what composeio.decision_ops and composeio.defect_ops import (the parser
+          # and the engine's config/store/tools/lint). Pinned to a full commit sha, so the render result never moves with the
+          # default branch; bump the sha on purpose. It brings its own dependency (pydantic>=2.12).
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "factlattice @ git+https://github.com/BurnettZone/factlattice@19fd34c50f380a914894ccd2dfa4eef4d533fcf4"
+          "$RUNNER_TEMP/venv/bin/python" -c "import factlattice, factlattice_engine.tools, factlattice_engine.lint, composeio.decision_ops.core; print('factlattice import ok')"
+          "$RUNNER_TEMP/venv/bin/python" -c "import skia, platform; print('skia-python', skia.__version__, platform.system(), platform.machine())"
+      - name: python test suite (python/tests without tests/render)
+        # A test that runs past faulthandler_timeout (seconds) ends the run with its traceback, so a hang names itself.
+        # -rfEs lists each failure, error and skip with its reason. pytest exits 5, so the job is red, when it collects nothing.
+        working-directory: python
+        run: |
+          mkdir -p "$RUNNER_TEMP/python-out"
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -rfEs -p no:cacheprovider tests --ignore=tests/render \
+            -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true \
+            --junitxml="$RUNNER_TEMP/python-out/python-junit.xml" 2>&1 | tee "$RUNNER_TEMP/python-out/python-suite.txt"; exit "${PIPESTATUS[0]}"
+        shell: bash
+      - name: upload the results
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: python-ubuntu-24.04-arm
+          path: ${{ runner.temp }}/python-out
+          retention-days: 14
+          if-no-files-found: warn
+
+  plugins:
+    # python/compose_plugins/tests. Nothing here is compiled for one machine type, so it runs on x86_64, whose image documents
+    # the Node.js that the schema-pattern tests need. The version is fixed, not `latest`, because which tests skip depends on
+    # the image's Python (its Unicode version).
+    name: plugins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      COMPOSEIO_OVERLAY_ENV: none
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: the system programs the tests call (lsof reads which process holds a port; node compares regular expressions)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lsof
+          node --version
+      - name: install composebus, composeio (editable, from this checkout) and the test tools
+        # composeio is here for the test that compares its settings check with the library's; psutil is what the runner tests import.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet ./python/composebus
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -e "./python[dev]" -r python/compose_plugins/tests/requirements.txt psutil
+      - name: plug-in library test suite (python/compose_plugins/tests)
+        # PYTHONPATH as in scripts/pre-commit-tests.sh: the tests start `python -m compose_plugins...` children, and from python/
+        # the bare folder of that name would be imported as an empty package.
+        working-directory: python
+        run: |
+          mkdir -p "$RUNNER_TEMP/plugins-out"
+          export PYTHONPATH="$PWD/compose_plugins:$PWD/composebus"
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -rfEs -p no:cacheprovider compose_plugins/tests \
+            -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true \
+            --junitxml="$RUNNER_TEMP/plugins-out/plugins-junit.xml" 2>&1 | tee "$RUNNER_TEMP/plugins-out/plugins-suite.txt"; exit "${PIPESTATUS[0]}"
+        shell: bash
+      - name: upload the results
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: plugins-ubuntu-24.04
+          path: ${{ runner.temp }}/plugins-out
+          retention-days: 14
+          if-no-files-found: warn
+
   leakcheck:
     name: leakcheck
     if: github.event_name == 'merge_group'
@@ -297,7 +404,7 @@ jobs:
   merge-gate:
     # The one required check. GitHub counts a SKIPPED required job as passed, so this job always runs and answers itself.
     name: merge-gate
-    needs: [suite, render, leakcheck]
+    needs: [suite, render, python, plugins, leakcheck]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -343,6 +450,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           SUITE: ${{ needs.suite.result }}
           RENDER: ${{ needs.render.result }}
+          PYTHON: ${{ needs.python.result }}
+          PLUGINS: ${{ needs.plugins.result }}
           LEAK: ${{ needs.leakcheck.result }}
           TEXT_SAME: ${{ steps.text.outputs.same }}
         run: |
@@ -353,13 +462,15 @@ jobs:
             not-scanned) text="not scanned (leakcheck stopped first)" ;;
             *) text="no answer" ;;
           esac
+          tests=RED
+          if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$PYTHON" = success ] && [ "$PLUGINS" = success ]; then tests=GREEN; fi
           verdict=RED
           case "$EVENT" in
             pull_request)
               text="not read (the merge group reads it)"
-              if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$LEAK" = skipped ]; then verdict=GREEN; fi ;;
+              if [ "$tests" = GREEN ] && [ "$LEAK" = skipped ]; then verdict=GREEN; fi ;;
             merge_group)
-              if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$LEAK" = success ] && [ "$TEXT_SAME" = true ]; then verdict=GREEN; fi ;;
+              if [ "$tests" = GREEN ] && [ "$LEAK" = success ] && [ "$TEXT_SAME" = true ]; then verdict=GREEN; fi ;;
           esac
-          echo "merge-gate: $verdict on ${EVENT:-no event}: suite: $SUITE; render: $RENDER; leakcheck (main's checks): $LEAK; PR text: $text"
+          echo "merge-gate: $verdict on ${EVENT:-no event}: suite: $SUITE; render: $RENDER; python: $PYTHON; plugins: $PLUGINS; leakcheck (main's checks): $LEAK; PR text: $text"
           test "$verdict" = GREEN
