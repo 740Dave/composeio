@@ -125,6 +125,72 @@ def operator_problem(operator: Any) -> "str | None":
     return None
 
 
+def _positive_int(obj: dict, key: str) -> bool:
+    return _is_int(obj[key]) and obj[key] >= 1
+
+
+def _text_matches(obj: dict, key: str, pattern: "re.Pattern[str]") -> bool:
+    return isinstance(obj[key], str) and pattern.fullmatch(obj[key]) is not None
+
+
+def _event_key_set_is_0_3(obj: dict, event: Any, is_abort: bool) -> "bool | None":
+    """Whose key set ``obj`` has: False for a 0.2 event, True for a 0.3 entry,
+    None for neither (a mixture, a missing key or an unknown one)."""
+    base = set(EVENT_KEYS) | (set(ABORT_KEYS) if is_abort else set())
+    if set(obj) == base:
+        return False
+    if set(obj) == base | set(NEW_KEYS) | ({DATA_KEY} if event == "uninstall" else set()):
+        return True
+    return None
+
+
+def _event_identity_ok(obj: dict, v03: bool) -> bool:
+    """seq, at, host, event and domain: when, where, what and of which plug-in."""
+    return (_positive_int(obj, "seq")
+            and _text_matches(obj, "at", _AT_RE)
+            and _text_matches(obj, "host", _NAME_RE)
+            and obj["event"] in (EVENTS_0_3 if v03 else EVENTS)
+            and _text_matches(obj, "domain", _NAME_RE))
+
+
+def _event_transition_ok(obj: dict) -> bool:
+    """The two states, the version, the manifest hash, and a consent that is
+    present exactly when its basis is not ``none``."""
+    return (obj["from_state"] in LIFECYCLE_STATES and obj["to_state"] in LIFECYCLE_STATES
+            and isinstance(obj["version"], str) and obj["version"] != ""
+            and _text_matches(obj, "manifest_sha256", _SHA_RE)
+            and obj["consent_basis"] in CONSENT_BASES
+            and (obj["consent"] is None) == (obj["consent_basis"] == "none"))
+
+
+def _event_consent_ok(obj: dict) -> bool:
+    """No consent, or one that the consent-record reader accepts."""
+    if obj["consent"] is None:
+        return True
+    from .consent import ConsentRecord
+    try:
+        ConsentRecord.from_json(obj["consent"])
+    except Exception:            # noqa: BLE001 - any refusal is a bad value
+        return False
+    return True
+
+
+def _event_abort_values_ok(obj: dict) -> bool:
+    return (_positive_int(obj, "aborts_seq")
+            and isinstance(obj["reason"], str) and len(obj["reason"]) <= 200
+            and _CLASS_RE.fullmatch(obj["reason"]) is not None)
+
+
+def _event_0_3_values_ok(obj: dict, event: Any, is_abort: bool) -> bool:
+    want_result = ("aborted" if is_abort else "declined" if event == "decline" else "ok")
+    cid = obj["consent_id"]
+    return (operator_problem(obj["operator"]) is None
+            and obj["result"] == want_result
+            and (cid is None) == (obj["consent"] is None)
+            and (cid is None or (isinstance(cid, str) and _SHA_RE.fullmatch(cid) is not None))
+            and (event != "uninstall" or obj[DATA_KEY] in DATA_CHOICES))
+
+
 def _event_problem(obj: Any) -> "str | None":
     """The reason code for an event object that is NOT a valid event (apart
     from seq ordering), or None. Accepts a valid 0.2 event or a valid 0.3
@@ -133,42 +199,17 @@ def _event_problem(obj: Any) -> "str | None":
         return "not-an-object"
     event = obj.get("event")
     is_abort = event == "abort"
-    base = set(EVENT_KEYS) | (set(ABORT_KEYS) if is_abort else set())
-    if set(obj) == base:
-        v03 = False
-    elif set(obj) == base | set(NEW_KEYS) | ({DATA_KEY} if event == "uninstall" else set()):
-        v03 = True
-    else:
+    v03 = _event_key_set_is_0_3(obj, event, is_abort)
+    if v03 is None:
         return "bad-keys"
-    ok = (_is_int(obj["seq"]) and obj["seq"] >= 1
-          and isinstance(obj["at"], str) and _AT_RE.fullmatch(obj["at"]) is not None
-          and isinstance(obj["host"], str) and _NAME_RE.fullmatch(obj["host"]) is not None
-          and obj["event"] in (EVENTS_0_3 if v03 else EVENTS)
-          and isinstance(obj["domain"], str) and _NAME_RE.fullmatch(obj["domain"]) is not None
-          and obj["from_state"] in LIFECYCLE_STATES and obj["to_state"] in LIFECYCLE_STATES
-          and isinstance(obj["version"], str) and obj["version"] != ""
-          and isinstance(obj["manifest_sha256"], str)
-          and _SHA_RE.fullmatch(obj["manifest_sha256"]) is not None
-          and obj["consent_basis"] in CONSENT_BASES
-          and (obj["consent"] is None) == (obj["consent_basis"] == "none"))
-    if ok and obj["consent"] is not None:
-        from .consent import ConsentRecord
-        try:
-            ConsentRecord.from_json(obj["consent"])
-        except Exception:            # noqa: BLE001 - any refusal is a bad value
-            ok = False
-    if ok and is_abort:
-        ok = (_is_int(obj["aborts_seq"]) and obj["aborts_seq"] >= 1
-              and isinstance(obj["reason"], str) and len(obj["reason"]) <= 200
-              and _CLASS_RE.fullmatch(obj["reason"]) is not None)
-    if ok and v03:
-        want_result = ("aborted" if is_abort else "declined" if event == "decline" else "ok")
-        cid = obj["consent_id"]
-        ok = (operator_problem(obj["operator"]) is None
-              and obj["result"] == want_result
-              and (cid is None) == (obj["consent"] is None)
-              and (cid is None or (isinstance(cid, str) and _SHA_RE.fullmatch(cid) is not None))
-              and (event != "uninstall" or obj[DATA_KEY] in DATA_CHOICES))
+    # The order is the contract: the first check that fails ends the judgement, so
+    # the consent record is read only for an event whose own values are good, and
+    # the abort values come before the 0.3 values.
+    ok = (_event_identity_ok(obj, v03)
+          and _event_transition_ok(obj)
+          and _event_consent_ok(obj)
+          and (not is_abort or _event_abort_values_ok(obj))
+          and (not v03 or _event_0_3_values_ok(obj, event, is_abort)))
     return None if ok else "bad-value"
 
 
@@ -285,92 +326,150 @@ class InstallLogFinding:
     message: str
 
 
-def install_log_findings(log_path: Path, installs_path: Path) -> "tuple[InstallLogFinding, ...]":
-    """Compare the valid events of the log with ``installs.json``; read both
-    afresh; write nothing; never raise ([CXC-PC-V02-INSTALL-LOG-DIVERGENCE],
-    -MALFORMED-LINES, -FINDINGS-METHOD)."""
-    out: "list[InstallLogFinding]" = []
-    raw: "bytes | None"
+def _unreadable(name: str, exc: BaseException) -> InstallLogFinding:
+    return InstallLogFinding("unreadable", None, None, None, None,
+                             f"{name} cannot be read ({safe_class_name(exc)})")
+
+
+def _read_log_bytes(log_path: Path, out: "list[InstallLogFinding]") -> "bytes | None":
+    """The log's bytes (none for a log that is not there); or None, and one
+    ``unreadable`` finding added to ``out``."""
     try:
-        raw = log_path.read_bytes() if log_path.exists() or log_path.is_symlink() else b""
+        return log_path.read_bytes() if log_path.exists() or log_path.is_symlink() else b""
     except Exception as exc:                   # noqa: BLE001 - never raises
-        out.append(InstallLogFinding("unreadable", None, None, None, None,
-                                     f"installs.jsonl cannot be read ({safe_class_name(exc)})"))
-        raw = None                             # and installs.json is still read
+        out.append(_unreadable("installs.jsonl", exc))
+        return None                            # and installs.json is still read
+
+
+def _read_records(installs_path: Path, out: "list[InstallLogFinding]") -> "dict | None":
+    """The records of ``installs.json`` (none for a file that is not there); or
+    None, and one ``unreadable`` finding added to ``out``."""
     try:
         records = json.loads(installs_path.read_text(encoding="utf-8")) \
             if installs_path.exists() else {}
         if not isinstance(records, dict):
             raise ValueError("installs.json is not an object")
     except Exception as exc:                   # noqa: BLE001 - never raises
-        out.append(InstallLogFinding("unreadable", None, None, None, None,
-                                     f"installs.json cannot be read ({safe_class_name(exc)})"))
-        records = None
-    if raw is None:      # no log to compare: only the unreadable finding(s)
-        return tuple(out)
-    events, problems, gaps = _scan_bytes(raw)
-    for n, code in problems:
-        out.append(InstallLogFinding("malformed-line", None, None, n, code,
-                                     f"installs.jsonl line {n} is malformed ({code}) "
-                                     "and is skipped"))
-    for n, seq in gaps:
-        out.append(InstallLogFinding("seq-gap", None, seq, n, None,
-                                     f"installs.jsonl seq jumps to {seq} at line {n}"))
-    # [CXC-PC-V03-RULING-DATA-DELETE-ORDER] step 4 failed: a staging folder is left
+        out.append(_unreadable("installs.json", exc))
+        return None
+    return records
+
+
+def _line_findings(problems: "list[tuple[int, str]]",
+                   gaps: "list[tuple[int, int]]") -> "list[InstallLogFinding]":
+    """One ``malformed-line`` for each problem, then one ``seq-gap`` for each gap."""
+    out = [InstallLogFinding("malformed-line", None, None, n, code,
+                             f"installs.jsonl line {n} is malformed ({code}) "
+                             "and is skipped")
+           for n, code in problems]
+    out.extend(InstallLogFinding("seq-gap", None, seq, n, None,
+                                 f"installs.jsonl seq jumps to {seq} at line {n}")
+               for n, seq in gaps)
+    return out
+
+
+def _staged_data_names(installs_path: Path) -> "list[str]":
+    """The sorted names of the staging folders left under ``data``."""
     try:
         data_dir = installs_path.parent / "data"
-        left = sorted(p.name for p in data_dir.iterdir()
+        return sorted(p.name for p in data_dir.iterdir()
                       if p.name.startswith(".deleting-")) if data_dir.is_dir() else []
     except Exception:                          # noqa: BLE001 - never raises
-        left = []
-    for name in left:
+        return []
+
+
+def _staged_data_findings(installs_path: Path) -> "list[InstallLogFinding]":
+    # [CXC-PC-V03-RULING-DATA-DELETE-ORDER] step 4 failed: a staging folder is left
+    out = []
+    for name in _staged_data_names(installs_path):
         m = _STAGED_RE.fullmatch(name)
         out.append(InstallLogFinding(
             "staged-data-left", m.group(1) if m else None, int(m.group(2)) if m else None,
             None, None,
             f"data/{name} is a data folder staged for deletion by an uninstall that "
             "succeeded but could not remove it; a host cleanup may remove it"))
+    return out
+
+
+def _last_snapshot_event_by_domain(events: "list[dict]") -> "dict[str, dict]":
+    """For each domain, the last event that wrote a snapshot and was not aborted."""
+    aborted = {e["aborts_seq"] for e in events if e["event"] == "abort"}
+    last_by_domain: "dict[str, dict]" = {}
+    for e in events:
+        if e["event"] != "abort" and e["seq"] not in aborted \
+                and e["event"] not in NON_SNAPSHOT_EVENTS:
+            last_by_domain[e["domain"]] = e
+    return last_by_domain
+
+
+def _unreflected_event_findings(events: "list[dict]",
+                                records: dict) -> "list[InstallLogFinding]":
+    out = []
+    for domain, e in _last_snapshot_event_by_domain(events).items():
+        rec = records.get(domain)
+        at = _record_seq(rec)
+        if not isinstance(rec, dict) or at < e["seq"]:
+            out.append(InstallLogFinding(
+                "unreflected-event", domain, e["seq"], None, None,
+                f"installs.jsonl event {e['seq']} ({e['event']} of {domain} "
+                f"{e['version']}) is not reflected in installs.json "
+                f"(record is at event {at})"))
+    return out
+
+
+def _snapshot_changed_findings(events: "list[dict]",
+                               records: dict) -> "list[InstallLogFinding]":
+    # A record whose event_seq names an event, but which no longer says what that
+    # event did: installs.json was rewritten with no event appended (a library
+    # older than the log, which keeps the unknown event_seq key, or a hand edit).
+    out = []
+    by_seq = {e["seq"]: e for e in events}
+    for domain, rec in records.items():
+        at = _record_seq(rec)
+        e = by_seq.get(at) if at > 0 else None
+        if not isinstance(rec, dict) or e is None or e["domain"] != domain \
+                or e["event"] == "abort" or e["event"] in NON_SNAPSHOT_EVENTS:
+            continue
+        differs = _snapshot_differs(rec, e)
+        if differs:
+            out.append(InstallLogFinding(
+                "snapshot-changed-without-event", domain, at, None, None,
+                f"installs.json record for {domain} is at event {at} "
+                f"({e['event']}) but differs from it in {', '.join(differs)}; "
+                "installs.json changed without an installs.jsonl event"))
+    return out
+
+
+def _snapshot_ahead_findings(events: "list[dict]",
+                             records: dict) -> "list[InstallLogFinding]":
+    out = []
+    last = events[-1]["seq"] if events else 0
+    for domain, rec in records.items():
+        at = _record_seq(rec)
+        if at > last:
+            out.append(InstallLogFinding(
+                "snapshot-ahead", domain, None, None, None,
+                f"installs.json record for {domain} is at event {at}, beyond the "
+                f"last event {last} of installs.jsonl"))
+    return out
+
+
+def install_log_findings(log_path: Path, installs_path: Path) -> "tuple[InstallLogFinding, ...]":
+    """Compare the valid events of the log with ``installs.json``; read both
+    afresh; write nothing; never raise ([CXC-PC-V02-INSTALL-LOG-DIVERGENCE],
+    -MALFORMED-LINES, -FINDINGS-METHOD)."""
+    out: "list[InstallLogFinding]" = []
+    raw = _read_log_bytes(log_path, out)
+    records = _read_records(installs_path, out)
+    if raw is None:      # no log to compare: only the unreadable finding(s)
+        return tuple(out)
+    events, problems, gaps = _scan_bytes(raw)
+    out.extend(_line_findings(problems, gaps))
+    out.extend(_staged_data_findings(installs_path))
     if records is not None:
-        aborted = {e["aborts_seq"] for e in events if e["event"] == "abort"}
-        last_by_domain: "dict[str, dict]" = {}
-        for e in events:
-            if e["event"] != "abort" and e["seq"] not in aborted \
-                    and e["event"] not in NON_SNAPSHOT_EVENTS:
-                last_by_domain[e["domain"]] = e
-        for domain, e in last_by_domain.items():
-            rec = records.get(domain)
-            at = _record_seq(rec)
-            if not isinstance(rec, dict) or at < e["seq"]:
-                out.append(InstallLogFinding(
-                    "unreflected-event", domain, e["seq"], None, None,
-                    f"installs.jsonl event {e['seq']} ({e['event']} of {domain} "
-                    f"{e['version']}) is not reflected in installs.json "
-                    f"(record is at event {at})"))
-        # A record whose event_seq names an event, but which no longer says what that
-        # event did: installs.json was rewritten with no event appended (a library
-        # older than the log, which keeps the unknown event_seq key, or a hand edit).
-        by_seq = {e["seq"]: e for e in events}
-        for domain, rec in records.items():
-            at = _record_seq(rec)
-            e = by_seq.get(at) if at > 0 else None
-            if not isinstance(rec, dict) or e is None or e["domain"] != domain \
-                    or e["event"] == "abort" or e["event"] in NON_SNAPSHOT_EVENTS:
-                continue
-            differs = _snapshot_differs(rec, e)
-            if differs:
-                out.append(InstallLogFinding(
-                    "snapshot-changed-without-event", domain, at, None, None,
-                    f"installs.json record for {domain} is at event {at} "
-                    f"({e['event']}) but differs from it in {', '.join(differs)}; "
-                    "installs.json changed without an installs.jsonl event"))
-        last = events[-1]["seq"] if events else 0
-        for domain, rec in records.items():
-            at = _record_seq(rec)
-            if at > last:
-                out.append(InstallLogFinding(
-                    "snapshot-ahead", domain, None, None, None,
-                    f"installs.json record for {domain} is at event {at}, beyond the "
-                    f"last event {last} of installs.jsonl"))
+        out.extend(_unreflected_event_findings(events, records))
+        out.extend(_snapshot_changed_findings(events, records))
+        out.extend(_snapshot_ahead_findings(events, records))
     out.sort(key=lambda f: (f.kind, f.domain or "", f.line or 0, f.seq or 0))
     return tuple(out)
 

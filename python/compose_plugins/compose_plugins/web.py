@@ -143,43 +143,22 @@ class PluginManagerApp:
         return [data]
 
     def _route(self, environ: dict, prefix: str, identity: str) -> str:
-        method = environ.get("REQUEST_METHOD", "GET")
-        parts = [p for p in environ.get("PATH_INFO", "/").split("/") if p]
-        lists = self._form_lists(environ) if method == "POST" else {}
-        form = {k: v[0] for k, v in lists.items()}
-        if method == "POST":
-            self._csrf_check(environ, form, identity)   # nothing below runs if refused
-        elif method != "GET":
-            raise _Response("405 Method Not Allowed", self._page(prefix, "Not allowed", ""))
+        """The route table: which path and method reach which screen or manager
+        call. Every branch that is more than one call is a ``_route`` helper below."""
+        method, parts, lists, form = self._request_fields(environ)
+        self._admit(environ, prefix, method, form, identity)   # nothing below runs if refused
         csrf = self.csrf_token(identity)
         if not parts and method == "GET":
             return self._index(prefix, csrf)
         if parts == ["consent"] and method == "GET":
             return self._consent_records(prefix)
         if len(parts) == 2 and parts[0] == "panel" and method == "GET":
-            for panel in self.host.extra_panels():
-                if panel.slug == parts[1]:
-                    return self._page(prefix, panel.title, panel.render(environ, identity))
-            raise _Response("404 Not Found", self._page(prefix, "Not found", ""))
+            return self._panel(environ, prefix, identity, parts[1])
         if parts == ["install", "prepare"] and method == "POST":
             return self._consent_screen(prefix, self.manager.prepare_install(form["source"]),
                                         "install/decide", csrf)
         if parts == ["install", "decide"] and method == "POST":
-            accepted = self._accepted(lists)
-            if not accepted:
-                # [R4 clarification] a refuse on the GATED consent screen is a consent
-                # decision by a person who saw the page: record_decline writes one
-                # `refused` consent line and no lifecycle entry
-                self._refuse_gated(self.manager.prepare_install(form["source"]),
-                                   form["sha256"], identity)       # raises ConsentDenied
-            try:
-                self.manager.install(form["source"], consented_sha256=form["sha256"],
-                                     operator=identity, accepted=accepted,
-                                     consented_eula_sha256=form.get("eula_sha256") or None,
-                                     acknowledged_warnings=self._acks(lists, form, accepted))
-            except WarningAckRefused as exc:
-                self._ack_refused(prefix, exc, self.manager.prepare_install, form["source"],
-                                  "install/decide", csrf)
+            self._install_decide(prefix, identity, lists, form, csrf)
             self._redirect(prefix, "/")
         if len(parts) >= 3 and parts[0] == "plugin" and method == "POST":
             domain, op = parts[1], "/".join(parts[2:])
@@ -192,43 +171,110 @@ class PluginManagerApp:
                 # 0.2: one click changes nothing; the 0.1 route renders the screen
                 return self._uninstall_confirm_screen(prefix, domain, csrf)
             elif op == "uninstall/decide":
-                if lists.get("decision", []) != ["confirm"]:   # cancel, missing, unknown,
-                    self._redirect(prefix, f"/plugin/{quote(domain)}")   # or repeated
-                self._uninstall_confirmed(domain, form, lists.get("data", []) == ["delete"],
-                                          identity)
-                self._redirect(prefix, "/")
+                self._uninstall_decide(prefix, domain, identity, lists, form)
             elif op == "configure":
-                import json
-                try:
-                    cfg = json.loads(form.get("config", "{}"))
-                except ValueError as exc:
-                    raise PluginContractRefusal(f"config is not JSON: {exc}")
-                m.configure(domain, cfg, operator=identity)
+                self._configure(m, domain, identity, form)
             elif op == "upgrade/prepare":
                 return self._consent_screen(prefix, m.prepare_upgrade(form["source"]),
                                             f"plugin/{quote(domain)}/upgrade/decide", csrf)
             elif op == "upgrade/decide":
-                accepted = self._accepted(lists)
-                if not accepted:
-                    p = m.prepare_upgrade(form["source"])
-                    if p.gate:               # [R4 clarification] the gated refuse
-                        self._refuse_gated(p, form["sha256"], identity)   # raises
-                try:
-                    m.upgrade(form["source"], consented_sha256=form["sha256"],
-                              operator=identity, accepted=accepted,
-                              consented_eula_sha256=form.get("eula_sha256") or None,
-                              acknowledged_warnings=self._acks(lists, form, accepted))
-                except OperatorDeclined:     # a cancel is not a failure
-                    pass
-                except WarningAckRefused as exc:
-                    self._ack_refused(prefix, exc, m.prepare_upgrade, form["source"],
-                                      f"plugin/{quote(domain)}/upgrade/decide", csrf)
+                self._upgrade_decide(m, prefix, domain, identity, lists, form, csrf)
             else:
                 raise _Response("404 Not Found", self._page(prefix, "Not found", ""))
             self._redirect(prefix, f"/plugin/{quote(domain)}")
         if len(parts) == 2 and parts[0] == "plugin" and method == "GET":
             return self._detail(prefix, parts[1], csrf)
         raise _Response("404 Not Found", self._page(prefix, "Not found", ""))
+
+    # ---- the steps of _route ---------------------------------------------- #
+    def _request_fields(self, environ: dict) -> tuple:
+        """The method, the path segments, and the form of a POST: every value of
+        every key (``lists``) and the first value of each (``form``). Only a POST
+        has its body read."""
+        method = environ.get("REQUEST_METHOD", "GET")
+        parts = [p for p in environ.get("PATH_INFO", "/").split("/") if p]
+        lists = self._form_lists(environ) if method == "POST" else {}
+        form = {k: v[0] for k, v in lists.items()}
+        return method, parts, lists, form
+
+    def _admit(self, environ: dict, prefix: str, method: str, form: "dict[str, str]",
+               identity: str) -> None:
+        """The checks every request passes BEFORE any route is looked at: a POST
+        passes the cross-site checks, and any method but GET and POST is refused."""
+        if method == "POST":
+            self._csrf_check(environ, form, identity)   # nothing below runs if refused
+        elif method != "GET":
+            raise _Response("405 Method Not Allowed", self._page(prefix, "Not allowed", ""))
+
+    def _panel(self, environ: dict, prefix: str, identity: str, slug: str) -> str:
+        """The host's extra panel with this slug (the first, when two share it)."""
+        for panel in self.host.extra_panels():
+            if panel.slug == slug:
+                return self._page(prefix, panel.title, panel.render(environ, identity))
+        raise _Response("404 Not Found", self._page(prefix, "Not found", ""))
+
+    def _install_decide(self, prefix: str, identity: str, lists: "dict[str, list[str]]",
+                        form: "dict[str, str]", csrf: str) -> None:
+        """The answer to the install consent screen: install on an accept, record
+        the decline otherwise. Returns only after an install."""
+        accepted = self._accepted(lists)
+        if not accepted:
+            # [R4 clarification] a refuse on the GATED consent screen is a consent
+            # decision by a person who saw the page: record_decline writes one
+            # `refused` consent line and no lifecycle entry
+            self._refuse_gated(self.manager.prepare_install(form["source"]),
+                               form["sha256"], identity)       # raises ConsentDenied
+        try:
+            self.manager.install(form["source"], consented_sha256=form["sha256"],
+                                 operator=identity, accepted=accepted,
+                                 consented_eula_sha256=form.get("eula_sha256") or None,
+                                 acknowledged_warnings=self._acks(lists, form, accepted))
+        except WarningAckRefused as exc:
+            self._ack_refused(prefix, exc, self.manager.prepare_install, form["source"],
+                              "install/decide", csrf)
+
+    def _uninstall_decide(self, prefix: str, domain: str, identity: str,
+                          lists: "dict[str, list[str]]", form: "dict[str, str]") -> None:
+        """The answer to the uninstall confirm screen; always leaves by a redirect:
+        to the index after an uninstall, to the plug-in's page otherwise."""
+        if lists.get("decision", []) != ["confirm"]:   # cancel, missing, unknown,
+            self._redirect(prefix, f"/plugin/{quote(domain)}")   # or repeated
+        self._uninstall_confirmed(domain, form, lists.get("data", []) == ["delete"],
+                                  identity)
+        self._redirect(prefix, "/")
+
+    @staticmethod
+    def _configure(m: PluginManager, domain: str, identity: str,
+                   form: "dict[str, str]") -> None:
+        """Store the ``config`` field, parsed as JSON (``{}`` when it is missing)."""
+        import json
+        try:
+            cfg = json.loads(form.get("config", "{}"))
+        except ValueError as exc:
+            raise PluginContractRefusal(f"config is not JSON: {exc}")
+        m.configure(domain, cfg, operator=identity)
+
+    def _upgrade_decide(self, m: PluginManager, prefix: str, domain: str, identity: str,
+                        lists: "dict[str, list[str]]", form: "dict[str, str]",
+                        csrf: str) -> None:
+        """The answer to the upgrade consent screen. A refuse of a gated screen
+        records the decline; every other answer goes to the manager, which stops
+        an upgrade that was not accepted."""
+        accepted = self._accepted(lists)
+        if not accepted:
+            p = m.prepare_upgrade(form["source"])
+            if p.gate:               # [R4 clarification] the gated refuse
+                self._refuse_gated(p, form["sha256"], identity)   # raises
+        try:
+            m.upgrade(form["source"], consented_sha256=form["sha256"],
+                      operator=identity, accepted=accepted,
+                      consented_eula_sha256=form.get("eula_sha256") or None,
+                      acknowledged_warnings=self._acks(lists, form, accepted))
+        except OperatorDeclined:     # a cancel is not a failure
+            pass
+        except WarningAckRefused as exc:
+            self._ack_refused(prefix, exc, m.prepare_upgrade, form["source"],
+                              f"plugin/{quote(domain)}/upgrade/decide", csrf)
 
     # ---- helpers ---------------------------------------------------------- #
     def _ack_refused(self, prefix: str, exc: WarningAckRefused, prepare, source: str,
