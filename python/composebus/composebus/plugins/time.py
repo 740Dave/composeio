@@ -20,6 +20,16 @@ RESOLUTION: whole UNIX seconds (a uint32), unchanged — the named consumers are
 8-bit (a CH32V003, a TM1637 panel) and spec/01 specifies uint32 seconds; a 1 Hz
 signal over a retained MQTT hop cannot carry sub-second truth anyway
 ([DEC-BUS-TIME-IS-A-REAL-1HZ-SIGNAL]).
+
+WHEN THE WALL CLOCK IS SET.  The VALUE is the wall clock's; the BEAT is not.
+The process clock times the beat on the steady clock, so a message goes out
+every declared interval whatever happens to the wall clock.  A reader therefore
+sees, when the wall clock is set BACK, values that repeat or go down (… 103,
+104, 105, 102, 103 …), and when it is set FORWARD a jump up — and never a gap
+in the beat.  So: take the value as "the wall time at the publisher just now",
+and take the arrival of a message, not its value, as the tick.  A reader that
+measures a duration by subtracting two values is measuring the wall clock,
+settings included.
 """
 from __future__ import annotations
 
@@ -94,7 +104,12 @@ class TimeEngine:
 
     # --- the send (former bus._publish_bus_time) ------------------------- #
     def publish_bus_time(self, now: float | None = None) -> None:
-        """Publish current time to `_bus/time` — WHOLE UNIX SECONDS (uint32)."""
+        """Publish current time to `_bus/time` — WHOLE UNIX SECONDS (uint32).
+
+        The value is the wall clock's (`now`, as the process clock hands it
+        over, or `time.time()`).  After the wall clock is set back, successive
+        values repeat or go down; the messages keep coming at the declared
+        interval all the same."""
         bus = self._bus
         bus._bus_time = time.time() if now is None else now
         bus.send_message(BusMessage(

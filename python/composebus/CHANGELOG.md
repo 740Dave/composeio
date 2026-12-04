@@ -1,5 +1,40 @@
 # composebus changelog
 
+## Unreleased
+
+For 0.1.4. One fix, in the process clock (`composebus.bus_clock`). No name, argument or message changes.
+
+**The clock no longer stops when the computer's time is set.** The clock decided on the wall time which subscriber was
+due. When the wall time was set back (by a time server, by hand), nothing was called for as long as it had been set
+back: no `_bus/time`, no heartbeat, no countdown. Set back five minutes meant five minutes of silence, and every node
+looked dead to its peers. Set forward, everything was called at once. The clock now times every subscriber on the steady
+clock (`time.monotonic()`), which cannot be set.
+
+What stays as it was:
+
+- A subscriber is still handed the wall time (`time.time()`), and `_bus/time` still carries whole UNIX seconds of the
+  wall clock, on the same topic at the same cadence.
+- `tick_once(now=T)` means what it meant: `T` is handed to the subscribers as it is, and a subscriber is due when `T`
+  is at least one interval past the value it was last handed. A test that drives the clock by hand needs no change.
+- A subscriber's first call still comes with the first tick after it is attached.
+
+What you may notice:
+
+- After the wall time is set back, the values of `_bus/time` repeat or go down for a moment, and after it is set forward
+  they jump up. The beat itself does not move. Take the arrival of a message as the tick, not its value.
+- Each subscriber keeps its own period. Before, the thread ticked at the finest interval, so a slower one was rounded
+  up to a multiple of it: 30 s beside a 20 s subscriber came every 40 s. It now comes every 30 s. The thread sleeps
+  until the next subscriber is due, and an `attach()` wakes it, so a new subscriber no longer waits for the end of a
+  longer sleep.
+- A subscriber alone on the clock gets its first call one interval after `attach()`. (Before, it came within a second
+  if the clock's thread happened to be running with nothing attached.)
+- Nothing is caught up. After a pause of any length (the computer slept, a callback hung) each subscriber is called
+  once and goes on from there. On macOS and Linux the steady clock stands still while the computer sleeps, so the call
+  that was pending comes that much later.
+- One thread still calls the subscribers in turn, so a slow callback makes the others late. That is now logged: a
+  callback that takes longer than the finest interval on the clock gets one warning on the logger `composeio.bus_clock`
+  with its name and how long it took, at most once a minute for each subscriber.
+
 ## 0.1.3 (2026-11-30)
 
 Minor, additive: two options on existing kernel plug-ins. A bus built without either option behaves exactly as in 0.1.2.

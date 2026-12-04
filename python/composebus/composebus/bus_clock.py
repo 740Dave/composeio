@@ -22,11 +22,32 @@ reasons, in order of how much they cost when ignored:
    process that builds forty buses (the test suite builds thousands) must not
    build forty threads, and a second periodic namespace landing next month must
    not add a third.  Subscribers each carry their own interval and fire on their
-   own schedule; the thread's period is the finest of them.
+   own schedule; the thread sleeps until the next one of them is due.
 
 3. IT MUST BE DRIVABLE WITHOUT SLEEPING.  `tick_once(now=...)` advances the
    clock deterministically, which is what lets the countdown service be tested
    as arithmetic instead of as a race.
+
+TWO CLOCKS, TWO JOBS.  WHEN a subscriber is due is decided on the STEADY clock
+(`time.monotonic()`), which nobody can set.  WHAT a subscriber is handed is the
+WALL time (`time.time()`), because that is what `_bus/time` announces and what a
+countdown subtracts from.  The wall clock gets set (a time server, a person, a
+flat battery); a driver that asked it "has a second passed?" went silent for as
+long as it was set back and fired everything at once when it was set forward.
+So after the wall clock is set, the values handed over jump with it, and the
+beat itself does not move.
+
+  * A subscriber's next call is one interval after its last one, counted on the
+    steady clock.  Nothing is caught up: after a pause of any length (a slow
+    callback, a computer that slept) a subscriber is called once and goes on
+    from there.  Where the steady clock stands still during sleep, the call
+    that was pending comes that much later.
+  * `tick_once(now=T)` is the caller's own time line.  T is handed to the
+    subscribers as it is, and a subscriber is due when T is at least one
+    interval past the value it was last handed.  No clock is read to decide it.
+  * One thread calls the subscribers in turn, so a slow one makes the others
+    late.  It is not hidden: a callback that takes longer than the finest
+    declared interval is named in a warning, once a minute at most.
 
 ⛔ SUBSCRIBERS ARE HELD WEAKLY, and that is load-bearing rather than tidy.  A
 caller that builds a bus and drops it without calling `stop()` would otherwise
@@ -55,6 +76,16 @@ MIN_PERIOD_S = 0.01
 #: restart it.
 IDLE_PERIOD_S = 1.0
 
+#: The longest single sleep of the driver thread.  A due time further away than
+#: this is reached in several sleeps, so no due time, however far off a caller's
+#: `tick_once(now=...)` put it, is ever handed to the operating system as one
+#: timeout it could refuse.
+MAX_SLEEP_S = 60.0
+
+#: A subscriber whose callback is slower than the finest declared interval is
+#: named in a warning at most this often.
+SLOW_WARNING_EVERY_S = 60.0
+
 
 class _Subscriber:
     """One periodic callback and the interval IT declared.
@@ -65,7 +96,8 @@ class _Subscriber:
     a naive weakref to it would be dead before the first tick.
     """
 
-    __slots__ = ("_ref", "_func", "interval", "_last", "__weakref__")
+    __slots__ = ("_ref", "_func", "interval", "_last", "_next", "_warned",
+                 "__weakref__")
 
     def __init__(self, callback: Callable[[float], None], interval: float):
         if interval <= 0:
@@ -73,7 +105,13 @@ class _Subscriber:
                 f"clock interval must be > 0, got {interval!r}. Zero is not "
                 f"'every tick', it is an undeclared cadence.")
         self.interval = float(interval)
+        #: The value last handed to the callback (a wall time, or the caller's
+        #: own time from `tick_once(now=...)`).  None until the first call.
         self._last: float | None = None
+        #: The steady-clock time of the next call.  `schedule()` sets it.
+        self._next: float = float("-inf")
+        #: The steady-clock time of the last slow-callback warning.
+        self._warned: float | None = None
         owner = getattr(callback, "__self__", None)
         if owner is not None:
             self._ref = weakref.ref(owner)
@@ -88,13 +126,35 @@ class _Subscriber:
     def alive(self) -> bool:
         return self._ref is None or self._ref() is not None
 
+    def name(self) -> str:
+        """The callback's name for a log line."""
+        func = self._func
+        return (f"{getattr(func, '__module__', '?')}."
+                f"{getattr(func, '__qualname__', repr(func))}")
+
+    def schedule(self, steady: float) -> None:
+        """The next call is one interval after *steady* (a steady-clock time)."""
+        self._next = steady + self.interval
+
     def due(self, now: float) -> bool:
+        """Due on the CALLER's time line: *now* against the value last handed."""
         if self._last is None:
             return True
         return (now - self._last) >= self.interval
 
-    def fire(self, now: float) -> None:
+    def due_steady(self, steady: float) -> bool:
+        """Due on the steady clock.  A subscriber that was never called is due
+        at any tick, as it always was."""
+        return self._last is None or steady >= self._next
+
+    def fire(self, now: float, steady: float | None = None) -> None:
+        """Call the callback with *now*.  *steady* is the steady-clock time the
+        call counts from; the period is counted from it BEFORE the callback
+        runs, so one that raises is still due an interval later and not at
+        once."""
         self._last = now
+        if steady is not None:
+            self.schedule(steady)
         if self._ref is None:
             self._func(now)
             return
@@ -111,7 +171,14 @@ class BusClock:
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        #: Set when the schedule changed under a sleeping thread (an attach, a
+        #: stop, a tick given by hand), so it works out its sleep again.
+        self._wake = threading.Event()
         self._autostart = autostart
+        # Both clocks are taken ONCE, here.  The steady clock decides when; the
+        # wall clock is only ever read for the value that is handed over.
+        self._steady: Callable[[], float] = time.monotonic
+        self._wall: Callable[[], float] = time.time
 
     # --- registration --------------------------------------------------- #
 
@@ -123,11 +190,20 @@ class BusClock:
         object deliberately knows nothing about namespaces: a clock that looked
         namespaces up would couple the driver to the thing being driven, and the
         countdown service — which is not a namespace at all — could not use it.
+
+        The first call comes with the first tick after the attach: the thread
+        ticks one *interval* from now at the latest, and sooner when another
+        subscriber is due sooner.  From then on the calls are one *interval*
+        apart on the steady clock.  The callback is handed the wall time
+        (`time.time()`); see the module text for a time given by hand.
         """
+        sub = _Subscriber(callback, interval)
         with self._lock:
-            self._subs.append(_Subscriber(callback, interval))
+            sub.schedule(self._steady())
+            self._subs.append(sub)
             if self._autostart:
                 self._ensure_thread()
+        self._wake.set()
 
     def detach(self, callback: Callable[[float], None]) -> bool:
         """Remove a previously attached callback.  Idempotent."""
@@ -149,7 +225,11 @@ class BusClock:
 
     @property
     def period(self) -> float:
-        """The driver thread's period: the FINEST declared interval."""
+        """The FINEST declared interval (never under the floor `MIN_PERIOD_S`).
+
+        The thread does not tick at this period: it sleeps until the next
+        subscriber is due.  This is the measure a callback is held to before it
+        is reported as slow."""
         with self._lock:
             live = [s.interval for s in self._subs if s.alive()]
         if not live:
@@ -170,19 +250,33 @@ class BusClock:
         publisher must not stop the clock — that failure would take `_bus/time`,
         every heartbeat and every countdown down together, and the symptom
         (everything silently frozen) points at none of them.
+
+        WITHOUT *now* (as the thread calls it): a subscriber is due when its
+        interval has passed on the STEADY clock, and is handed the wall time.
+
+        WITH *now*: the caller's own time line.  *now* is handed over as it is,
+        and a subscriber is due when *now* is at least one interval past the
+        value it was last handed (or it was never called).  No clock decides
+        it.  For the thread, the subscriber's next call then lies as far from
+        the present as *now* plus one interval lies from the wall time.
         """
-        if now is None:
-            now = time.time()
+        steady = self._steady()
+        wall = self._wall()
+        given = now is not None
         with self._lock:
             self._reap()
-            due = [s for s in self._subs if s.due(now)]
-        fired = 0
-        for sub in due:
-            try:
-                sub.fire(now)
-                fired += 1
-            except Exception as exc:                        # noqa: BLE001
-                logger.error("bus clock subscriber raised: %s", exc)
+            if given:
+                due = [s for s in self._subs if s.due(now)]
+            else:
+                due = [s for s in self._subs if s.due_steady(steady)]
+        if given:
+            steady += now - wall
+        else:
+            now = wall
+        limit = self.period
+        fired = sum(self._call(sub, now, steady, limit) for sub in due)
+        if given:
+            self._wake.set()
         return fired
 
     def start(self) -> None:
@@ -191,6 +285,7 @@ class BusClock:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         t = self._thread
         if t is not None and t.is_alive() and t is not threading.current_thread():
             t.join(timeout=2.0)
@@ -209,15 +304,62 @@ class BusClock:
             target=self._run, name="composeio-bus-clock", daemon=True)
         self._thread.start()
 
+    def _call(self, sub: _Subscriber, now: float, steady: float,
+              limit: float) -> int:
+        """Call one subscriber.  Returns 1 if its callback returned, else 0."""
+        began = self._steady()
+        try:
+            sub.fire(now, steady)
+            return 1
+        except Exception as exc:                            # noqa: BLE001
+            logger.error("bus clock subscriber raised: %s", exc)
+            return 0
+        finally:
+            self._warn_if_slow(sub, self._steady() - began, limit)
+
+    def _warn_if_slow(self, sub: _Subscriber, took: float,
+                      limit: float) -> None:
+        """One thread serves everyone, so a callback slower than the finest
+        interval makes that subscriber late.  Say who, and for how long — once
+        a minute for each at most, because it will be slow again next time."""
+        if took <= limit:
+            return
+        at = self._steady()
+        if sub._warned is not None and at - sub._warned < SLOW_WARNING_EVERY_S:
+            return
+        sub._warned = at
+        logger.warning(
+            "bus clock subscriber %s took %.3f s, longer than the finest "
+            "interval (%.3f s); every other subscriber waited for it",
+            sub.name(), took, limit)
+
+    def _next_due(self) -> float | None:
+        """The earliest steady-clock due time, or None with no subscriber."""
+        with self._lock:
+            times = [s._next for s in self._subs if s.alive()]
+        return min(times) if times else None
+
+    def _sleep_s(self) -> float:
+        """How long the thread sleeps now: until the next due time, never less
+        than the floor and never more than `MAX_SLEEP_S` in one go."""
+        due = self._next_due()
+        if due is None:
+            return IDLE_PERIOD_S
+        return min(MAX_SLEEP_S, max(MIN_PERIOD_S, due - self._steady()))
+
     def _run(self) -> None:
         while not self._stop.is_set():
-            # The period is re-read EVERY loop rather than captured once, so an
-            # attach or detach retunes the thread without restarting it — which
-            # is what makes a second periodic namespace a one-line addition.
-            self._stop.wait(self.period)
+            # The sleep is worked out EVERY loop from the due times as they are
+            # now, and an attach cuts it short, so a new subscriber is served on
+            # its own interval without restarting the thread — which is what
+            # makes a second periodic namespace a one-line addition.
+            self._wake.wait(self._sleep_s())
+            self._wake.clear()
             if self._stop.is_set():
                 return
-            self.tick_once()
+            due = self._next_due()
+            if due is not None and due <= self._steady():
+                self.tick_once()
 
 
 # --------------------------------------------------------------------------- #
