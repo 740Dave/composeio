@@ -57,6 +57,8 @@ class Client:
         self.b.publish(topic, payload, retain, getattr(properties, "MessageExpiryInterval", None))
     def subscribe(self, *a, **k): pass
     def message_callback_add(self, *a): pass
+    def loop_stop(self): pass
+    def disconnect(self): pass
 
 
 def _transport(clock, horizon, cid, cadences=None):
@@ -365,10 +367,13 @@ def test_a_failed_publish_does_not_refresh_the_cached_entrys_age(monkeypatch, tm
     t._client.publish = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("refused"))
     # A transient failure of the first attempt queues the message and does not raise
     # ([CXC-SOB-HQ-R4-TRANSIENT]); the cached entry is still the previous one.
-    t.send(m(2))
-    assert t.health()["pending"] == 1
-    entry = t._retained_cache[P + "g/x"]
-    assert w.clock.t - entry["sent_at"] == 50, "a failed publish refreshed the entry's age"
+    try:
+        t.send(m(2))
+        assert t.health()["pending"] == 1
+        entry = t._retained_cache[P + "g/x"]
+        assert w.clock.t - entry["sent_at"] == 50, "a failed publish refreshed the entry's age"
+    finally:
+        t.stop()        # ends the retry of m(2), whose next attempt is set on this test's clock
 
 
 # ------------------------------------------------------------------ same bus, same name; slow monitor

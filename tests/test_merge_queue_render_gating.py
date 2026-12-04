@@ -69,6 +69,7 @@ SHELLS = {None: ["-e"], "bash": ["--noprofile", "--norc", "-eo", "pipefail"]}  #
 # ---- the test jobs: ONE list. The gate's fields, its allowed results and every rule below are made from it.
 
 QUIET_PIP = {"COMPOSEIO_OVERLAY_ENV": "none", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+NO_BYTECODE = {**QUIET_PIP, "PYTHONDONTWRITEBYTECODE": "1"}
 HEADLESS = {**QUIET_PIP, "SDL_VIDEODRIVER": "dummy"}
 APT = "sudo apt-get install -y --no-install-recommends"
 SKIA = "144.0.post2"
@@ -106,7 +107,7 @@ HOSTED = {
     "python": {"runs-on": "ubuntu-24.04-arm", "env": HEADLESS, "logs": some_passed("python"), "commands": [
         "sudo apt-get update", f"{APT} lsof libegl1 libgl1 libexpat1 zlib1g mosquitto", "sudo systemctl disable --now mosquitto",
         *RENDER_INSTALL, suite("python", "tests --ignore=tests/render")]},
-    "plugins": {"runs-on": "ubuntu-24.04", "env": QUIET_PIP, "logs": some_passed("plugins"), "commands": [
+    "plugins": {"runs-on": "ubuntu-24.04", "env": NO_BYTECODE, "logs": some_passed("plugins"), "commands": [
         "sudo apt-get update", f"{APT} lsof", "node --version", "python3 -m venv RT/venv", "pip install --quiet ./python/composebus",
         "pip install --quiet -e ./python[dev] -r python/compose_plugins/tests/requirements.txt psutil",
         suite("plugins", "compose_plugins/tests")]},

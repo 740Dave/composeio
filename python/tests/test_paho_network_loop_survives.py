@@ -88,10 +88,7 @@ class _FakeBroker:
     def down(self):
         """The broker goes away: listener closed (connects are REFUSED, so the
         client's socket is None between attempts) and live sessions dropped."""
-        try:
-            self._lsock.close()
-        except OSError:
-            pass
+        self.refuse()
         for c in list(self._conns):
             try:
                 c.shutdown(socket.SHUT_RDWR)
@@ -105,10 +102,11 @@ class _FakeBroker:
 
     def refuse(self):
         """New connections are REFUSED; live sessions stay open."""
-        try:
-            self._lsock.close()
+        try:            # on Linux a closed listener accepts one more while accept() waits on it
+            self._lsock.shutdown(socket.SHUT_RDWR)
         except OSError:
-            pass
+            pass        # macOS refuses this on a listener, and its close() is enough
+        self._lsock.close()
 
     def _read_packet(self, conn) -> bool:
         first = conn.recv(1)
@@ -174,15 +172,7 @@ class _FakeBroker:
 
     def close(self):
         self._stop = True
-        try:
-            self._lsock.close()
-        except OSError:
-            pass
-        for c in list(self._conns):
-            try:
-                c.close()
-            except OSError:
-                pass
+        self.down()
 
 
 def _arm(client, exc):
