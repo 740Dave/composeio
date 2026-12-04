@@ -133,6 +133,184 @@ class FlowWire:
         return (self.namespace, self.widget_id, self.attr, self.kind)
 
 
+def _discovery_reading(disc: Any,
+                       ns_name: str) -> Tuple[bool, Any, str, float]:
+    """(live, value, engine, first_seen) for a namespace, from a fresh
+    discovery snapshot; a pattern reads its first matching member."""
+    if disc is None:
+        return False, None, "", 0.0
+    for e in disc.snapshot():
+        if e.name == ns_name or (is_pattern(ns_name)
+                                 and pattern_matches(ns_name, e.name)):
+            return e.live, e.value, e.engine, e.first_seen
+    return False, None, "", 0.0
+
+
+def _logic_port_tables(doc: Any,
+                       introspect_ports: Callable) -> Dict[str, dict]:
+    """[CXC-FLAUTH-INTROSPECT]: the ports/schedule table per logic layer."""
+    logic_info: Dict[str, dict] = {}
+    for layer in doc.layers:
+        if isinstance(layer.properties.get("headless"), dict):
+            logic_info[layer.widget_id] = introspect_ports(
+                layer.to_spec(), layer.widget_id)
+    return logic_info
+
+
+def _logic_wire(row: dict, ns: str, wid: str, kind: Any) -> FlowWire:
+    # logic-node ports ARE namespaces; every read collapses to a
+    # subscribe wire into the matching input port, every output
+    # to a publish wire out of the matching output port.
+    if kind == "publish":
+        return FlowWire(namespace=ns, widget_id=wid, attr=ns,
+                        kind="publish",
+                        detail={"attr": row.get("attr"),
+                                "expr": row.get("expr")})
+    return FlowWire(namespace=ns, widget_id=wid, attr=ns,
+                    kind="subscribe", detail={"via": kind})
+
+
+def _widget_wire(doc: Any, row: dict, ns: str, wid: str,
+                 kind: Any) -> Optional[FlowWire]:
+    """The wire one binding row draws into a (non-logic) widget, or None
+    when the row draws none."""
+    if kind == "behavior":
+        attr = f"» {row.get('behavior', '?')}"
+        detail: Any = {"behavior": row.get("behavior"),
+                       "target": row.get("target")}
+    elif kind == "subscribe":
+        attr, detail = "value", None
+    elif kind == "publish":
+        attr, detail = "publish", None
+    elif kind == "trigger":
+        return None                        # schedules live on logic nodes
+    else:
+        # attr bindings AND expr reads project onto the bound attr
+        attr = str(row.get("attr", "?"))
+        layer = doc.get_layer(row["widget"])
+        detail = layer.properties.get(attr) if layer else None
+    return FlowWire(namespace=ns, widget_id=wid,
+                    attr=attr, kind=kind, detail=detail)
+
+
+def _binding_wires(doc: Any, logic_info: Dict[str, dict]) -> List[FlowWire]:
+    """One wire per binding row, in row order; the first wire with a
+    given key wins."""
+    wires: List[FlowWire] = []
+    seen_keys: set = set()
+    for row in doc.bindings():
+        ns = str(row.get("namespace", ""))
+        if not ns or ns == "always":
+            continue
+        kind = row["kind"]
+        wid = str(row["widget"])
+        if wid in logic_info:
+            w = _logic_wire(row, ns, wid, kind)
+        else:
+            w = _widget_wire(doc, row, ns, wid, kind)
+            if w is None:
+                continue
+        if w.key not in seen_keys:
+            seen_keys.add(w.key)
+            wires.append(w)
+    return wires
+
+
+def _hub_names(doc: Any, wires: List[FlowWire]) -> List[str]:
+    """namespace hub nodes: everything wired + everything declared"""
+    ns_names: List[str] = []
+    for w in wires:
+        if w.namespace not in ns_names:
+            ns_names.append(w.namespace)
+    for ns in doc.namespaces:
+        if ns.name not in ns_names:
+            ns_names.append(ns.name)
+    return ns_names
+
+
+def _hub_subtitle(name: str, eng: Any, decl: Any) -> str:
+    sub = f"namespace · {eng}" if eng else "namespace"
+    if is_pattern(name):
+        sub = f"family · {eng or 'glob'}"
+    if decl is not None and decl.external:
+        sub += " · external"
+    elif decl is None:
+        sub += " · undeclared"
+    return sub
+
+
+def _namespace_node(doc: Any, disc: Any, name: str) -> FlowNode:
+    decl = doc.get_namespace(name)
+    live, value, engine, first = _discovery_reading(disc, name)
+    # a live reading names the engine; the declaration is the fallback
+    eng = engine
+    if decl is not None and not eng:
+        eng = decl.state_engine if isinstance(decl.state_engine, str) \
+            else decl.state_engine.get("type", "enum")
+    sub = _hub_subtitle(name, eng, decl)
+    return FlowNode(
+        node_id=f"ns:{name}", kind="namespace", title=name,
+        subtitle=sub, live=live,
+        external=bool(decl.external) if decl is not None else True,
+        pattern=is_pattern(name), value=value, engine=str(eng),
+        first_seen=first)
+
+
+def _logic_node(layer: Any, info: dict, disc: Any) -> FlowNode:
+    # [CXC-FLAUTH-NODE]: inputs left / outputs right / schedule
+    # badge — all straight from the introspection table.
+    in_ports = [i["namespace"] for i in info["inputs"]]
+    out_ports = [o["namespace"] for o in info["outputs"]]
+    port_values: Dict[str, tuple] = {}
+    for ns in in_ports + out_ports:
+        is_live, val, _eng, _fs = _discovery_reading(disc, ns)
+        port_values[ns] = (is_live, val)
+    return FlowNode(
+        node_id=f"w:{layer.widget_id}", kind="logic",
+        title=layer.widget_id,
+        subtitle="logic · " + schedule_summary(info["schedule"]),
+        ports=list(in_ports),
+        in_ports=in_ports, out_ports=out_ports,
+        schedule=info["schedule"], port_values=port_values,
+        live=any(port_values[ns][0] for ns in out_ports))
+
+
+def _bound_ports(layer: Any, wires: List[FlowWire]) -> List[str]:
+    """A widget node's ports: "value" first when it subscribes, then each
+    bound attr once, then one port per behavior wire."""
+    bound: List[str] = []
+    for w in wires:
+        if w.widget_id == layer.widget_id \
+                and w.kind in ("attr", "expr") and w.attr not in bound:
+            bound.append(w.attr)
+    if any(w.widget_id == layer.widget_id and w.kind == "subscribe"
+           for w in wires):
+        bound.insert(0, "value")
+    for w in wires:
+        if w.widget_id == layer.widget_id and w.kind == "behavior":
+            bound.append(w.attr)
+    return bound
+
+
+def _widget_node(layer: Any, wires: List[FlowWire]) -> FlowNode:
+    bound = _bound_ports(layer, wires)
+    # computed and not used, as found: the node is built without it
+    live = any(w.live for w in wires if w.widget_id == layer.widget_id)
+    return FlowNode(
+        node_id=f"w:{layer.widget_id}", kind="widget",
+        title=layer.widget_id,
+        subtitle=f"{layer.widget_type} widget",
+        ports=bound)
+
+
+def _copy_hub_liveness(nodes: List[FlowNode], wires: List[FlowWire]) -> None:
+    """A wire is live when its namespace hub is."""
+    for w in wires:
+        for n in nodes:
+            if n.node_id == f"ns:{w.namespace}":
+                w.live = n.live
+
+
 def build_graph(core: Any) -> Tuple[List[FlowNode], List[FlowWire]]:
     """The document's bus topology as nodes + wires — a pure projection
     of the RAW spec ([CXC-FL-C1]); discovery only decorates liveness.
@@ -142,140 +320,19 @@ def build_graph(core: Any) -> Tuple[List[FlowNode], List[FlowWire]]:
     doc = core.document
     disc = getattr(core, "discovery", None)
 
-    def _live(ns_name: str) -> Tuple[bool, Any, str, float]:
-        if disc is None:
-            return False, None, "", 0.0
-        for e in disc.snapshot():
-            if e.name == ns_name or (is_pattern(ns_name)
-                                     and pattern_matches(ns_name, e.name)):
-                return e.live, e.value, e.engine, e.first_seen
-        return False, None, "", 0.0
+    logic_info = _logic_port_tables(doc, introspect_ports)
+    wires = _binding_wires(doc, logic_info)
 
-    # [CXC-FLAUTH-INTROSPECT]: the ports/schedule table per logic layer
-    logic_info: Dict[str, dict] = {}
-    for layer in doc.layers:
-        if isinstance(layer.properties.get("headless"), dict):
-            logic_info[layer.widget_id] = introspect_ports(
-                layer.to_spec(), layer.widget_id)
-
-    wires: List[FlowWire] = []
-    seen_keys: set = set()
-
-    def _push(w: FlowWire) -> None:
-        if w.key not in seen_keys:
-            seen_keys.add(w.key)
-            wires.append(w)
-
-    for row in doc.bindings():
-        ns = str(row.get("namespace", ""))
-        if not ns or ns == "always":
-            continue
-        kind = row["kind"]
-        wid = str(row["widget"])
-        if wid in logic_info:
-            # logic-node ports ARE namespaces; every read collapses to a
-            # subscribe wire into the matching input port, every output
-            # to a publish wire out of the matching output port.
-            if kind == "publish":
-                _push(FlowWire(namespace=ns, widget_id=wid, attr=ns,
-                               kind="publish",
-                               detail={"attr": row.get("attr"),
-                                       "expr": row.get("expr")}))
-            else:
-                _push(FlowWire(namespace=ns, widget_id=wid, attr=ns,
-                               kind="subscribe", detail={"via": kind}))
-            continue
-        if kind == "behavior":
-            attr = f"» {row.get('behavior', '?')}"
-            detail: Any = {"behavior": row.get("behavior"),
-                           "target": row.get("target")}
-        elif kind == "subscribe":
-            attr, detail = "value", None
-        elif kind == "publish":
-            attr, detail = "publish", None
-        elif kind == "trigger":
-            continue                       # schedules live on logic nodes
-        else:
-            # attr bindings AND expr reads project onto the bound attr
-            attr = str(row.get("attr", "?"))
-            layer = doc.get_layer(row["widget"])
-            detail = layer.properties.get(attr) if layer else None
-        _push(FlowWire(namespace=ns, widget_id=wid,
-                       attr=attr, kind=kind, detail=detail))
-
-    # namespace hub nodes: everything wired + everything declared
-    ns_names: List[str] = []
-    for w in wires:
-        if w.namespace not in ns_names:
-            ns_names.append(w.namespace)
-    for ns in doc.namespaces:
-        if ns.name not in ns_names:
-            ns_names.append(ns.name)
-
-    nodes: List[FlowNode] = []
-    for name in ns_names:
-        decl = doc.get_namespace(name)
-        live, value, engine, first = _live(name)
-        eng = engine
-        if decl is not None and not eng:
-            eng = decl.state_engine if isinstance(decl.state_engine, str) \
-                else decl.state_engine.get("type", "enum")
-        sub = f"namespace · {eng}" if eng else "namespace"
-        if is_pattern(name):
-            sub = f"family · {eng or 'glob'}"
-        if decl is not None and decl.external:
-            sub += " · external"
-        elif decl is None:
-            sub += " · undeclared"
-        nodes.append(FlowNode(
-            node_id=f"ns:{name}", kind="namespace", title=name,
-            subtitle=sub, live=live,
-            external=bool(decl.external) if decl is not None else True,
-            pattern=is_pattern(name), value=value, engine=str(eng),
-            first_seen=first))
-
+    nodes: List[FlowNode] = [_namespace_node(doc, disc, name)
+                             for name in _hub_names(doc, wires)]
     for layer in doc.layers:
         info = logic_info.get(layer.widget_id)
         if info is not None:
-            # [CXC-FLAUTH-NODE]: inputs left / outputs right / schedule
-            # badge — all straight from the introspection table.
-            in_ports = [i["namespace"] for i in info["inputs"]]
-            out_ports = [o["namespace"] for o in info["outputs"]]
-            port_values: Dict[str, tuple] = {}
-            for ns in in_ports + out_ports:
-                is_live, val, _eng, _fs = _live(ns)
-                port_values[ns] = (is_live, val)
-            nodes.append(FlowNode(
-                node_id=f"w:{layer.widget_id}", kind="logic",
-                title=layer.widget_id,
-                subtitle="logic · " + schedule_summary(info["schedule"]),
-                ports=list(in_ports),
-                in_ports=in_ports, out_ports=out_ports,
-                schedule=info["schedule"], port_values=port_values,
-                live=any(port_values[ns][0] for ns in out_ports)))
-            continue
-        bound: List[str] = []
-        for w in wires:
-            if w.widget_id == layer.widget_id \
-                    and w.kind in ("attr", "expr") and w.attr not in bound:
-                bound.append(w.attr)
-        if any(w.widget_id == layer.widget_id and w.kind == "subscribe"
-               for w in wires):
-            bound.insert(0, "value")
-        for w in wires:
-            if w.widget_id == layer.widget_id and w.kind == "behavior":
-                bound.append(w.attr)
-        live = any(w.live for w in wires if w.widget_id == layer.widget_id)
-        nodes.append(FlowNode(
-            node_id=f"w:{layer.widget_id}", kind="widget",
-            title=layer.widget_id,
-            subtitle=f"{layer.widget_type} widget",
-            ports=bound))
+            nodes.append(_logic_node(layer, info, disc))
+        else:
+            nodes.append(_widget_node(layer, wires))
 
-    for w in wires:
-        for n in nodes:
-            if n.node_id == f"ns:{w.namespace}":
-                w.live = n.live
+    _copy_hub_liveness(nodes, wires)
     return nodes, wires
 
 
