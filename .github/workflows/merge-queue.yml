@@ -1,94 +1,47 @@
-# merge-queue: the only route to main once the ruleset requires its status. The shape is FactLattice's (a `queue` label on a
-# pull_request_target event, the suite re-run on the PR head, a commit status `merge-queue/tested` that the ruleset requires),
-# with ONE change: the private-term scan runs here, on a self-hosted runner on the maintainer's machine, because that runner
-# is where the private vocabulary lives. It never goes into a GitHub secret, a hosted runner or a log.
+# merge-queue: the checks behind GitHub's merge queue, the only route to main once the branch rules require `merge-gate`.
 #
-# DELIBERATE DIFFERENCES FROM FACTLATTICE'S QUEUE (not a port of its driver):
-#   1. No sweep driver. One run tests one PR. The merge itself is GitHub's: the ruleset requires `merge-queue/tested` and
-#      "branches up to date", so the head tested here IS the tree that lands, and auto-merge (or a person) merges it.
-#      A PR that is behind main is refused here with "update the branch", never tested against a stale base.
-#   2. The leakcheck job runs on [self-hosted, macOS, composeio-private-vocab] and RUNS NO PR CODE: it checks out main (this
-#      file's own branch, so the guard that judges a PR is main's copy, never the PR's), fetches the PR head as git objects
-#      from the public remote without a token, and reads it as data (tools/leakcheck.py diff). The runner provides the
-#      vocabulary directory in its environment as COMPOSEIO_LEAKCHECK_PRIVATE; when it is unset or empty the guard refuses,
-#      so the job is red, never green over no rules.
-#   3. PR code runs only in the `suite` job, on a hosted runner, with a read-only token that is not persisted.
-#      The suite does not run gitleaks: the PR's own copy of a check never decides the result. MAIN's copies of gitleaks
-#      and of the disclosure guard run in the leakcheck job (tools/queue_leakcheck.py), and `merge-queue/tested` is
-#      success only if they pass, the suite passes, and the PR title and body re-read just before posting are the
-#      text the leakcheck job scanned last.
-#   4. The `render` job runs python/tests/render and `conformance --verify` on a hosted runner, PR head, read-only token. Its
-#      gating leg is the ARM runner because the one ratified Linux platform golden is linux-aarch64; the x86_64 run is a separate
-#      advisory job (`render-x86-advisory`, a new platform key) that only uploads what it saw and prints ADVISORY FAIL; `tested`
-#      does not need it. `tested` is failure unless `render` (ARM) succeeded.
+# WHAT RUNS WHEN. The branch rules require one check, the job `merge-gate`. It decides, and it names what it needs:
+#   pull_request   `suite` and `render` on the PR's head. Both must succeed before GitHub lets the PR be queued.
+#                  `leakcheck` is skipped by design. `render (x86_64, advisory)` runs here only, and gates nothing.
+#   merge_group    GitHub has made the commit that would land (a merge of the PR onto main, on a gh-readonly-queue/ branch).
+#                  `suite`, `render` and `leakcheck` run on that commit, all three must succeed, and the PR's title and body
+#                  must still be the text the leak check scanned. GitHub then moves main to that same commit.
+#   anything else  red. A skipped, cancelled, failed or missing result is never a yes.
+#
+# THE LEAK CHECK runs on the self-hosted runner that holds the private vocabulary, which never goes into a GitHub secret, a
+# hosted runner or a log. The job RUNS NO CODE OF THE CHANGE: it checks out the group's base, which must be main's tip (so every
+# tool is main's copy, never the PR's and never another queued change's), fetches the group's head as git objects without a
+# token, and reads it as data (tools/queue_leakcheck.py: term scan, gitleaks, negative control). The runner provides the
+# vocabulary directory as COMPOSEIO_LEAKCHECK_PRIVATE; when it is unset or empty the guard refuses, so the job is red.
+# ONE PR PER GROUP: the scan covers base..head of the whole group but reads the text of one PR, the one the queue branch
+# names. The job refuses unless the head is exactly one merge of that PR's head onto the base.
 #
 # RUNNER PRECONDITIONS (docs/leakcheck/RUNNER.md): the runner is registered only after tools/runner_preconditions.py passes
 # (interaction limit collaborators_only, fork-PR workflow approval for all outside contributors). Reading those settings
 # needs admin read, which neither the runner's account nor GITHUB_TOKEN has, and no admin token is stored anywhere. So the
 # maintainer's Mac runs the live check on a schedule and records a dated result in the Actions variable
 # RUNNER_PRECONDITIONS; the job reads it through `vars` (no token) and refuses when it is missing, stale or not a pass.
-# The job also refuses unless github.workflow_ref is the default branch's merge-queue.yml. A collaborator's own PR can
-# still name the runner in its own workflow: the same known limit FactLattice accepted.
 #
-# KNOWN LIMITS. A same-repository PR's own workflow can post a status named `merge-queue/tested` (FactLattice's limit too);
-# pinning the required status to the GitHub Actions app in the ruleset narrows it. The PR that introduces this file cannot be
-# queued through it (main has no leak tools yet): it lands by hand, and the ruleset is applied after it.
+# KNOWN LIMIT. On both events GitHub uses the workflow file of the change itself, so a collaborator's change to this file
+# decides its own run, and a collaborator's workflow can name the self-hosted runner or a job called `merge-gate`. Only people
+# with write access can queue a change or run a workflow unapproved: they are trusted, as before.
 name: merge-queue
 
 on:
-  pull_request_target:
-    types: [labeled]
-  workflow_dispatch:
-    inputs:
-      pr:
-        description: PR number to test
-        required: true
+  pull_request:
+  merge_group:
+    types: [checks_requested]
 
 permissions: {}
 
 concurrency:
-  group: merge-queue-${{ github.event.pull_request.number || inputs.pr }}
-  cancel-in-progress: false
+  group: merge-queue-${{ github.event.pull_request.number || github.ref }}
+  # a new push to a PR replaces the run on its old head; a merge group's run is never cancelled from here
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  plan:
-    name: plan
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'queue'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      number: ${{ steps.pr.outputs.number }}
-      head: ${{ steps.pr.outputs.head }}
-      base: ${{ steps.pr.outputs.base }}
-    steps:
-      - id: pr
-        name: read the PR (open, into the default branch, not from a fork)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          DEFAULT: ${{ github.event.repository.default_branch }}
-          NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
-        run: |
-          gh api "repos/$REPO/pulls/$NUMBER" > pr.json
-          python3 - <<'PY'
-          import json, os, sys
-          pr = json.load(open("pr.json"))
-          bad = []
-          if pr["state"] != "open": bad.append("not open")
-          if pr["base"]["ref"] != os.environ["DEFAULT"]: bad.append("base is not the default branch")
-          if (pr["head"]["repo"] or {}).get("full_name") != os.environ["REPO"]: bad.append("head is on a fork")
-          if bad:
-              print("merge-queue: refused:", "; ".join(bad)); sys.exit(1)
-          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
-              fh.write(f"number={pr['number']}\nhead={pr['head']['sha']}\nbase={pr['base']['sha']}\n")
-          PY
-
   suite:
     name: suite
-    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -96,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.plan.outputs.head }}
+          ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
           persist-credentials: false
           fetch-depth: 0
       - name: negative control (synthetic vocabulary)
@@ -109,14 +62,13 @@ jobs:
 
   render:
     name: render
-    needs: plan
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     permissions:
       contents: read
     # The exact pattern goldens are per-platform ([conformance.py] platform_key: os, machine, skia-python version). The one
-    # ratified Linux key is linux-aarch64 + skia-python 144.0.post2, so this ARM job is the ONLY render job `tested` needs:
-    # it alone decides. The x86_64 run is the separate `render-x86-advisory` job below, which nothing needs.
+    # ratified Linux key is linux-aarch64 + skia-python 144.0.post2, so this ARM job is the ONLY render job `merge-gate`
+    # needs: it alone decides. The x86_64 run is the separate `render-x86-advisory` job below, which nothing needs.
     env:
       COMPOSEIO_OVERLAY_ENV: none
       SDL_VIDEODRIVER: dummy
@@ -124,7 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.plan.outputs.head }}
+          ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
           persist-credentials: false
           fetch-depth: 0
       - name: system libraries the skia-python wheel needs and does not bundle
@@ -147,7 +99,7 @@ jobs:
           # factlattice (public release snapshot) is what composeio.decision_ops and composeio.defect_ops import (the parser
           # and the engine's config/store/tools/lint). Pinned to a full commit sha, so the render result never moves with the
           # default branch; bump the sha on purpose. It brings its own dependency (pydantic>=2.12).
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet "factlattice @ git+https://github.com/740Dave/factlattice@19fd34c50f380a914894ccd2dfa4eef4d533fcf4"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "factlattice @ git+https://github.com/BurnettZone/factlattice@19fd34c50f380a914894ccd2dfa4eef4d533fcf4"
           "$RUNNER_TEMP/venv/bin/python" -c "import factlattice, factlattice_engine.tools, factlattice_engine.lint, composeio.decision_ops.core; print('factlattice import ok')"
           "$RUNNER_TEMP/venv/bin/python" -c "import skia, platform; print('skia-python', skia.__version__, platform.system(), platform.machine())"
       - name: skia imports (prints the installed skia-python version)
@@ -186,12 +138,12 @@ jobs:
 
   render-x86-advisory:
     # ADVISORY ONLY. x86_64 is a new platform key with no golden of its own, so the verifier compares it with the default
-    # (macOS) goldens and its exact pattern scenes may differ. Nothing `needs` this job, so `tested` is decided without it
-    # (it is not in `tested`'s needs list and `tested` does not read its result). Job-level continue-on-error keeps a red
+    # (macOS) goldens and its exact pattern scenes may differ. Nothing `needs` this job, so `merge-gate` is decided without
+    # it (it is not in that job's needs list and that job does not read its result). Job-level continue-on-error keeps a red
     # advisory leg from failing the workflow run; the job still shows red in the UI. Its results are always uploaded and
     # the last step prints an ADVISORY FAIL summary when the suite or the verifier failed.
     name: render (x86_64, advisory)
-    needs: plan
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 60
@@ -204,7 +156,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.plan.outputs.head }}
+          ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
           persist-credentials: false
           fetch-depth: 0
       - name: system libraries the skia-python wheel needs and does not bundle
@@ -227,7 +179,7 @@ jobs:
           # factlattice (public release snapshot) is what composeio.decision_ops and composeio.defect_ops import (the parser
           # and the engine's config/store/tools/lint). Pinned to a full commit sha, so the render result never moves with the
           # default branch; bump the sha on purpose. It brings its own dependency (pydantic>=2.12).
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet "factlattice @ git+https://github.com/740Dave/factlattice@19fd34c50f380a914894ccd2dfa4eef4d533fcf4"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "factlattice @ git+https://github.com/BurnettZone/factlattice@19fd34c50f380a914894ccd2dfa4eef4d533fcf4"
           "$RUNNER_TEMP/venv/bin/python" -c "import factlattice, factlattice_engine.tools, factlattice_engine.lint, composeio.decision_ops.core; print('factlattice import ok')"
           "$RUNNER_TEMP/venv/bin/python" -c "import skia, platform; print('skia-python', skia.__version__, platform.system(), platform.machine())"
       - name: skia imports (prints the installed skia-python version)
@@ -267,7 +219,7 @@ jobs:
           if [ "$SUITE" = success ] && [ "$VERIFY" = success ]; then
             msg="ADVISORY PASS (x86_64): render suite $SUITE, conformance --verify $VERIFY"
           else
-            msg="ADVISORY FAIL (x86_64): render suite $SUITE, conformance --verify $VERIFY. This leg does not gate merge-queue/tested; the artifact render-advisory-ubuntu-latest has what it saw."
+            msg="ADVISORY FAIL (x86_64): render suite $SUITE, conformance --verify $VERIFY. merge-gate does not read this leg; the artifact render-advisory-ubuntu-latest has what it saw."
           fi
           echo "$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
@@ -275,62 +227,95 @@ jobs:
 
   leakcheck:
     name: leakcheck
-    needs: plan
+    if: github.event_name == 'merge_group'
     runs-on: [self-hosted, macOS, composeio-private-vocab]
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      number: ${{ steps.group.outputs.number }}
+      pr_text_sha256: ${{ steps.scan.outputs.pr_text_sha256 }}
     steps:
-      - name: refuse unless this is the default branch's merge-queue.yml (a misrouted run fails loudly; see docs/leakcheck/RUNNER.md)
+      - id: group
+        name: refuse unless this is the default branch's merge queue, and take the PR number from its ref
         env:
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-          EXPECTED: ${{ github.repository }}/.github/workflows/merge-queue.yml@refs/heads/${{ github.event.repository.default_branch }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
         run: |
-          if [ "$WORKFLOW_REF" != "$EXPECTED" ]; then echo "leakcheck: REFUSED: workflow_ref is $WORKFLOW_REF, expected $EXPECTED"; exit 1; fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-          fetch-depth: 0
-      - name: fetch the PR head as objects (no token; it is never run)
+          refuse() { echo "leakcheck: REFUSED: $1"; exit 1; }
+          if [ "$EVENT" != merge_group ]; then refuse "the event is not merge_group"; fi
+          if [ -z "$DEFAULT" ]; then refuse "the event names no default branch"; fi
+          prefix="refs/heads/gh-readonly-queue/$DEFAULT/"
+          rest="${REF#"$prefix"}"
+          if [ "$rest" = "$REF" ]; then refuse "the ref is not under the default branch's merge queue"; fi
+          shape='^pr-([1-9][0-9]{0,8})-[0-9a-f]{40}$'
+          if ! [[ $rest =~ $shape ]]; then refuse "the merge queue's ref does not name a PR as pr-<number>-<sha>"; fi
+          echo "number=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+      - id: base
+        name: refuse unless the group's base is the default branch's tip (its copy of every tool is what runs below)
+        # With more than one group building at once, a group's base is the PREVIOUS GROUP'S head: a change that has not landed.
         env:
-          NUMBER: ${{ needs.plan.outputs.number }}
-          HEAD_SHA: ${{ needs.plan.outputs.head }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
           REPO: ${{ github.repository }}
         run: |
-          git fetch --no-tags --quiet "https://github.com/$REPO.git" "+refs/pull/$NUMBER/head:refs/leakcheck/head"
-          test "$(git rev-parse refs/leakcheck/head)" = "$HEAD_SHA" || { echo "merge-queue: the PR head moved since planning; re-queue"; exit 1; }
+          sha='^[0-9a-f]{40}$'
+          if ! [[ $BASE_SHA =~ $sha ]]; then echo "leakcheck: REFUSED: the event names no base commit"; exit 1; fi
+          tip="$(git ls-remote "https://github.com/$REPO.git" "refs/heads/$DEFAULT" | cut -f1)"
+          if [ "$tip" != "$BASE_SHA" ]; then
+            echo "leakcheck: REFUSED: the group's base is not the tip of the default branch. Either that branch moved (re-queue) or the queue builds more than one group at a time (its build concurrency must be 1)"; exit 1; fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.merge_group.base_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - id: fetch
+        name: fetch the group's head as objects (no token; it is never run); it must be one merge of this PR onto the base
+        env:
+          NUMBER: ${{ steps.group.outputs.number }}
+          REF: ${{ github.ref }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          refuse() { echo "leakcheck: REFUSED: $1"; exit 1; }
+          if [ "$(git rev-parse HEAD)" != "$BASE_SHA" ]; then refuse "the checkout is not the group's base"; fi
+          git fetch --no-tags --quiet "https://github.com/$REPO.git" "+$REF:refs/leakcheck/group" "+refs/pull/$NUMBER/head:refs/leakcheck/pr"
+          if [ "$(git rev-parse refs/leakcheck/group)" != "$HEAD_SHA" ]; then refuse "the merge group moved since it was queued: re-queue"; fi
+          if [ "$(git rev-list --parents -n 1 "$HEAD_SHA")" != "$HEAD_SHA $BASE_SHA $(git rev-parse refs/leakcheck/pr)" ]; then
+            refuse "the group's head is not one merge of PR $NUMBER's head onto the base. The queue must use the merge method MERGE and one PR per group, or the PR moved (re-queue)"; fi
       - id: scan
         name: main's copies of every check (preconditions first, then term scan, gitleaks, negative control; tools/queue_leakcheck.py)
         env:
-          NUMBER: ${{ needs.plan.outputs.number }}
-          HEAD_SHA: ${{ needs.plan.outputs.head }}
+          NUMBER: ${{ steps.group.outputs.number }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
           REPO: ${{ github.repository }}
           RUNNER_PRECONDITIONS: ${{ vars.RUNNER_PRECONDITIONS }}
         run: python3 -I tools/queue_leakcheck.py --head "$HEAD_SHA" --pr "$NUMBER" --repo "$REPO" --output "$GITHUB_OUTPUT"
-    outputs:
-      pr_text_sha256: ${{ steps.scan.outputs.pr_text_sha256 }}
 
-  tested:
-    name: tested
-    needs: [plan, suite, render, leakcheck]
-    if: always() && needs.plan.result == 'success'
+  merge-gate:
+    # The one required check. GitHub counts a SKIPPED required job as passed, so this job always runs and answers itself.
+    name: merge-gate
+    needs: [suite, render, leakcheck]
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
-      statuses: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: github.event_name == 'merge_group'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event.merge_group.base_sha }}
           persist-credentials: false
       - id: text
         name: re-read the PR title and body now; they must be the text the leakcheck job scanned last
+        if: github.event_name == 'merge_group'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NUMBER: ${{ needs.plan.outputs.number }}
+          NUMBER: ${{ needs.leakcheck.outputs.number }}
           REPO: ${{ github.repository }}
           SCANNED: ${{ needs.leakcheck.outputs.pr_text_sha256 }}
         # Four answers, never two: `true` the text re-read now is the text scanned last; `false` it CHANGED after the scan;
@@ -352,18 +337,15 @@ jobs:
           elif [ "$now" = "$SCANNED" ]; then echo "same=true" >> "$GITHUB_OUTPUT"
           else
             echo "merge-queue: the PR title or body changed after the scan: re-queue"; echo "same=false" >> "$GITHUB_OUTPUT"; fi
-      - name: post merge-queue/tested on the tested head
+      - id: decide
+        name: decide (yes only for the results this event needs, by name)
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ needs.plan.outputs.head }}
+          EVENT: ${{ github.event_name }}
           SUITE: ${{ needs.suite.result }}
           RENDER: ${{ needs.render.result }}
           LEAK: ${{ needs.leakcheck.result }}
           TEXT_SAME: ${{ steps.text.outputs.same }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$LEAK" = success ] && [ "$TEXT_SAME" = true ]; then state=success; else state=failure; fi
           case "$TEXT_SAME" in
             true) text="unchanged" ;;
             false) text="changed after the scan" ;;
@@ -371,6 +353,13 @@ jobs:
             not-scanned) text="not scanned (leakcheck stopped first)" ;;
             *) text="no answer" ;;
           esac
-          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f state="$state" -f context=merge-queue/tested \
-            -f description="suite: $SUITE; render: $RENDER; leakcheck (main's checks): $LEAK; PR text: $text" -f target_url="$RUN_URL"
-          test "$state" = success
+          verdict=RED
+          case "$EVENT" in
+            pull_request)
+              text="not read (the merge group reads it)"
+              if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$LEAK" = skipped ]; then verdict=GREEN; fi ;;
+            merge_group)
+              if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$LEAK" = success ] && [ "$TEXT_SAME" = true ]; then verdict=GREEN; fi ;;
+          esac
+          echo "merge-gate: $verdict on ${EVENT:-no event}: suite: $SUITE; render: $RENDER; leakcheck (main's checks): $LEAK; PR text: $text"
+          test "$verdict" = GREEN

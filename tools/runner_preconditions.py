@@ -165,7 +165,7 @@ def verify_record(text, repo, max_age_hours, min_days, now):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--repo", default="740Dave/composeio")
+    ap.add_argument("--repo", default="BurnettZone/composeio")
     ap.add_argument("--fixture")
     ap.add_argument("--min-days", type=float, default=7)
     ap.add_argument("--record", action="store_true", help="check live and print a dated JSON record (exit as the check)")

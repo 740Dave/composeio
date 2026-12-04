@@ -1,6 +1,6 @@
 # Publishing to the public ComposeIO repository
 
-Every push to `740Dave/composeio` passes all five release gates below before it is pushed. Each gate is judged by its
+Every push to `BurnettZone/composeio` passes all five release gates below before it is pushed. Each gate is judged by its
 **exit code**, not by its printed summary: a summary can read green while the process exits non-zero. Record every
 gate's exit code in the push's report. A gate that could not run (exit 2) is a failure, never a pass.
 
@@ -23,9 +23,12 @@ Where the gates run besides by hand:
 - **Hosted CI** (`ci.yml`) runs gates 4 and 5 (gitleaks over the tree and the PR's commits). It also runs the
   negative control with a **synthetic** vocabulary of made-up terms. That proves the mechanism fires, but CI never
   runs gate 3 with the real vocabulary.
-- **The merge queue** (`merge-queue.yml`) runs gate 3 with the **real** vocabulary, plus main's copy of gitleaks and
+- **The merge queue** (GitHub's own; `merge-queue.yml` on the `merge_group` event) runs gate 3 with the **real**
+  vocabulary over the commit that would land, its merge commit's message included, plus main's copy of gitleaks and
   the real-vocabulary negative control. These run only on the self-hosted runner that holds the vocabulary, and
-  always from main's copies of the tools, never the PR's (`docs/leakcheck/RUNNER.md`).
+  always from main's copies of the tools, never the PR's (`docs/leakcheck/RUNNER.md`). They do not run when a PR is
+  opened, so a PR's own checks being green says nothing about private terms. The branch rules require one check,
+  `merge-gate`, which is green on a merge group only when the leak check succeeded there.
 
 Neither replaces running all five gates by hand before the push.
 
