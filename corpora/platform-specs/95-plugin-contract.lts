@@ -8,7 +8,7 @@ confidentiality: public
 artifact-readiness: design-review
 status: draft
 created: 2026-11-26
-updated: 2026-11-29
+updated: 2026-12-04
 ---
 # Shared Plug-in Contract v0.3 — runtime, package manifest and host; repo placement decided by HoP, path set at publication [SPEC:CXC-PLUGIN-CONTRACT]
 
@@ -467,6 +467,28 @@ updated: 2026-11-29
 - part-of: [SPEC:CXC-PLUGIN-CONTRACT]
 - see-also: [CXC-PC-LIFECYCLE-STATES], [CXC-PC-CONSENT-RECORD]
 - v0-3-delta: (0.3) Disable and re-enable take no consent gate; each is one lifecycle entry carrying the operator (CXC-PC-V03-CONSENT-TRIGGERS, CXC-PC-V03-LIFECYCLE-RECORD).
+
+### Resume starts a plug-in whose record already says enabled, after a host restart [CXC-PC-LIFECYCLE-RESUME]
+
+- goal: After a host process restarts, a plug-in that the operator enabled runs again, without a click and without a false record. The library call is `PluginManager.resume(domain)`, from compose-plugins 0.5.3. It returns the status, as `enable` does.
+- host-duty: A host that keeps plug-ins across its own restarts MUST call resume for each domain whose record says `enabled`, one after the other: two in-process plug-ins whose checks run at once can disturb each other's imports. The host decides the order, the pace and what one failure means.
+- rule-state: resume MUST refuse any record state other than `enabled` with `TransitionRefused` naming the state, and change nothing. It is not an operation on the record: the transition tables do not change.
+- rule-already-started: A plug-in already started in this manager is left alone and its status is returned. A run that is there but stopped or failed is cleared and started again. Two calls at once MUST start one process.
+- rule-checks: resume MUST make the checks that enable makes: isolation level, import or probe, drift, configuration, and the ui port from the host. It MUST NOT ask for consent.
+- rule-writes-nothing: `installs.json`, `installs.jsonl`, `consent.jsonl` and the stored configuration MUST be byte for byte the same after it, whether it worked or not. Python's bytecode caches do not count.
+- rule-failed-start: A start that fails for a reason that lies with the plug-in or its checks (drift, an import or probe error, a refused or missing port, an exception at start, or `SystemExit` at import, in `start`, or in the `stop` of a failed attempt) MUST NOT raise. The record stays `enabled`, the status is `failed(<reason>)`, and the host hears it through `publish_status`. A bad configuration gives `parked(...)`. `KeyboardInterrupt` goes through.
+- rule-cleanup: Before a failure is reported, the library MUST stop what the library started: the runner process, the run and its subscriptions. What the plug-in's own `start` began before it raised is the plug-in's to end, as with enable.
+- rule-retry: The library never retries. The host may call resume again, and disable MUST work after a failed resume.
+- rule-killed-host: After a host was killed and a new one calls resume, exactly one process of the plug-in remains: the old one ends when its link to the host closes. If the old one still holds the port, the new start fails with that reason. The library starts no copy on another port by its own choice.
+- rule-ui-state: `ui_state` speaks of the plug-in that runs: with a run in this manager it goes by that run's level, and otherwise by the record's.
+- contract: The contract stays "0.5": no manifest field, schema, file format or Host member changes.
+- known-limits: (1) A plug-in whose own thread or start never ends outlives a killed host. (2) `close()` takes no lock, so a resume or enable that races it can leave a plug-in running. (3) When an in-process `start` raises an ordinary exception, the plug-in's `stop` is not called, for enable and resume alike. All three are older than resume and are left for changes of their own.
+- verify-machine: python/compose_plugins/tests/test_resume_enabled.py, test_resume_enabled_killed.py and test_resume_enabled_review.py.
+- status: in-progress
+- part-of: [SPEC:CXC-PLUGIN-CONTRACT]
+- see-also: [CXC-PC-LIFECYCLE-STATES], [CXC-PC-LIFECYCLE-DISABLE], [CXC-PC-V05-UI-PROCESS]
+- rule-not-from-publish-status: A host MUST NOT call resume from inside its own `publish_status`: the domain's lock is re-entrant, so the inner call can start a second copy that disable does not reach. A host that wants to retry does so after the call that reported the status has returned.
+- evidence-pending: EMPTY for both hosts at 0.5.3. ComposeIO's ComposeServer loader skips a record that already says `enabled`, so it starts nothing after a restart; it can call resume once it pins 0.5.3. Gnomon calls resume once it pins 0.5.3.
 
 ### [CXC-PC-LIFECYCLE-UNINSTALL] Uninstall stops, tombstones retained topics, removes code and config, keeps the consent record
 

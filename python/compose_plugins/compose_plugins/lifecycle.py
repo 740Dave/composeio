@@ -110,7 +110,7 @@ REQUIREMENTS_V01 = ("requirements are not installed in contract v0.1: installing
 class TransitionRefused(PluginContractRefusal):
     def __init__(self, domain: str, state: str, operation: str):
         self.domain, self.state, self.operation = domain, state, operation
-        allowed = sorted(ALLOWED[operation])
+        allowed = sorted(ALLOWED.get(operation, ("enabled",)))   # resume is no operation
         super().__init__(f"{operation} REFUSED for {domain!r}: it is {state!r}; "
                          f"{operation} is allowed only from {allowed}")
 
@@ -863,12 +863,67 @@ class PluginManager:
     def _enable(self, domain: str, operator: "str | None" = None,
                 ui_port: "int | None" = None) -> str:
         was = self._check("enable", domain)
+        *launch, undo = self._checked(domain, ui_port)
+        rec, level = launch[0], launch[1]
+        rec["state"] = "enabled"
+        rec["runs_as"] = level
+        try:   # (0.2) the SAME undo covers the event append and the snapshot write
+            seq = self._event("enable", domain, was, "enabled", rec["version"],
+                              rec["manifest_sha256"], operator=operator)
+            with self._write_ahead(seq, domain, was, "enabled", rec["version"],
+                                   rec["manifest_sha256"], operator):
+                rec["event_seq"] = seq
+                self.installs.put(domain, rec)
+        except BaseException:
+            if undo is not None:
+                undo()
+            raise
+        return self._launch(domain, *launch)
+
+    def resume(self, domain: str) -> str:
+        """Start a plug-in the operator already enabled (a host calls it after a
+        restart). It checks as enable does, asks no consent and writes nothing to the
+        library's stores; a start that fails is ``failed(<reason>)``, the record stays enabled.
+        The library stops what it started (runner, run, subscriptions); what the plug-in's
+        own ``start`` began before it raised is the plug-in's to end. A run that is there
+        but stopped or failed is cleared and started again."""
+        with self._lock(domain):
+            st = self.state(domain)
+            if st != "enabled":
+                raise TransitionRefused(domain, st, "resume")
+            if domain in self._running and not self.status(domain).startswith(
+                    ("failed", "stopped")):
+                return self.status(domain)
+            try:
+                self._clear(domain)                # a failed attempt: clear it, try again
+                return self._launch(domain, *self._checked(domain, None)[:-1])
+            except BaseException as exc:           # drift, import, port, start: the plug-in's
+                try:
+                    self._clear(domain)            # whatever started is stopped, then reported
+                except (Exception, SystemExit):
+                    pass
+                if not isinstance(exc, (Exception, SystemExit)):
+                    raise                          # KeyboardInterrupt goes through
+                self._set_status(domain, f"failed({type(exc).__name__}: {exc})")
+                return self.status(domain)
+
+    def _clear(self, domain: str) -> None:
+        """Stop and drop an attempt; if its stop raises, its subscriptions go all the same."""
+        run = self._running.get(domain)
+        try:
+            self._stop(domain)
+        finally:
+            if isinstance(run, InprocessPlugin) and run.bus is not None:
+                run.bus.unsubscribe_all()
+
+    def _checked(self, domain: str, ui_port: "int | None") -> tuple:
+        """The checks enable and resume share; writes nothing."""
         rec = self.installs.get(domain)
         level = self.actual_level(rec["manifest"], domain,
                                   consented=rec.get("consented_runs_as"))
         config = self.configs.get(domain)
         code_root = str(self._code_root(rec))
-        undo = None
+        undo = cls = None
         ui_args: dict = {}
         if level == "inprocess":
             snap = _snapshot()                         # r18: enable is ATOMIC
@@ -910,19 +965,10 @@ class PluginManager:
                 ui_args = {"ui_port_arg": ui_port_arg_tokens(rec["manifest"]["ui"]["port_arg"]),
                            "ui_port": (ui_port if ui_port is not None
                                        else self._assigned_ui_port(domain))}
-        rec["state"] = "enabled"
-        rec["runs_as"] = level
-        try:   # (0.2) the SAME undo covers the event append and the snapshot write
-            seq = self._event("enable", domain, was, "enabled", rec["version"],
-                              rec["manifest_sha256"], operator=operator)
-            with self._write_ahead(seq, domain, was, "enabled", rec["version"],
-                                   rec["manifest_sha256"], operator):
-                rec["event_seq"] = seq
-                self.installs.put(domain, rec)
-        except BaseException:
-            if undo is not None:
-                undo()
-            raise
+        return rec, level, cls, errs, ui_args, code_root, config, undo
+
+    def _launch(self, domain: str, rec: dict, level: str, cls, errs, ui_args: dict,
+                code_root: str, config: Any) -> str:
         if errs:
             self._set_status(domain, f"parked({'; '.join(errs)})")
             return self.status(domain)
@@ -960,13 +1006,15 @@ class PluginManager:
         rec = self._installed_for_ui(domain, "ui_state")
         if not (rec.get("manifest") or {}).get("ui"):
             return "none"
-        # the STORED level only: no host callback ([CXC-PC-V05-UI-PROCESS] rule (8))
+        # the level of the run in this manager, else the STORED one: no host callback
+        # ([CXC-PC-V05-UI-PROCESS] rule (8))
+        run = self._running.get(domain)
         level = rec.get("runs_as")
         if level not in ISOLATION_LEVELS:
             level = rec.get("consented_runs_as")
+        level = getattr(run, "level", level)
         if level == "inprocess":
             return "unavailable-inprocess"
-        run = self._running.get(domain)
         is_up = getattr(run, "is_up", None)
         return "running" if callable(is_up) and is_up() else "not-running"
 

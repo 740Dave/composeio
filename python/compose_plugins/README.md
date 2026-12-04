@@ -4,7 +4,7 @@ The shared plug-in contract library for ComposeIO's ComposeServer and for
 Gnomon, implementing the Shared Plug-in Contract v0.5 (ComposeIO spec 95,
 `[SPEC:CXC-PLUGIN-CONTRACT]`, revision r24 plus its v0.2 delta plus the v0.3, v0.4 and v0.5 deltas,
 sections 18, 20 and 21). It is the layer a plug-in is INSTALLED and CONSENTED to, plus the shared
-manager that drives it. See `CHANGELOG.md` for what 0.5.1 changes and what was measured.
+manager that drives it. See `CHANGELOG.md` for what each release changes and what was measured.
 
 Contract 0.5 is an additive MINOR over 0.4 that adds one optional manifest field, `ui` (an
 object with `port_arg`, `ui_path` and optional `health_path`; valid only in a manifest that
@@ -69,6 +69,32 @@ from compose_plugins.manifest import validate_manifest
 mf = read_manifest("path/to/plugin_dir_or.whl")      # executes nothing
 m = validate_manifest(mf.data, host="myhost",
                       section_validator=my_section_validator, package=mf.package)
+```
+
+## Starting enabled plug-ins after a restart
+
+A plug-in the operator enabled is still `enabled` after the host restarts, but nothing runs
+until the host starts it. `PluginManager.resume(domain)` does that for one domain, so the host
+decides the order, the pace and what one failure means; resume in-process plug-ins one
+after the other, as two at once can disturb each other's imports, as with `enable`. It asks
+no consent and writes nothing to the library's own stores. A start that fails for the plug-in's
+reasons does not raise: the status reads `failed(<reason>)` and the host may call again; the
+library never retries. Do not call `resume` from inside your own `publish_status`: it can start a
+second copy that `disable` does not reach. Retry after the call that reported the status has
+returned. If the
+old host was killed, its runner ends by itself when the link closes: 0.02 s measured for an
+idle plug-in, but not before a non-daemon thread of the plug-in, or a `start` still running,
+returns. A `ui` plug-in's `resume` meanwhile answers `failed(... Address already in use ...)`
+for the same port. Without a `ui` nothing refuses the new copy, so both run until the old one
+ends; a host can wait a moment before its first `resume` after a crash. The library never
+picks another port.
+
+```python
+for domain in pm.installs.domains():
+    if pm.state(domain) == "enabled":
+        status = pm.resume(domain)
+        if status.startswith(("failed(", "parked(")):
+            log.warning("%s: %s", domain, status)    # your call: retry later, alert, skip
 ```
 
 ## The conformance script
