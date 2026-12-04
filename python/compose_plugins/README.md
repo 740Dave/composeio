@@ -71,6 +71,29 @@ m = validate_manifest(mf.data, host="myhost",
                       section_validator=my_section_validator, package=mf.package)
 ```
 
+## Starting enabled plug-ins after a restart
+
+A plug-in the operator enabled is still `enabled` after the host restarts, but nothing runs
+until the host starts it. `PluginManager.resume(domain)` does that for one domain, so the host
+decides the order, the pace and what one failure means; resume in-process plug-ins one
+after the other, as two at once can disturb each other's imports, as with `enable`. It asks no consent and writes nothing
+to the library's own stores. A start that fails for the plug-in's reasons does not raise: the
+status reads `failed(<reason>)` and the host may call again; the library never retries. If the
+old host was killed, its runner ends by itself when the link closes: 0.02 s measured for an
+idle plug-in, but not before a non-daemon thread of the plug-in, or a `start` still running,
+returns. A `ui` plug-in's `resume` meanwhile answers `failed(... Address already in use ...)`
+for the same port. Without a `ui` nothing refuses the new copy, so both run until the old one
+ends; a host can wait a moment before its first `resume` after a crash. The library never
+picks another port.
+
+```python
+for domain in pm.installs.domains():
+    if pm.state(domain) == "enabled":
+        status = pm.resume(domain)
+        if status.startswith(("failed(", "parked(")):
+            log.warning("%s: %s", domain, status)    # your call: retry later, alert, skip
+```
+
 ## The conformance script
 
 The contract is authoritative, and the conformance script is the arbiter

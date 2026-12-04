@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.3 (2026-12-04)
+
+### Added
+
+- **`PluginManager.resume(domain)` starts a plug-in the operator already enabled.** A host
+  that restarted calls it, one domain per call, and gets the status back as `enable` does.
+  The record must say `enabled`; any other state raises `TransitionRefused` naming it.
+  `resume` runs the checks `enable` runs (isolation level, import or probe, drift, the
+  configuration, the `ui` port the host assigns) and asks for no consent. It writes nothing:
+  `installs.json`, `installs.jsonl`, `consent.jsonl` and the stored configuration are byte for
+  byte the same afterwards (Python's bytecode caches do not count). A plug-in already started
+  in this manager is left alone and its status returned; a run that is there but `stopped`
+  or `failed` is cleared and started again. Two calls at once start one process. A start that fails for a reason that
+  lies with the plug-in or the checks (drift, an import or probe error, a refused or missing
+  port, an exception or `SystemExit` in `start`) does not raise. The library stops what it
+  started (the runner, the run, its subscriptions); what the plug-in's own `start` began
+  before it raised stays the plug-in's to end, as with `enable`. The record stays `enabled`,
+  `status()` is `failed(<reason>)` and the host hears it through `publish_status`; a bad configuration gives
+  `parked(...)` as before. The library never retries: the host may call `resume` again, and
+  `disable` works after a failed one. The contract stays "0.5"; `enable`, `upgrade` and
+  `disable` behave as before, and `ALLOWED` and `OPERATIONS` do not change.
+
 ## 0.5.2 (2026-11-30)
 
 ### Changed
