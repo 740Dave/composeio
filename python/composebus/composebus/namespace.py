@@ -9,6 +9,7 @@ import collections
 import time
 from enum import Enum
 from typing import Any, Callable
+from composebus.bus_clock import is_cadence
 from composebus.freshness import (
     UNKNOWN, Verdict, is_unknown, verdict_is_believable,
 )
@@ -138,10 +139,10 @@ class Namespace:
                 f"contradictory claims about the same publisher: a cadence says "
                 f"'silence means I am dead', quiet-by-construction says "
                 f"'silence is normal'. Declare one.")
-        if refresh_interval is not None and refresh_interval <= 0:
+        if refresh_interval is not None and not is_cadence(refresh_interval):
             raise ValueError(
-                f"namespace {name!r}: refresh_interval must be > 0 "
-                f"(got {refresh_interval!r}). Zero or negative is not 'as fast "
+                f"namespace {name!r}: refresh_interval must be a finite number "
+                f"> 0 (got {refresh_interval!r}). Zero or negative is not 'as fast "
                 f"as possible', it is an undeclared cadence wearing a number.")
         if timeout is not None and timeout <= 0:
             raise ValueError(

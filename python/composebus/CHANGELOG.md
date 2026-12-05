@@ -1,5 +1,61 @@
 # composebus changelog
 
+## Unreleased
+
+For 0.1.4. One fix, in the process clock (`composebus.bus_clock`). No existing name, argument or message changes.
+
+**The clock no longer stops when the computer's time is set.** The clock decided on the wall time which subscriber was
+due. When the wall time was set back (by a time server, by hand), nothing was called for as long as it had been set
+back: no `_bus/time`, no heartbeat, no countdown. Set back five minutes meant five minutes of silence, and every node
+looked dead to its peers. Set forward, everything was called at once. The clock now times every subscriber on the steady
+clock (`time.monotonic()`), which nobody can set.
+
+What stays as it was: a subscriber is handed the wall time (`time.time()`), `_bus/time` carries whole UNIX seconds of
+the wall clock on the same topic at the same cadence, a subscriber's first call comes with the first tick after it is
+attached, and a callback that raises is called again one interval later.
+
+**If you read `_bus/time`:**
+
+- Its values can repeat or go down when the computer's time is set back, while the ticks go on. They stay below the
+  highest one you have seen until the wall clock has caught up: after five minutes back, for five minutes. When the time
+  is set forward they jump up. So do not measure an interval with these values; use a steady clock of your own. If you
+  compare them, decide what happens when one is lower than the last. The remaining time of a countdown moves with them.
+- A tick that arrives no longer shows that the values go up. Before, the ticks stopped until they could.
+
+**If you attach a callback to the clock:**
+
+- A callback that takes longer than its interval runs again after about 10 ms. The interval counts from the start of a
+  call, and no longer from its end, so a slow callback runs more often than before and is busy for more of the time. One that takes 1.5 s at an interval of 1 s is now busy nearly all the time; before, it was 60 %.
+- A callback that takes longer than the finest interval on the clock is named in a warning on the logger
+  `composeio.bus_clock`, with the time it took, at most once a minute for each subscriber. One thread still calls all
+  subscribers in turn, so a slow one makes the others late.
+- Each subscriber keeps its own period. Before, a period was rounded up to a multiple of the finest one: 30 s beside
+  20 s came every 40 s. Periods also drift less, and two subscribers with different intervals no longer always fall in
+  the same tick.
+- `attach()` wakes the clock, so a new subscriber no longer waits for the end of a longer sleep. A subscriber alone on
+  the clock gets its first call after one interval. (Before, it came within a second if the clock's thread was already
+  running with nothing attached.)
+- After a pause (the computer slept, a callback hung) each subscriber is called once and goes on from there. Where the
+  steady clock stands still while the computer sleeps, as on macOS and Linux, the pending call comes after the rest of
+  its interval. Before, it came at once.
+- An interval must be a finite number above zero. Anything else, such as `.nan` or `.inf` in a YAML file, raises
+  `ValueError` where the namespace declares it and in `attach()`. Before, "not a number" and infinity were accepted.
+- `BusClock.period` is still the finest interval, but the thread now sleeps until the next subscriber is due.
+
+**If your tests drive the clock by hand:**
+
+- `tick_once(now=T)` means what it meant: `T` is handed over as it is, and a subscriber is due when `T` is at least one
+  interval past the value it was last handed. After the wall time was set back, that last value can be a lower one than
+  before, because the thread went on. `tick_once()` without `now` goes by the steady clock. A `now` that is "not a
+  number" raises `ValueError`.
+- `tick_once(now=T)` with a `T` far in the past, on a clock whose thread runs, is followed by one more call from the
+  thread at once. Before, that call came with the thread's next tick.
+- A `BusClock` takes `time.time` and `time.monotonic` when it is built. A test that replaces `time.time` must do so
+  before that.
+
+On Linux with a C library older than glibc 2.30, Python itself can time a sleep on the wall clock. There, setting the
+time back can still lengthen the one sleep that the clock is in.
+
 ## 0.1.3 (2026-11-30)
 
 Minor, additive: two options on existing kernel plug-ins. A bus built without either option behaves exactly as in 0.1.2.
