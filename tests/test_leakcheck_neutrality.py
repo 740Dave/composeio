@@ -246,7 +246,7 @@ def test_derived_registry_lists_exactly_the_corpus_directories_at_the_revision(w
 
 def test_optin_a_short_id_coincidence_inside_binary_bytes_is_green(world):
     repo, base, pdir, terms = world
-    commit(repo, {"img/a.bin": COINCIDENCE})
+    commit(repo, {"img/a.bmp": b"BM" + COINCIDENCE + b"\x00" * 16})   # a known format: one with no known format is refused
     rc, out = run_leakcheck(repo, base, pdir, "--neutrality-terms", str(terms))
     assert rc == 0, out
 
@@ -284,7 +284,7 @@ def test_optin_a_real_short_id_in_a_compressed_png_text_chunk_is_red(world):
 
 def test_optin_a_long_agent_id_inside_binary_bytes_is_still_red(world):
     repo, base, pdir, terms = world
-    commit(repo, {"img/a.bin": b"\x00\xff\xfe" + AGENT_LONG.encode() + b"\x00\xfe"})
+    commit(repo, {"img/a.bmp": b"BM\x00\xff\xfe" + AGENT_LONG.encode() + b"\x00\xfe" + b"\x00" * 24})
     rc, out = run_leakcheck(repo, base, pdir, "--neutrality-terms", str(terms))
     assert rc == 1, out
     assert "[neutrality-agent-id]" in out
@@ -507,7 +507,7 @@ def test_ctable_leakcheck_names_needs_eyes_in_its_result_line_and_report(tmp_pat
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     base = commit(repo, {"README.md": "clean\n"}, "base")
-    commit(repo, {"img/a.bin": b"\0\xff\xfe " + SID3.encode() + b" \0\xff"})
+    commit(repo, {"img/a.bmp": b"BM\0\xff\xfe " + SID3.encode() + b" \0\xff" + b"\0" * 24})
     pdir = tmp_path / "private"
     pdir.mkdir()
     (pdir / "publish-vocabulary.tsv").write_text(SYNTH_VOCAB, encoding="utf-8")

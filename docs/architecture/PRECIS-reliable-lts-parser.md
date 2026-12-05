@@ -131,8 +131,8 @@ gate; annotation field ships *before* any `#` lint; class lists carry a version 
    forever after. **This is the main piece of undone design work and it is on the critical path.**
 2. **`relationship_properties` extensibility (SL-12).** ~312 refs across the corpora create no edges
    because `REL_PROPERTY_EDGES` is a hardcoded set. *(Note: fifteen keys in two tables, not ten — I got
-   that wrong earlier today and was corrected.)* Three implementation conditions are agreed with the ZB
-   Data Scientist. **Needs your yes/no.**
+   that wrong earlier today and was corrected.)* Three implementation conditions are agreed with a
+   data scientist. **Needs your yes/no.**
 3. **`decision_lifecycle`.** You asked for "show me decisions made but never implemented." The data is
    there — **43 of them** — and the query was never built. The capability requested to find unimplemented
    decisions was itself an unimplemented decision.
