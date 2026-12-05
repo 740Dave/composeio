@@ -57,7 +57,9 @@ holds for a month.  A weak reference makes the collection structural.
 """
 from __future__ import annotations
 
+import functools
 import logging
+import math
 import threading
 import time
 import weakref
@@ -87,6 +89,19 @@ MAX_SLEEP_S = 60.0
 SLOW_WARNING_EVERY_S = 60.0
 
 
+def is_cadence(interval: object) -> bool:
+    """Whether *interval* can be a cadence: a finite number above zero.
+
+    "Not a number" needs saying: it is neither above nor below anything, so a
+    plain `interval <= 0` lets it through, and one due time made from it hides
+    everybody else's.  A YAML file can spell it (`.nan`, `.inf`).
+    """
+    try:
+        return math.isfinite(interval) and interval > 0
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 class _Subscriber:
     """One periodic callback and the interval IT declared.
 
@@ -100,9 +115,9 @@ class _Subscriber:
                  "__weakref__")
 
     def __init__(self, callback: Callable[[float], None], interval: float):
-        if interval <= 0:
+        if not is_cadence(interval):
             raise ValueError(
-                f"clock interval must be > 0, got {interval!r}. Zero is not "
+                f"clock interval must be a finite number > 0, got {interval!r}. Zero is not "
                 f"'every tick', it is an undeclared cadence.")
         self.interval = float(interval)
         #: The value last handed to the callback (a wall time, or the caller's
@@ -127,10 +142,17 @@ class _Subscriber:
         return self._ref is None or self._ref() is not None
 
     def name(self) -> str:
-        """The callback's name for a log line."""
-        func = self._func
-        return (f"{getattr(func, '__module__', '?')}."
-                f"{getattr(func, '__qualname__', repr(func))}")
+        """The callback's name for a log line: the function's, or the class of
+        a callable object.  Never a `repr`, which can print bound arguments.
+        Whatever goes wrong in the caller's object, a text comes back."""
+        try:
+            func = self._func
+            while isinstance(func, functools.partial):
+                func = func.func
+            named = func if hasattr(func, "__qualname__") else type(func)
+            return f"{named.__module__}.{named.__qualname__}"
+        except Exception:                                   # noqa: BLE001
+            return "(its name cannot be read)"
 
     def schedule(self, steady: float) -> None:
         """The next call is one interval after *steady* (a steady-clock time)."""
@@ -196,6 +218,9 @@ class BusClock:
         subscriber is due sooner.  From then on the calls are one *interval*
         apart on the steady clock.  The callback is handed the wall time
         (`time.time()`); see the module text for a time given by hand.
+
+        An *interval* that is not a finite number above zero raises ValueError,
+        and nothing is attached.
         """
         sub = _Subscriber(callback, interval)
         with self._lock:
@@ -259,7 +284,10 @@ class BusClock:
         value it was last handed (or it was never called).  No clock decides
         it.  For the thread, the subscriber's next call then lies as far from
         the present as *now* plus one interval lies from the wall time.
+        A *now* that is not a number (NaN) raises ValueError; nobody is called.
         """
+        if now is not None and math.isnan(now):
+            raise ValueError("now must be a time, got NaN (not a number)")
         steady = self._steady()
         wall = self._wall()
         given = now is not None
@@ -321,22 +349,32 @@ class BusClock:
                       limit: float) -> None:
         """One thread serves everyone, so a callback slower than the finest
         interval makes that subscriber late.  Say who, and for how long — once
-        a minute for each at most, because it will be slow again next time."""
+        a minute for each at most, because it will be slow again next time.
+
+        This runs on the thread that serves everyone, outside the `try` around
+        the callback, so a log handler that raises is survived here."""
         if took <= limit:
             return
         at = self._steady()
         if sub._warned is not None and at - sub._warned < SLOW_WARNING_EVERY_S:
             return
         sub._warned = at
-        logger.warning(
-            "bus clock subscriber %s took %.3f s, longer than the finest "
-            "interval (%.3f s); every other subscriber waited for it",
-            sub.name(), took, limit)
+        name = sub.name()
+        try:
+            logger.warning(
+                "bus clock subscriber %s took %.3f s, longer than the finest "
+                "interval (%.3f s); every other subscriber waited for it",
+                name, took, limit)
+        except Exception:                                   # noqa: BLE001, S110
+            pass
 
     def _next_due(self) -> float | None:
-        """The earliest steady-clock due time, or None with no subscriber."""
+        """The earliest steady-clock due time, or None with no subscriber.
+        Those whose owner is gone are dropped here, so they neither wake the
+        thread nor pile up while nobody is due."""
         with self._lock:
-            times = [s._next for s in self._subs if s.alive()]
+            self._reap()
+            times = [s._next for s in self._subs]
         return min(times) if times else None
 
     def _sleep_s(self) -> float:

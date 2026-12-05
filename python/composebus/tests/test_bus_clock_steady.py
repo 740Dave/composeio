@@ -14,8 +14,10 @@ instead of sleeping (`run_driver`), so the code under test is the real loop.
 """
 from __future__ import annotations
 
+import functools
 import itertools
 import logging
+import math
 import threading
 import time as real_time
 
@@ -23,6 +25,7 @@ import pytest
 from composebus import bus_clock
 from composebus.bus import ComposeIOBus
 from composebus.bus_clock import MIN_PERIOD_S, BusClock
+from composebus.namespace import Namespace
 
 DAY = 86_400.0
 
@@ -582,3 +585,284 @@ def test_stop_ends_a_thread_that_sleeps_for_a_slow_subscriber():
     assert real_time.monotonic() - began < 1.0
     assert not thread.is_alive()
     assert not clock.is_running
+
+
+# --------------------------------------------------------------------------- #
+# 8. WHAT IS NO CADENCE IS REFUSED, AND THE OTHERS ARE SERVED ON
+# --------------------------------------------------------------------------- #
+
+NO_CADENCE = [math.nan, math.inf, -math.inf, 0, -1.0, 10**400, "1", [1.0]]
+
+
+@pytest.mark.parametrize("interval", [*NO_CADENCE, None], ids=lambda v: repr(v)[:8])
+def test_an_interval_that_is_no_finite_number_above_zero_is_refused_at_attach(fake, interval):
+    clock = BusClock(autostart=False)
+
+    with pytest.raises(ValueError, match="interval") as refusal:
+        clock.attach(lambda now: None, interval=interval)
+
+    assert refusal.type is ValueError
+    assert clock.subscriber_count == 0
+
+
+@pytest.mark.parametrize("interval", NO_CADENCE, ids=lambda v: repr(v)[:8])
+def test_an_interval_that_is_no_finite_number_above_zero_is_refused_by_the_namespace(interval):
+    with pytest.raises(ValueError, match="refresh_interval") as refusal:
+        Namespace("depth", None, refresh_interval=interval)
+    assert refusal.type is ValueError
+
+    declared = Namespace("depth", None, refresh_interval=2.0)
+    with pytest.raises(ValueError, match="refresh_interval"):
+        declared.declare_freshness(refresh_interval=interval)
+    assert declared.refresh_interval == 2.0, "a refused declaration must leave the old one"
+
+
+def test_a_refused_interval_does_not_disturb_a_clock_that_runs(fake):
+    clock = BusClock(autostart=False)
+    calls, refused = [], []
+
+    def attaches_nonsense(now):
+        try:
+            clock.attach(lambda now: None, interval=math.nan)
+        except ValueError as exc:
+            refused.append(exc)
+
+    clock.attach(attaches_nonsense, interval=10.0)
+    clock.attach(recorder(fake, calls), interval=1.0)
+
+    run_driver(clock, fake, 60.0)
+
+    assert refused
+    assert len(calls) == 60
+    assert clock.subscriber_count == 2
+
+
+def test_a_given_time_that_is_not_a_number_is_refused_and_disturbs_nobody(fake):
+    """Taken as a time, it would make the next due time "not a number" too, and
+    the thread would then find nobody due, ever."""
+    clock = BusClock(autostart=False)
+    calls = []
+    clock.attach(recorder(fake, calls), interval=1.0)
+
+    with pytest.raises(ValueError, match="now"):
+        clock.tick_once(now=math.nan)
+    assert calls == []
+
+    run_driver(clock, fake, 60.0)
+    assert len(calls) == 60
+
+
+# --------------------------------------------------------------------------- #
+# 9. THE SLOW WARNING ITSELF CANNOT STOP THE CLOCK
+# --------------------------------------------------------------------------- #
+
+class Dawdler:
+    """A slow callable object."""
+
+    def __init__(self, fake: FakeTime):
+        self._fake = fake
+
+    def __call__(self, now):
+        self._fake.advance(0.5)
+
+
+class NoRepr(Dawdler):
+    def __repr__(self):
+        raise RuntimeError("no repr")
+
+
+class NoName(Dawdler):
+    def __getattr__(self, attribute):
+        if attribute == "__qualname__":
+            raise RuntimeError("no name")
+        raise AttributeError(attribute)
+
+
+@pytest.mark.parametrize("kind", [NoRepr, NoName])
+def test_a_slow_callback_whose_name_cannot_be_made_is_warned_about_and_stops_nobody(fake, caplog, kind):
+    clock = BusClock(autostart=False)
+    calls = []
+    slow = kind(fake)
+    clock.attach(slow, interval=10.0)
+    clock.attach(recorder(fake, calls), interval=0.25)
+
+    with caplog.at_level(logging.WARNING, logger="composeio.bus_clock"):
+        run_driver(clock, fake, 30.0)
+
+    assert len(calls) > 100
+    (message,) = slow_warnings(caplog)
+    assert "0.500" in message
+
+
+def test_a_log_handler_that_raises_on_the_slow_warning_stops_nobody(fake):
+    class Broken(logging.Handler):
+        seen = 0
+
+        def emit(self, record):
+            Broken.seen += 1
+            raise RuntimeError("the log is full")
+
+    clock = BusClock(autostart=False)
+    calls = []
+    slow = Dawdler(fake)
+    clock.attach(slow, interval=10.0)
+    clock.attach(recorder(fake, calls), interval=0.25)
+    log, handler = logging.getLogger("composeio.bus_clock"), Broken()
+    log.addHandler(handler)
+    try:
+        run_driver(clock, fake, 30.0)
+    finally:
+        log.removeHandler(handler)
+
+    assert Broken.seen == 1
+    assert len(calls) > 100
+
+
+def test_the_slow_warning_names_the_function_and_never_prints_bound_arguments(fake, caplog):
+    def sender(token, now):
+        fake.advance(2.0)
+
+    clock = BusClock(autostart=False)
+    clock.attach(functools.partial(functools.partial(sender), "a-bound-argument"), interval=1.0)
+
+    with caplog.at_level(logging.WARNING, logger="composeio.bus_clock"):
+        clock.tick_once()
+
+    (message,) = slow_warnings(caplog)
+    assert "sender" in message
+    assert "a-bound-argument" not in message
+
+
+# --------------------------------------------------------------------------- #
+# 10. ONE TICK, ONE INSTANT; AND WHO IS GONE COSTS NOTHING
+# --------------------------------------------------------------------------- #
+
+class Publisher:
+    """Subscribes a bound METHOD, as every publisher in this package does."""
+
+    def __init__(self, fake: FakeTime, *, raises: bool = False):
+        self.calls: list = []
+        self._fake = fake
+        self._raises = raises
+
+    def tick(self, now):
+        self.calls.append((self._fake.steady, now))
+        if self._raises:
+            raise RuntimeError("no")
+
+
+def test_a_bound_method_that_raises_keeps_its_period_and_is_not_called_again_at_once(fake):
+    clock = BusClock(autostart=False)
+    bad, good = Publisher(fake, raises=True), Publisher(fake)
+    clock.attach(bad.tick, interval=2.0)
+    clock.attach(good.tick, interval=3.0)
+
+    run_driver(clock, fake, 60.0)
+
+    assert set(gaps(bad.calls)) == {2.0}
+    assert len(bad.calls) == 30
+    assert set(gaps(good.calls)) == {3.0}
+
+
+def test_every_subscriber_of_one_tick_is_handed_the_same_instant(fake):
+    """Also when the one before it took a while."""
+    clock = BusClock(autostart=False)
+    handed = []
+
+    def first(now):
+        handed.append(now)
+        fake.advance(0.25)
+
+    clock.attach(first, interval=1.0)
+    clock.attach(lambda now: handed.append(now), interval=1.0)
+
+    assert clock.tick_once() == 2
+    assert handed == [1_800_000_000.0, 1_800_000_000.0]
+
+
+def test_the_period_counts_from_the_tick_and_not_from_each_callbacks_own_start(fake):
+    """A subscriber that waited for a slow one keeps its beat: it stays in the
+    same tick and does not fall behind by the other's time, again and again."""
+    clock = BusClock(autostart=False)
+    second = Publisher(fake)
+    clock.attach(lambda now: fake.advance(0.25), interval=1.0)
+    clock.attach(second.tick, interval=1.0)
+
+    run_driver(clock, fake, 20.5)
+
+    assert [c[0] - 5_000.0 for c in second.calls] == [n + 0.25 for n in range(1, 21)]
+
+
+def test_a_stop_that_arrives_just_before_the_sleep_is_not_slept_through(fake):
+    """The thread looked, nobody had stopped it; the stop comes before it lies
+    down.  The wake-up that came with the stop must still be standing."""
+    clock = BusClock(autostart=False)
+    clock.attach(lambda now: None, interval=30.0)
+
+    class StoppedRightAfterTheLook(FakeEvent):
+        def is_set(self):
+            if self._flag:
+                return True
+            clock.stop()
+            return False
+
+    stop = StoppedRightAfterTheLook(fake, fake.steady + 300.0)
+    wake = FakeEvent(fake, fake.steady + 300.0, stop=stop)
+    clock._stop, clock._wake = stop, wake
+    clock._run()
+
+    assert wake.waits == [], "the thread slept although it had been stopped"
+
+
+def test_an_empty_clock_looks_again_every_second(fake):
+    waits = run_driver(BusClock(autostart=False), fake, 10.0)
+
+    assert max(waits) <= 1.0
+
+
+def test_the_thread_lives_on_when_the_last_subscriber_has_gone(fake):
+    """A thread that ended here could be ending just as the next one attaches."""
+    clock = BusClock(autostart=False)
+
+    def leaver(now):
+        clock.detach(leaver)
+
+    clock.attach(leaver, interval=1.0)
+
+    run_driver(clock, fake, 10.0)
+
+    assert clock.subscriber_count == 0
+    assert fake.steady == 5_010.0, "the loop ended before it was stopped"
+
+
+def test_an_owner_that_is_gone_does_not_wake_the_thread(fake):
+    clock = BusClock(autostart=False)
+    gone, here = Publisher(fake), Publisher(fake)
+    clock.attach(gone.tick, interval=1.0)
+    clock.attach(here.tick, interval=30.0)
+    del gone
+
+    waits = run_driver(clock, fake, 29.0)
+
+    assert waits == [30.0]
+
+
+def test_owners_that_are_gone_are_removed_without_waiting_for_a_due_time(fake):
+    clock = BusClock(autostart=False)
+    here = Publisher(fake)
+    clock.attach(here.tick, interval=30.0)
+    for _ in range(100):
+        clock.attach(Publisher(fake).tick, interval=30.0)
+
+    run_driver(clock, fake, 5.0)
+
+    assert here.calls == []
+    assert len(clock._subs) == 1
+
+
+def test_a_tick_by_hand_removes_owners_that_are_gone(fake):
+    clock = BusClock(autostart=False)
+    clock.attach(Publisher(fake).tick, interval=30.0)
+
+    assert clock.tick_once() == 0
+    assert clock._subs == []
