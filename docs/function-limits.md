@@ -46,43 +46,40 @@ pull request and again in the merge queue, and a change that fails it can't land
 
 `ci/function-limits-baseline.json` lists the old functions that are over a limit, with their numbers. A change may lower a
 number or take an entry out. A change that adds an entry or raises a number is refused, also when no function needs it, and the
-refusal names the entry. After you have brought functions down, write the lower numbers:
+refusal names the entry. A revert is the one exception: see "A revert" below. After you have brought functions down, write the
+lower numbers:
 
     PYTHON=~/venvs/limits/bin/python scripts/function-limits.sh update
 
 Commit the file with your change. It isn't required, because a touched function is held to the limits with or without its
 entry, but it keeps the list true. When two branches lower it and git reports a conflict, take main's copy and run `update` again.
 
-**After a file rename**, `update` is required: it moves the file's entries to the new name, with their numbers. That is the only
-way in which a name can come into the list. Without it, the old functions in the renamed file count as new. It works when git
-sees a rename, so rename the file in one change and rewrite it in another. A single function that moves to another file has no
+**After a file rename**, `update` is required: it moves the file's entries to the new name, with their numbers. Besides a revert,
+that is the only way in which a name can come into the list. Without it, the old functions in the renamed file count as new. It
+works when git sees a rename, so rename the file in one change and rewrite it in another. A single function that moves to another file has no
 such way: bring it down to the limits as you move it.
 
 Since nothing goes up, some changes have to wait for the functions that they concern. A newer ruff that counts a function higher,
 a limit with a lower value, and the end of an exclude can each land only after those functions meet the limits or have an
 exception.
 
-## When a revert is refused
+## A revert
 
-`git revert` of a change that split a large function brings the large function back. For the check it is a function that this
-change touches, and one that is over a limit without an entry in the baseline. So the revert is refused, although the same
-code stood on main before. The check doesn't know reverts yet.
+`git revert` passes, also when it brings back a function that is over a limit: the check lets a function through when its exact
+text, from its first decorator to its end, stood in the same file under the same name at an earlier commit of main, and names that
+commit. The check judges the text, not how it came back: a function copied by hand from an earlier commit of main passes in the
+same way, so a reviewer looks at such a function as at any other. Its old numbers have to be back in the baseline. So run `scripts/function-limits.sh update` in the
+revert and commit the baseline with it: it puts those numbers back, and lowers or drops the rest as usual. A function that comes
+back under the limits needs nothing.
 
-If main is broken and the revert is the quickest repair, don't change the job and don't split the function again in a hurry. Ask
-a maintainer for a registered exception for each function and limit that the refusal names: see the next part. The entry must be
-on main before the revert, and the function must exist there, so this takes two changes. Take the entries out again
-when the functions are back under the limits. Where a small forward repair is as quick, it is the better way.
-
-The revert can also bring back lines of the baseline that your split had removed, and these are refused too, with the exceptions
-on main. Run `scripts/function-limits.sh update` in the revert and commit the result with it.
-
-A revert that brings back a deleted or renamed function has no quick way yet, because an exception needs a function that exists
-on main. Repair forward instead.
+Still refused: a revert that brings back a function that was changed since, so that its text never stood on main as it is now. Repair
+forward then. The check reads main's history for this, so it needs a clone with all of it: in a shallow clone the script refuses
+(`git fetch --unshallow`), and the job fetches the whole history.
 
 ## Ask for an exception
 
 An exception is only for code that is shaped like a table, where splitting would make it harder to read: a parser, a state
-machine, a dispatch table. The other use is a revert (above). There is none today.
+machine, a dispatch table. There is none today.
 
 1. Open a pull request that only adds an entry to `ci/function-limits-exceptions.json`, and say in its text why a split would
    be worse. The function must exist already.
@@ -142,9 +139,9 @@ fixed at the source. `tests/test_function_limits_gate.py` fails when one of them
 
 | file here | sha256 of the source file |
 |---|---|
-| `tools/complexity_ratchet.py` | `055ff054a00f41e555d70cff191c0f90f4bf68c41daeb28606ea797714005e20` |
+| `tools/complexity_ratchet.py` | `d0c60800f416e3fda62ab28cdf1e40ff616668456d8348861a44fe9f4b6312ca` |
 | `tools/_ruff_support.py` | `1d8fc0ed80d1c79c93404b78f72bb0196f204bbddc84dbf2188a130a3d53a581` |
-| `tests/test_function_limits.py` | `0faf5ff738096216fd9ca9b71beb3d07a63338b0605d5804cdebec7b7b03bc7b` |
+| `tests/test_function_limits.py` | `4343102a447cb3612250ceeacce1ada4ec6008f2fadfba110bf20e63d835ef70` |
 
 The two tools are the source files byte for byte, so a few of their comments name files that are not here (`uv.lock`,
 `tools/ruff_baseline.py`). In the test file one line differs, the one that finds the tool:

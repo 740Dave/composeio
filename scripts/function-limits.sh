@@ -2,7 +2,8 @@
 # The five limits for functions, on your own machine (docs/function-limits.md). GitHub's job `limits` decides, not this.
 #
 #   scripts/function-limits.sh          your files against the commit where your branch left origin/main, by that commit's rules
-#   scripts/function-limits.sh update   the same, and write the lower numbers to the baseline (it never adds or raises one)
+#   scripts/function-limits.sh update   the same, and write the lower numbers to the baseline; it adds or raises one only for a
+#                                       function that a revert brings back as it stood on main
 #   scripts/function-limits.sh staged   what is staged, against HEAD: the commit hook's form. When it can't run it says so
 #                                       in one line and lets the commit go.
 #
@@ -63,7 +64,9 @@ staged() {
 }
 
 case "$mode" in check|update|staged) ;; *) echo "usage: scripts/function-limits.sh [check|update|staged]" >&2; exit 2 ;; esac
+# A revert passes by main's history (docs/function-limits.md), so a clone without all of it could refuse what GitHub lets through.
 why="$(why_not)"
+if [ -z "$why" ] && [ "$(git rev-parse --is-shallow-repository)" != false ]; then why="this clone is shallow: run git fetch --unshallow"; fi
 if [ -n "$why" ] && [ "$mode" = staged ]; then not_here "$why"; fi
 if [ -n "$why" ]; then echo "function-limits: NOT checked: $why (docs/function-limits.md)" >&2; exit 2; fi
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/function-limits.XXXXXX")"   # with a template, so that TMPDIR counts on macOS too

@@ -273,7 +273,7 @@ def test_an_untracked_file_is_new_although_a_stale_baseline_entry_fits_it(pair):
     pair.git("rm", "-q", "mod.py")
     pair.commit()
     pair.git("branch", "-f", "trunk", "feature")
-    pair.write(complexity(13))  # never added
+    pair.write(complexity(13).replace("return 1", "return 2"))  # never added
     pair.red("mod.py::f", "CHANGED")
 
 
@@ -408,6 +408,175 @@ def test_update_lowers_and_drops_but_never_adds_or_raises(pair):
     pair.write(complexity(12))
     r = pair.update()  # an EMPTY baseline is a baseline: it takes no new entry either
     assert r.returncode == 1 and "mod.py::f" in r.stderr, r.stdout + r.stderr
+
+
+# ---- a function that returns as it stood before --------------------------------------------------------------------------------------
+TEXT = "def deco(x):\n    return x\n\n\n@deco\n" + complexity(13).replace("        pass", "        pass  # caf\u00e9", 1)
+SMALL = "def deco(x):\n    return x\n\n\n" + complexity(3)
+
+
+def landed(pair, *texts):
+    """TEXTS are mod.py of the base, one commit after another; the baseline is the last one's. Their commits."""
+    commits = []
+    for text in texts[:-1]:
+        pair.write(text)
+        pair.commit()
+        commits.append(pair.git("rev-parse", "HEAD"))
+    pair.base(texts[-1])
+    return [*commits, pair.git("rev-parse", "HEAD")]
+
+
+def returned(pair, commit, key="mod.py::f"):
+    """`update` takes the old number back, the check passes, and ONE line of each names the function and the commit."""
+    for r in (pair.update("--base", "trunk"), pair.check()):
+        assert r.returncode == 0, r.stdout + r.stderr
+        lines = [line for line in r.stdout.splitlines() if key in line]
+        assert len(lines) == 1 and commit[:12] in lines[0], (commit, r.stdout)
+
+
+def not_returned(pair, key="mod.py::f"):
+    """Neither `update` nor a baseline that holds the number already (a change can write it) lets the function pass."""
+    path = pair.gate / "baseline.json"
+    before = path.read_text()
+    r = pair.update("--base", "trunk")
+    assert r.returncode == 1 and key in r.stderr and path.read_text() == before, r.stdout + r.stderr
+    path.write_text(json.dumps({m: {key: 99} for m in LIMITS}))
+    r = pair.red(key, "NEW or CHANGED")
+    assert key not in r.stdout, r.stdout
+    path.write_text(before)
+
+
+@pytest.mark.parametrize("measure", LIMITS)
+def test_a_function_whose_exact_text_stood_on_the_base_earlier_passes_with_its_old_number(pair, measure):
+    over = LIMITS[measure] + 3
+    first, _ = landed(pair, MAKE[measure](over), MAKE[measure](2))
+    path = pair.gate / "baseline.json"
+    old = path.read_text()
+    pair.write("# moved down\n\n" + MAKE[measure](over))
+    pair.red("mod.py::f", f"{measure} {over}", first[:12], "run `update`")  # else the baseline would lack it after the merge
+    assert pair.update().returncode == 1 and path.read_text() == old  # without a base there is no history to look into
+    returned(pair, first)
+    assert json.loads(path.read_text())[measure] == {"mod.py::f": over}
+
+
+def test_one_different_character_is_another_text(pair):
+    first, _ = landed(pair, TEXT, SMALL)
+    pair.write(TEXT)
+    returned(pair, first)
+    (pair.gate / "baseline.json").write_text("{}")
+    for old, new in (("return 1", "return 2"), ("caf\u00e9", "cafe"), ("@deco", "@deco "), ("@deco\n", ""), ("pass\n\n", "pass\n\n\n")):
+        assert TEXT.count(old) >= 1
+        pair.write(TEXT.replace(old, new, 1))
+        not_returned(pair)
+
+
+def test_text_that_stood_only_on_a_side_branch_does_not_count(pair):
+    """The base's own line is its first parents: a merge commit is on it with its result, the commits that it brought are not."""
+    side, merged = complexity(14), complexity(13)
+    pair.write(SMALL)
+    pair.commit()
+    for texts in ((side, SMALL + "x = 1\n"), (merged,)):
+        pair.git("checkout", "-q", "-b", f"side{len(texts)}")
+        for text in texts:
+            pair.write(text)
+            pair.commit()
+        pair.git("checkout", "-q", "trunk")
+        pair.git("merge", "-q", "--no-ff", "-m", "m", f"side{len(texts)}")
+    merge = pair.git("rev-parse", "HEAD")
+    pair.base(SMALL)
+    pair.write(side)
+    not_returned(pair)
+    pair.write(merged)
+    returned(pair, merge)
+
+
+def test_the_same_text_in_another_file_or_under_another_name_does_not_count(pair):
+    method = "class K:\n" + "".join(f"    {line}\n" for line in TEXT.splitlines())
+    first, second, _ = landed(pair, TEXT, method, SMALL)
+    for text, commit, key in ((TEXT, first, "mod.py::f"), (method, second, "mod.py::K.f")):
+        pair.write(text)
+        returned(pair, commit, key)
+    (pair.gate / "baseline.json").write_text("{}")
+    pair.write(TEXT.replace("def f(", "def g("))
+    not_returned(pair, "mod.py::g")
+    pair.write(method.replace("class K", "class L"))
+    not_returned(pair, "mod.py::L.f")
+    pair.write(SMALL)
+    pair.write(TEXT, "elsewhere.py")
+    not_returned(pair, "elsewhere.py::f")
+
+
+def test_a_file_that_was_removed_returns(pair):
+    pair.write(TEXT, "gone.py")
+    pair.commit()
+    first = pair.git("rev-parse", "HEAD")
+    pair.git("rm", "-q", "gone.py")
+    pair.base()
+    pair.write(TEXT, "gone.py")
+    returned(pair, first, "gone.py::f")
+
+
+def test_a_baseline_rises_only_for_the_function_that_returns_and_only_to_its_old_number(pair):
+    """The queue's form: the gate's baseline is the base's, the tree's own is the change's."""
+    first, _ = landed(pair, TEXT, SMALL)
+    own = pair.tree / "own-baseline.json"
+    pair.write(TEXT)
+    for number, ok in ((13, True), (14, False), (12, False), (None, False)):
+        own.write_text(json.dumps({"complexity": {} if number is None else {"mod.py::f": number}}))
+        r = pair.check("--tree-baseline", own)
+        assert (r.returncode == 0) is ok and (first[:12] in r.stdout), (number, r.stdout + r.stderr)
+        assert ok or "run `update`" in r.stderr, r.stderr
+    own.write_text(json.dumps({"complexity": {"mod.py::f": 13, "mod.py::g": 13}}))
+    pair.write(TEXT + "\n\n" + complexity(13, "g"))
+    r = pair.red("mod.py::g", "complexity 13", more=["--tree-baseline", own])
+    assert "mod.py::f: complexity" not in r.stderr, r.stderr
+    before = (pair.gate / "baseline.json").read_text()
+    r = pair.update("--base", "trunk")  # one that may not rise stops all of it
+    assert r.returncode == 1 and "mod.py::g" in r.stderr and "mod.py::f" not in r.stderr, r.stdout + r.stderr
+    assert (pair.gate / "baseline.json").read_text() == before
+
+
+def test_a_function_that_the_change_does_not_touch_gets_no_entry_by_this_route(pair):
+    landed(pair, TEXT, SMALL, TEXT)
+    path = pair.gate / "baseline.json"
+    path.write_text("{}")
+    assert pair.update("--base", "trunk").returncode == 1 and path.read_text() == "{}"
+    pair.red("mod.py::f", "NEW function over the limit")
+    pair.git("checkout", "-q", "-B", "feature", "trunk~1")
+    pair.write(TEXT)
+    assert pair.update("--base", "trunk~1").returncode == 0  # control: the same text, as a change
+
+
+def test_a_function_changed_and_reverted_twice_passes_each_time(pair):
+    commits = landed(pair, TEXT, SMALL, TEXT, SMALL)
+    pair.write(TEXT)
+    returned(pair, commits[2])  # the latest time that it stood
+
+
+def test_a_shallow_clone_never_says_that_a_text_stood_there_before(pair):
+    first, *_ = landed(pair, TEXT, "x = 1\n", SMALL)
+    pair.write(TEXT)
+    returned(pair, first)
+    pair.git("checkout", "-q", "mod.py")
+    (pair.gate / "baseline.json").write_text("{}")
+    full, pair.tree = pair.tree, pair.tmp / "shallow"
+    clone = ["git", "clone", "-q", "--depth", "2", "--branch", "trunk", f"file://{full}", pair.tree]
+    subprocess.run(clone, env=pair.env, check=True, timeout=TIMEOUT)
+    pair.write("y = 1\n", "other.py")
+    pair.ok()  # a change that nothing refuses needs no history
+    pair.write(TEXT)
+    for r in (pair.check(), pair.update("--base", "trunk")):
+        refused(r, "mod.py::f", "shallow clone", "fetch all")
+
+
+def test_a_history_that_cannot_be_read_is_refused(pair):
+    first, *_ = landed(pair, TEXT, "x = 1\n", SMALL)
+    pair.write(TEXT)
+    returned(pair, first)
+    (pair.gate / "baseline.json").write_text("{}")
+    (pair.tree / ".git" / "objects" / first[:2] / first[2:]).rename(pair.tmp / "lost")
+    for r in (pair.check(), pair.update("--base", "trunk")):
+        refused(r, "git rev-list", first)
 
 
 # ---- exceptions ------------------------------------------------------------------------------------------------------------------------
