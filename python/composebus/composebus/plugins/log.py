@@ -1,7 +1,7 @@
 """log — log-mode namespace publishing (`publish_log`), SHED from the kernel.
 
 `bus.py` used to own the log-entry publish path directly ([CXC-CS-EXTRACTION-
-INVENTORY] extraction 5; [DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS]).
+INVENTORY] extraction 5).
 Emitting a `LOG_ENTRY` to a log-mode namespace is a plugin concern, so the CODE
 moves here.
 

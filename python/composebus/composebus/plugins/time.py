@@ -2,8 +2,7 @@
 
 The kernel used to own the periodic `_bus/time` tick itself: `_publish_bus_time`
 (the send) and `_tick_bus_time` (the clock handler) lived in `bus.py`, attached
-to the process `BusClock` inside `Bus.start()`
-([DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS] extraction 2). Publishing a
+to the process `BusClock` inside `Bus.start()`. Publishing a
 wall-clock announcement on a cadence is a plugin concern, not the kernel's — so
 it moves here and binds through the kernel's generic LIFECYCLE-HOOK seam
 (`register_start_hook`/`register_stop_hook`), fired at the exact site the bus
@@ -18,8 +17,7 @@ standup/registry path.
 
 RESOLUTION: whole UNIX seconds (a uint32), unchanged — the named consumers are
 8-bit (a CH32V003, a TM1637 panel) and spec/01 specifies uint32 seconds; a 1 Hz
-signal over a retained MQTT hop cannot carry sub-second truth anyway
-([DEC-BUS-TIME-IS-A-REAL-1HZ-SIGNAL]).
+signal over a retained MQTT hop cannot carry sub-second truth anyway.
 
 WHEN THE WALL CLOCK IS SET.  The VALUE is the wall clock's; the BEAT is not.
 The process clock times the beat on the steady clock, so a message goes out

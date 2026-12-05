@@ -11,7 +11,7 @@ WHY IT IS A SEPARATE MODULE AND NOT A `threading.Timer` IN `bus.py`.  Three
 reasons, in order of how much they cost when ignored:
 
 1. THE CADENCE MUST COME FROM THE DECLARATION.
-   [DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML] ratified that each
+   By design, each
    namespace declares its own refresh interval.  `_bus/time` is the fleet's
    FIRST namespace that is periodic by construction, which makes it that
    decision's first real consumer.  A literal `1.0` in a timer call would make

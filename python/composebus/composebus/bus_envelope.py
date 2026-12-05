@@ -7,20 +7,19 @@ WHY THIS EXISTS (2026-08-08, Phase 2a step 1 of the bus-connection collapse):
 is 16 copies of one contract, and it had ALREADY DRIFTED: 14 emitted `seq`,
 while `lts_engine_status` and `config_persister` did not. An envelope change
 would have had to land 16 times, and a fix to one copy leaving the others stale
-is the single most common defect class in this repo
-([DEC-FORK-DIVERGENCE-DOMINANT-CLASS-PROPOSE-SEAM-LINT]).
+is the single most common defect class in this repo.
 
 THE CANONICAL SHAPE WAS NEVER MISSING. `composeio.transport.BusMessage.to_json()`
 emits exactly those fields in exactly that order. The hand-framing bypassed it.
 
-WHY IT WAS BYPASSED, and why that reason does not apply here: per
-[DEC-BUS-ENVELOPE-RAW-PAHO] (2026-07-19), `ComposeIOBus.publish_state` auto-
+WHY IT WAS BYPASSED, and why that reason does not apply here:
+`ComposeIOBus.publish_state` auto-
 registers an unknown namespace with a BINARY state engine that then rejects the
 real payload (a float, a dict). True, and STILL true today. But that is the
 **bus API**; `BusMessage.to_json()` is *pure serialization* and never touches a
 state engine. The workaround was broader than the problem it solved, and this
 module is the narrow version: reuse the canonical envelope, keep raw paho for
-transport (which is what [DEC-BUS-ENVELOPE-RAW-PAHO] actually needed).
+transport (which is what the bypass actually needed).
 
 WIRE COMPATIBILITY: byte-identical for the 14 sites that already emitted `seq`.
 The two that did not now gain `"seq": 0` — which the decoder already defaults to
