@@ -234,7 +234,7 @@ def test_leakcheck_leaves_nothing_after_a_run_and_an_exception(lc, tmp_path, tmp
     args = ["diff", "--repo", str(tree), "--base", base, "--head", "HEAD", "--private-dir", str(synthetic_private)]
     assert lc.main(args) == 0
     assert left(tmpdir_iso) == [], "a clean run"
-    monkeypatch.setattr(lc, "run_guard", boom)
+    monkeypatch.setattr(lc, "run_scan", boom)
     with pytest.raises(RuntimeError):
         lc.main(args)
     assert left(tmpdir_iso) == [], "an exception"

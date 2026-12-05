@@ -18,7 +18,12 @@ edits tools/ci_gitleaks.py, tools/leakcheck.py, the guard or the negative contro
      --local-probe skips this step, LOUDLY; the workflow never passes it.
   2. the head must contain this checkout's commit (the group's base), so the head tested is the tree that lands;
   3. the PR title and body are read (from the public API, no token) and written to a file;
-  4. tools/leakcheck.py diff over main..head (the PR's commits AND the merge commit, its message too), with that text and the private vocabulary;
+  4. tools/leakcheck.py diff over main..head (the net difference as whole new files, the commit objects, that text), with the
+     private vocabulary; then tools/leakcheck.py commits over the same range: EVERY commit that the merge makes reachable from
+     main (the PR's commits and the merge commit), each read against each of its parents, with its whole commit object.
+     The queue lands the commits themselves (method MERGE), so a term that one commit adds and the next removes is published
+     although the net difference never shows it. Both are the shared publication scan (tools/publication_scan.py; what it
+     reads and refuses: docs/leakcheck/SCAN.md); a scan that cannot read everything refuses, and the run is red;
   5. tools/ci_gitleaks.py (main's copy) over a detached worktree of the head and the history main..head;
   6. tests/leakcheck/negative_control.py with the private vocabulary (every rule must still fire);
   7. the title and body are read AGAIN and, if they changed, scanned again; the sha256 of the text last scanned is written
@@ -131,17 +136,37 @@ def main(argv=None):
     return load_workdir().run_in_work_dir(WORK_PREFIX, "queue-leakcheck", lambda w: _queue(a, pdir, pathlib.Path(w)))
 
 
-def _queue(a, pdir, work):
-    """main()'s body from the work folder on, run inside the folder main() owns."""
-
+def _preconditions_hold(a):
+    """Step 1: the runner's recorded preconditions, or the loud note of a local probe."""
     if a.local_probe:
         say("NOTE: --local-probe: the runner preconditions were NOT checked (never passed by the workflow)")
-    else:
-        rc = run(sys.executable, "-I", TOOLS / "runner_preconditions.py", "--verify-record", "--repo", a.repo or "BurnettZone/composeio")
-        if rc != 0:
-            say(f"REFUSED: the recorded runner preconditions do not hold or could not be read (exit {rc}); no scan was run. "
-                "Re-run the check on the maintainer's Mac; deregister the runner if a setting has lapsed.")
-            return 1
+        return True
+    rc = run(sys.executable, "-I", TOOLS / "runner_preconditions.py", "--verify-record", "--repo", a.repo or "BurnettZone/composeio")
+    if rc != 0:
+        say(f"REFUSED: the recorded runner preconditions do not hold or could not be read (exit {rc}); no scan was run. "
+            "Re-run the check on the maintainer's Mac; deregister the runner if a setting has lapsed.")
+    return rc == 0
+
+
+def _gitleaks(head, base, wt):
+    """Step 5: main's copy of gitleaks over a detached worktree `wt` of the head -> its exit code, None without a worktree."""
+    if subprocess.run(["git", "-C", str(MAIN), "worktree", "add", "--quiet", "--detach", str(wt), head]).returncode != 0:
+        say("COULD NOT RUN: cannot make a worktree of the head")
+        return None
+    try:
+        env_clean = {k: v for k, v in os.environ.items() if k not in ("GITLEAKS_BIN", "BASE_REF")}
+        say(f"run: ci_gitleaks.py (main's copy) --tree {wt} --history-base {base[:12]}")
+        return subprocess.run(
+            [sys.executable, "-I", str(TOOLS / "ci_gitleaks.py"), "--tree", str(wt), "--history-base", base, "--require-history"],
+            cwd=MAIN, env=env_clean).returncode
+    finally:
+        subprocess.run(["git", "-C", str(MAIN), "worktree", "remove", "--force", str(wt)])
+
+
+def _queue(a, pdir, work):
+    """main()'s body from the work folder on, run inside the folder main() owns."""
+    if not _preconditions_hold(a):
+        return 1
 
     base = subprocess.run(["git", "-C", str(MAIN), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     if subprocess.run(["git", "-C", str(MAIN), "merge-base", "--is-ancestor", base, a.head]).returncode != 0:
@@ -162,18 +187,11 @@ def _queue(a, pdir, work):
     results = {}
     results["leakcheck diff (main's copy)"] = run(sys.executable, "-I", TOOLS / "leakcheck.py", "diff", "--repo", MAIN, "--base", base,
                                                   "--head", a.head, "--pr-text", tfile, "--private-dir", pdir)
-    wt = work / "head"
-    if subprocess.run(["git", "-C", str(MAIN), "worktree", "add", "--quiet", "--detach", str(wt), a.head]).returncode != 0:
-        say("COULD NOT RUN: cannot make a worktree of the head")
+    results["leakcheck commits (main's copy)"] = run(sys.executable, "-I", TOOLS / "leakcheck.py", "commits", "--repo", MAIN, "--base", base,
+                                                     "--head", a.head, "--private-dir", pdir)
+    results["gitleaks (main's copy)"] = _gitleaks(a.head, base, work / "head")
+    if results["gitleaks (main's copy)"] is None:
         return 2
-    try:
-        env_clean = {k: v for k, v in os.environ.items() if k not in ("GITLEAKS_BIN", "BASE_REF")}
-        say(f"run: ci_gitleaks.py (main's copy) --tree {wt} --history-base {base[:12]}")
-        results["gitleaks (main's copy)"] = subprocess.run(
-            [sys.executable, "-I", str(TOOLS / "ci_gitleaks.py"), "--tree", str(wt), "--history-base", base, "--require-history"],
-            cwd=MAIN, env=env_clean).returncode
-    finally:
-        subprocess.run(["git", "-C", str(MAIN), "worktree", "remove", "--force", str(wt)])
     results["negative control (main's copy)"] = run(sys.executable, "-I", MAIN / "tests" / "leakcheck" / "negative_control.py",
                                                     "--private-dir", pdir)
 

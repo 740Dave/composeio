@@ -69,6 +69,17 @@ The job runs no code of the change. It checks out the group's base, which is mai
 objects without a token. Every check it runs is main's copy: the guard, the diff front end, gitleaks and the negative
 control. A PR that edits those tools does not decide its own result.
 
+The term scan runs twice over the group: `leakcheck.py diff` over the net difference (whole new files), the commit
+objects and the PR's text, and `leakcheck.py commits` over each commit that the merge makes reachable from main (the
+PR's commits and the group's merge commit), because the queue publishes the commits themselves. Both are the shared
+publication scan (`docs/leakcheck/SCAN.md`): no patch is parsed, every object is read by its id, and what cannot be
+read is refused. See `docs/leakcheck/PUBLISHING.md`, "Every commit is read". It needs the full history, which the
+job's checkout (`fetch-depth: 0`) and its fetch of the group's head provide; a shallow or partial clone, a grafts
+file or a replace ref on the runner cannot change what is read (the first three are refused, the last is ignored).
+
+The pull request's own commits are public as soon as its branch is pushed (`refs/pull/N/head`): this job protects
+main's history, it is not the first disclosure.
+
 ## What the queue's settings must be
 
 The job depends on these settings of the merge queue and refuses when they are otherwise: merge method **merge commit**,
