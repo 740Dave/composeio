@@ -428,6 +428,7 @@ def test_a_failed_publish_leaves_the_previous_good_value_cached(world):
     # and the broker does not end on the older cached one.
     got, _ = world.broker.read(TOPIC)
     assert "lost" in got and "good" not in got
+    world.t.stop()   # its held-queue retry may still wait for its interval, and the leak guard would see that thread
 
 
 def test_only_state_is_cached(world):

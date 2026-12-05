@@ -1,15 +1,17 @@
 # merge-queue: the checks behind GitHub's merge queue, the only route to main once the branch rules require `merge-gate`.
 #
 # WHAT RUNS WHEN. The branch rules require one check, the job `merge-gate`. It decides, and it names what it needs:
-#   pull_request   `suite`, `render`, `python`, `plugins` and `limits` on the PR's head. All five must succeed before GitHub lets
-#                  the PR be queued. `leakcheck` is skipped by design. `render (x86_64, advisory)` runs here only, and gates nothing.
+#   pull_request   `suite`, `render`, `python`, `plugins`, `limits` and `macos` on the PR's head. All six must succeed before GitHub
+#                  lets the PR be queued. `leakcheck` is skipped by design. `render (x86_64, advisory)` runs here only, and gates
+#                  nothing.
 #   merge_group    GitHub has made the commit that would land (a merge of the PR onto main, on a gh-readonly-queue/ branch).
-#                  Those five and `leakcheck` run on that commit, all six must succeed, and the PR's title and body must still
+#                  Those six and `leakcheck` run on that commit, all seven must succeed, and the PR's title and body must still
 #                  be the text the leak check scanned. GitHub then moves main to that same commit.
 #   anything else  red. A skipped, cancelled, failed or missing result is never a yes.
 # The test folders: `suite` runs python/composebus/tests, `render` python/tests/render, `python` the rest of python/tests, and
-# `plugins` python/compose_plugins/tests. The other suites (tests/, scripts/tests, services/, ...) run in the commit hook only,
-# except three files of tests/: `suite` runs the one that proves this workflow, `limits` the two that prove its own check. Each
+# `plugins` python/compose_plugins/tests, all on Linux. `macos` runs python/tests and python/compose_plugins/tests whole, on Apple
+# silicon with Python 3.13 and the oldest paho-mqtt. The other suites (tests/, scripts/tests, services/, ...) run in the commit hook
+# only, except three files of tests/: `suite` runs the one that proves this workflow, `limits` the two that prove its own check. Each
 # of these two jobs also proves that the other one runs its tests.
 #
 # THE LIMITS (docs/function-limits.md): `limits` holds every function that the change adds or touches to five limits. The rules
@@ -299,6 +301,80 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  macos:
+    # What the Linux jobs cannot show: both long suites whole, as the commit hook ran them on a developer's Mac. Apple silicon
+    # (where the default goldens are the ones compared), Python 3.13 (its Unicode version is the frozen one) and paho-mqtt 1.6.1,
+    # the oldest that the package allows. The label is a fixed, standard one: `macos-latest` moves, and the larger runners cost money.
+    name: macos
+    runs-on: macos-15
+    # The two suites run one after the other in this one job: 13 to 17 minutes on a fast Mac, longer on GitHub's 3-core one.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      COMPOSEIO_OVERLAY_ENV: none
+      SDL_VIDEODRIVER: dummy
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Python 3.13, and mosquitto for the real-broker tests (Homebrew starts no service); lsof and node are on the image
+        run: brew install --quiet python@3.13 mosquitto
+      - name: install what `python` and `plugins` install, then the oldest paho-mqtt
+        # paho-mqtt comes last: the extra allows 2.x, and pip would take that.
+        run: |
+          python3.13 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet ./python/composebus
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -e "./python[render,mqtt,terminal,ws,uart,mcp,dev]" \
+            "skia-python==144.0.post2" pillow pysdl2-dll
+          # factlattice: the same pinned commit as in `render`, which says why.
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "factlattice @ git+https://github.com/BurnettZone/factlattice@19fd34c50f380a914894ccd2dfa4eef4d533fcf4"
+          "$RUNNER_TEMP/venv/bin/python" -c "import factlattice, factlattice_engine.tools, factlattice_engine.lint, composeio.decision_ops.core; print('factlattice import ok')"
+          "$RUNNER_TEMP/venv/bin/python" -c "import skia, platform; print('skia-python', skia.__version__, platform.system(), platform.machine())"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r python/compose_plugins/tests/requirements.txt psutil
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "paho-mqtt==1.6.1"
+      - name: the machine, Python, Unicode, skia-python and paho-mqtt are the ones this job is for, and no program is missing (its tests would skip)
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -I -c "import platform, unicodedata, skia, paho.mqtt; got = (platform.system(), platform.machine(), platform.python_version()[:5], unicodedata.unidata_version, skia.__version__, paho.mqtt.__version__); print(*got); raise SystemExit(got != ('Darwin', 'arm64', '3.13.', '15.1.0', '144.0.post2', '1.6.1'))"
+          "$RUNNER_TEMP/venv/bin/python" -I -c "import shutil; gone = [p for p in ('mosquitto', 'lsof', 'node') if not shutil.which(p)]; raise SystemExit(f'not found: {gone}' if gone else 0)"
+      - name: python test suite (python/tests, with tests/render)
+        working-directory: python
+        run: |
+          mkdir -p "$RUNNER_TEMP/macos-out"
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -rfEs -p no:cacheprovider tests \
+            -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true \
+            --junitxml="$RUNNER_TEMP/macos-out/python-junit.xml" 2>&1 | tee "$RUNNER_TEMP/macos-out/python-suite.txt"; exit "${PIPESTATUS[0]}"
+        shell: bash
+      - name: plug-in library test suite (python/compose_plugins/tests)
+        # Runs even when the first suite failed, so one red run shows both results. PYTHONPATH as in `plugins`.
+        if: ${{ !cancelled() }}
+        working-directory: python
+        run: |
+          mkdir -p "$RUNNER_TEMP/macos-out"
+          export PYTHONPATH="$PWD/compose_plugins:$PWD/composebus"
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -rfEs -p no:cacheprovider compose_plugins/tests \
+            -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true \
+            --junitxml="$RUNNER_TEMP/macos-out/plugins-junit.xml" 2>&1 | tee "$RUNNER_TEMP/macos-out/plugins-suite.txt"; exit "${PIPESTATUS[0]}"
+        shell: bash
+      - name: at least one test passed in each suite (pytest is green when every test was skipped)
+        run: |
+          grep -qE '^[1-9][0-9]* passed.* in [0-9.]+s' "$RUNNER_TEMP/macos-out/python-suite.txt" \
+            || { echo "macos: no test of python/tests passed"; exit 1; }
+          grep -qE '^[1-9][0-9]* passed.* in [0-9.]+s' "$RUNNER_TEMP/macos-out/plugins-suite.txt" \
+            || { echo "macos: no test of python/compose_plugins/tests passed"; exit 1; }
+      - name: upload the results
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-15
+          path: ${{ runner.temp }}/macos-out
+          retention-days: 14
+          if-no-files-found: warn
+
   plugins:
     # python/compose_plugins/tests. Nothing here is compiled for one machine type, so it runs on x86_64, whose image documents
     # the Node.js that the schema-pattern tests need. The version is fixed, not `latest`, because which tests skip depends on
@@ -520,7 +596,7 @@ jobs:
   merge-gate:
     # The one required check. GitHub counts a SKIPPED required job as passed, so this job always runs and answers itself.
     name: merge-gate
-    needs: [suite, render, python, plugins, limits, leakcheck]
+    needs: [suite, render, python, plugins, limits, macos, leakcheck]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -569,6 +645,7 @@ jobs:
           PYTHON: ${{ needs.python.result }}
           PLUGINS: ${{ needs.plugins.result }}
           LIMITS: ${{ needs.limits.result }}
+          MACOS: ${{ needs.macos.result }}
           LEAK: ${{ needs.leakcheck.result }}
           TEXT_SAME: ${{ steps.text.outputs.same }}
         run: |
@@ -580,7 +657,7 @@ jobs:
             *) text="no answer" ;;
           esac
           tests=RED
-          if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$PYTHON" = success ] && [ "$PLUGINS" = success ] && [ "$LIMITS" = success ]; then tests=GREEN; fi
+          if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$PYTHON" = success ] && [ "$PLUGINS" = success ] && [ "$LIMITS" = success ] && [ "$MACOS" = success ]; then tests=GREEN; fi
           verdict=RED
           case "$EVENT" in
             pull_request)
@@ -589,5 +666,5 @@ jobs:
             merge_group)
               if [ "$tests" = GREEN ] && [ "$LEAK" = success ] && [ "$TEXT_SAME" = true ]; then verdict=GREEN; fi ;;
           esac
-          echo "merge-gate: $verdict on ${EVENT:-no event}: suite: $SUITE; render: $RENDER; python: $PYTHON; plugins: $PLUGINS; limits: $LIMITS; leakcheck (main's checks): $LEAK; PR text: $text"
+          echo "merge-gate: $verdict on ${EVENT:-no event}: suite: $SUITE; render: $RENDER; python: $PYTHON; plugins: $PLUGINS; limits: $LIMITS; macos: $MACOS; leakcheck (main's checks): $LEAK; PR text: $text"
           test "$verdict" = GREEN
