@@ -36,16 +36,16 @@ proposal delivered.**
 
 **The 44-node console bucket is not trustworthy** — the classifier greedily pulls
 anything mentioning COMPACT/CONTEXT/DELIVERABLE/SUBAGENT into console. Several clearly
-belong elsewhere on a read: `DEC-DELIVERABLE-SWEEP` / `-LEDGER` / `-LIVE-MONITOR` →
-**svc** (deliverable daemons), `DEC-COMPACT-SUMMARY-EXTRACTOR` → **svc**,
-`DEC-INTELLIGENCE-HOST-SPAWNER` / `DEC-CONSOLE-AS-TEAM-HOST` / `DEC-INSIGHT-SELF-IS-NOT-
-YET-A-PEER` → arguably **io** (Intelligence-as-peer is the ComposeIO origin).
+belong elsewhere on a read: the deliverable sweep, its ledger and its live monitor →
+**svc** (deliverable daemons), the compact-summary extractor → **svc**,
+the Intelligence host spawner, the console as team host and the self that is not yet a
+peer → arguably **io** (Intelligence-as-peer is the ComposeIO origin).
 
-**21 genuinely unrouted** (platform-cross-cutting or process): `DEC-COMPOSEPLATFORM-
-REFRAME`, `DEC-SPEC-LTS-CONVERSION`, `DEC-PROJECT-STRUCTURE`, `DEC-CROSSING-IS-CHEAP`,
-`DEC-MEMORY-IS-A-POINTER`, `DEC-CARRY-THE-LEAST-POINTER`, `DEC-HANDOVER-*`,
-`DEC-MAGMA-AGGREGATION-AND-SCALING`, `DEC-DECISION-MCP-MAGMA-REFRESH`,
-`DEC-DEFECT-INVESTIGATOR-AGENT`, etc. Many of these ARE legitimately platform-tier
+**21 genuinely unrouted** (platform-cross-cutting or process): the ComposePlatform
+reframe, the conversion of the specs to LTS, the project structure, the cheap crossing,
+memory as a pointer, the least pointer to carry, the handover decisions,
+graph aggregation and scaling, the graph refresh after a decision write,
+the defect-investigator agent, etc. Many of these ARE legitimately platform-tier
 (the reframe, the conversion, memory/handover discipline) and should stay in
 `platform/decisions/`, not be forced into a project.
 

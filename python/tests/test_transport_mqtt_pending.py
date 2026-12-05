@@ -1,4 +1,4 @@
-"""[DEC-CONSOLE-MQTT-STARTUP-RACE] pre-connect sends are QUEUED, not dropped.
+"""Pre-connect sends are QUEUED, not dropped.
 
 A scene publishes its first `_bus/time` tick and its namespace echoes within
 ~300ms of `start()` — before paho's connect callback lands.  Those sends used

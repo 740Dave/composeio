@@ -3,7 +3,7 @@ ComposeUX NightWatchArtifactsWidget — the Night Watch window's ARTIFACTS tab.
 
 A leaf that lists a watch's ``artifacts:[{title,path}]`` — one tappable row each;
 tapping a row opens that doc via the SAME doc-viewer intent the rest of the app
-uses (``_app/doc/open`` = the artifact's ``path``, [DEC-DOCVIEWER-WINDOW], the seam
+uses (``_app/doc/open`` = the artifact's ``path``, the seam
 ``away_watch_view`` already publishes).  The leaf owns presentation + publishes the
 open INTENT; a launcher (``doc_viewer_launcher``) owns the window spawn — the
 deliverable_card row-tap → opener split.

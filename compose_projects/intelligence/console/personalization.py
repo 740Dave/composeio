@@ -218,8 +218,8 @@ def _find_by_id(root: Any, widget_id: str) -> Optional[Any]:
     return None
 
 
-# The rail is the compact-card region catalog widgets mount INTO
-# ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED]); its scene id + width.
+# The rail is the compact-card region catalog widgets mount INTO;
+# its scene id + width.
 DEFAULT_RAIL_CONTAINER_ID = "rail_col"
 DEFAULT_RAIL_WIDTH = 332.0
 
@@ -381,7 +381,7 @@ def hot_add_collaboration_widget(app: Any, wtype: str, *,
                                  container_id: str = DEFAULT_RAIL_CONTAINER_ID,
                                  rail_width: float = DEFAULT_RAIL_WIDTH
                                  ) -> Optional[Any]:
-    """S4 hot-add (LIVE half, [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D3): mount a
+    """S4 hot-add (LIVE half): mount a
     rail-FITTING catalog widget into the RUNNING rail via ``add_widget_live``
     (the W2 primitive), binding its subscriptions immediately so it lights up
     NOW, not on restart.  Returns the new widget, or ``None`` if the type is

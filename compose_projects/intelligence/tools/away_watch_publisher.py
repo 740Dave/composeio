@@ -115,7 +115,7 @@ INTENT_NS = "_app/away_watch/open"
 # constant key the launch leg tracks in its SpawnedWindows(SUPERSEDE) registry,
 # so N clicks never leak N live windows (the overnight-2026-07-23 defect).
 WINDOW_ROLE = "nightwatch-window"
-# [DEC-LAUNCH-PLACEMENT] (David 2026-07-22): the console publishes its screen
+# David 2026-07-22: the console publishes its screen
 # bbox here; a launched window opens top-aligned, LAUNCH_MARGIN px right of the
 # console's rightmost edge, and raised to the front (not centered-behind).
 # [CXC-FC-S4-BBOX] DERIVED, not a literal. This was `"_app/console/bbox"` here AND in four
@@ -133,7 +133,7 @@ DEFAULT_ORIGIN = (60, 60)
 # so it shows THAT entry — not the scene's baked-in default (the seeded overnight
 # entry). Kept as a bare string (not an import of the render engine) so this
 # launcher daemon never has to import skia/the widget registry. Independent of
-# the [DEC-LAUNCH-PLACEMENT] origin env vars — a launch threads BOTH.
+# the launch-placement origin env vars — a launch threads BOTH.
 SCENE_INITIAL_ENV = "COMPOSEIO_SCENE_INITIAL"
 
 
@@ -155,7 +155,7 @@ def parse_bbox(payload: Any) -> Optional[Dict[str, int]]:
 
 def launch_origin(bbox: Optional[Dict[str, int]],
                   margin: int = LAUNCH_MARGIN) -> tuple:
-    """The (x, y) screen origin for a launched window ([DEC-LAUNCH-PLACEMENT]):
+    """The (x, y) screen origin for a launched window:
     top-aligned to the console (bbox.y), *margin* px right of the console's
     right edge (bbox.x + bbox.w).  Falls back to DEFAULT_ORIGIN when no bbox
     has been observed."""
@@ -274,7 +274,7 @@ def launch_scene(scene_path: str, origin: Optional[tuple] = None,
 
     Two INDEPENDENT parametrizations, either/both/neither:
 
-    *origin* ((x, y) screen pixels, [DEC-LAUNCH-PLACEMENT]) places the new
+    *origin* ((x, y) screen pixels) places the new
     window beside the console and raises it to the front, handed to the spawned
     runtime via COMPOSEIO_WINDOW_X/_Y/_RAISE env vars.  None (a direct/legacy
     call) leaves the window OS-centered as before.
@@ -535,7 +535,7 @@ def run(mqtt_url: str, interval: float, seed: bool,
     # EXPLICIT scope, never Scope.AUTO ([CXC-SOB-DECLARE]). The two `_app/*`
     # namespaces are declared even though this source only SUBSCRIBES them: a
     # namespace left at AUTO with a LOCAL subscriber resolves to LOCAL, which is
-    # exactly [DEC-COMPOSER-SEND-GLOBAL-SCOPE] — the widget's intent would die
+    # exactly the composer-send scope defect — the widget's intent would die
     # in-process LOOKING SENT. `self/away_watches` is a `self/*` census-gated
     # candidate; Stage A pins it GLOBAL, its current effective scope.
     source_bus.declare(b, NS, scope=Scope.GLOBAL, source=SRC,
@@ -546,7 +546,7 @@ def run(mqtt_url: str, interval: float, seed: bool,
     source_bus.manifest(SRC)
 
     # Latest console bbox seen (updated by the bbox subscription); the launch
-    # leg reads it to place the new window ([DEC-LAUNCH-PLACEMENT]).
+    # leg reads it to place the new window.
     latest_bbox: List[Optional[Dict[str, int]]] = [None]
     # The single-instance Night Watch window tracker ([CXC-RETRO-AWAYWATCH-
     # SINGLETON]): SUPERSEDE so each relaunch reaps the prior window — the daemon
@@ -565,7 +565,7 @@ def run(mqtt_url: str, interval: float, seed: bool,
         if not intent:
             return
         # BOTH features on one launch: place the window beside the console
-        # ([DEC-LAUNCH-PLACEMENT]) AND thread the CLICKED entry's data through
+        # AND thread the CLICKED entry's data through
         # to it ([SPEC:CXC-RETRO §5c]) — look the watch up by its identity and
         # seed the window with ITS values, so a relaunch shows the entry that
         # was tapped (not the scene default), positioned beside the console.
@@ -669,7 +669,7 @@ def _selftest() -> int:
     check(_fmt_elapsed(28320) == "7h 52m" and _fmt_elapsed(3120) == "52m"
           and _fmt_elapsed(None) == "", "(1e) elapsed formatter")
 
-    # bbox parsing + launch origin ([DEC-LAUNCH-PLACEMENT])
+    # bbox parsing + launch origin
     check(parse_bbox({"val": {"x": 100, "y": 40, "w": 1280, "h": 800}}) ==
           {"x": 100, "y": 40, "w": 1280, "h": 800}, "(19) bbox from envelope")
     check(parse_bbox({"x": 5, "y": 6, "w": 7, "h": 8}) ==
@@ -776,7 +776,7 @@ def _selftest() -> int:
             check(find_watch(None, None, watches) is None,
                   "(31) identity-less intent seeds nothing (scene default)")
 
-            # -- RECONCILIATION ([DEC-LAUNCH-PLACEMENT] × §5c): a single launch
+            # -- RECONCILIATION (launch placement × §5c): a single launch
             # must thread BOTH features — the placement origin (window beside the
             # console) AND the clicked entry's initials — independently, neither
             # regressing the other. Capture the env the spawned runtime would get.

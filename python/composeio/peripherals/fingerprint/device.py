@@ -147,7 +147,7 @@ class FingerprintDevice:
     ):
         self.hal = hal
         self._bus = bus
-        # [DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18]: a push entry's
+        # a push entry's
         # ``template`` may now be a `fingerprint://<opaque-id>` reference rather
         # than raw bytes (RosterPublisher always converts once validation has
         # passed — DP-CIO-6, no transport-specific carve-out). None (the

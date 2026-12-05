@@ -5,15 +5,16 @@ daemons REFUSE to co-run beside an in-process console.
 
 The defect (live 2026-07-24, a RECURRENCE): the architect console rendered provisionIO's messages
 AND showed provisionIO's ~75% context on the architect's ~25% meter (both derive from the SAME
-mis-selected transcript). Root: [DEC-INPROCESS-SOURCES] moved the data layer in-process on
+mis-selected transcript). Root: an earlier change moved the data layer in-process on
 2026-07-22 to kill the `ls -t | head -1` wrong-session pick, but the RETIRED standalone
 `start-console-daemons.sh` set was still run ALONGSIDE the console (the fossil `console-up` skill).
 The per-<id> singleton flock ([CXC-IC-SINGLETON]) stops the DOUBLING but not wrong-session: whoever
 wins the lock FIRST serves the bus, and the standalone winner selected its transcript by newest-wins
 among the two sessions coexisting in the shared home project dir — the twin-fork of
-[DEC-DOUBLING-IS-TRANSCRIPT-FORK]. The 2026-07-22 fix also built the CAPABILITY to PIN a session but
+the transcript fork that doubled the thread. The 2026-07-22 fix also built the CAPABILITY
+to PIN a session but
 wired the PASSING on only ONE launch path (the spawn, IntelligenceHost) and not the root re-host
-(transport.sh/launcher.py) — a forked invariant living only in code ([INSIGHT-FORK-DIVERGENCE-IS-A-CLASS]).
+(transport.sh/launcher.py) — a forked invariant living only in code.
 
 Parametrized over EVERY transcript-selection / ownership site, so any launch path that reverts to a
 newest-wins guess — or lets the retired daemons co-run — fails loudly:
@@ -183,7 +184,7 @@ def check_inprocess_resolver(check) -> None:
               "(C3) a single unambiguous .jsonl must be used")
 
     # (C4) CLAUDE_CODE_SESSION_ID resolves THIS session amid a concurrent sibling —
-    # the durable pin-by-construction leg ([DEC-TRANSCRIPT-SOURCES-BREAK-AT-HANDOVER-SEAM]):
+    # the durable pin-by-construction leg:
     # an UNPINNED console launch with >1 transcript no longer goes dark, it resolves
     # its OWN transcript by the harness-set unique id. Deterministic, NOT ls -t.
     with tempfile.TemporaryDirectory() as d, _EnvGuard():

@@ -27,8 +27,7 @@ core two ways:
     ([SPEC:CXC-MCP] [CXC-MCP-TOOL-DECLARATION]), resolved through the
     [SPEC:CXC-BUS-QUERY] request/response idiom against the SAME core.
 
-THE MCP SURFACE IS NAMED FOR AN INTELLIGENCE (David's ruling,
-[DEC-MCP-SURFACES-NAMED-FOR-INTELLIGENCE-2026-08-25]): every tool name, param
+THE MCP SURFACE IS NAMED FOR AN INTELLIGENCE (David's ruling): every tool name, param
 name and description is verbose and self-describing — an agent reads the
 purpose off the name, never a terse mnemonic. The tools are
 ``list_enrolled_fingerprint_template_ids`` / ``get_fingerprint_template_by_id``
@@ -293,8 +292,7 @@ class _ThreadingHTTPServer(ThreadingHTTPServer):
 
 
 # --------------------------------------------------------------------------- #
-# MCP tool argument models — VERBOSE, agent-unambiguous field names + docs
-# ([DEC-MCP-SURFACES-NAMED-FOR-INTELLIGENCE-2026-08-25]).
+# MCP tool argument models — VERBOSE, agent-unambiguous field names + docs.
 # --------------------------------------------------------------------------- #
 class ListEnrolledFingerprintTemplateIdsArgs(BaseModel):
     """No arguments — this lists EVERY currently-enrolled template id."""

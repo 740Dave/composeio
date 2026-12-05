@@ -9,7 +9,7 @@ both templates captured and uploaded into the superset.
 
 The ceremony runs entirely IN-PROCESS against the mock reference apparatus
 (``EnrollmentStation`` — see its module docstring for why: it sidesteps
-``DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F``, the live
+the live
 ``enroll_complete`` bus round-trip's raw-bytes-over-JSON bug, rather than
 depending on it).
 

@@ -1,7 +1,7 @@
 /*
  * tm1637_arduino_seam.h — the SHARED Arduino GPIO seam for the TM1637 driver.
  *
- * WHY THIS EXISTS (root cause of DEFECT-TM1637-ALL-FOUR-7-SEGMENT-E11525).
+ * WHY THIS EXISTS (root cause of the four dark 7-segment displays).
  * The driver cyd/src/tm1637.{h,cpp} is a pure bit-bang whose PROTOCOL is
  * correct — proven byte-identical, edge-for-edge, to the known-good reference
  * library RobTillaart/TM1637_RT (LSB-first, same start/stop, same 9-clock ACK

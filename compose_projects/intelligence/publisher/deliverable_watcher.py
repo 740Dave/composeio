@@ -4,7 +4,7 @@
 The `deliverable_monitor` tails the Intelligence's transcript for MY tool-writes
 (Write/Edit) — so it catches only changes *I* make. It is blind to a file David
 edits in his own editor (that never enters the transcript). This watcher closes
-that gap ([DEC-WATCHER-EXTERNAL-EDITS], David 2026-07-21: "I thought we had a
+that gap (David 2026-07-21: "I thought we had a
 python script that checks for changes to files ... an update notice would be
 emitted and you could listen for that to know when I've changed the file"):
 
@@ -15,7 +15,7 @@ emitted and you could listen for that to know when I've changed the file"):
     `deliverable/new`) alert the monitor emits — so the console banner renders
     an external edit identically to one of mine.
 
-Division of labor (the sweep-vs-realtime split, [DEC-DELIVERABLE-LEDGER]):
+Division of labor (the sweep-vs-realtime split):
   - `deliverable_monitor` — transcript tail; instant on MY writes.
   - `deliverable_watcher` (this) — filesystem poll; catches ANY change incl.
     David's, at poll cadence.

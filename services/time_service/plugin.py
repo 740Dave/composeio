@@ -26,8 +26,7 @@ the plugin travels with the behaviour it wraps.
 THE MCP SURFACE is minimal for a publisher: a single retained READ of
 ``time/base`` ([CXC-MCP-TOOL-DECLARATION], [CXC-MCP-INVOKE-READ] RETAINED). Its
 name, params and description are written to be UNAMBIGUOUS TO AN INTELLIGENCE
-reading the aggregated tool list, verbose over terse
-([DEC-MCP-SURFACES-NAMED-FOR-INTELLIGENCE-2026-08-25]).
+reading the aggregated tool list, verbose over terse.
 """
 from __future__ import annotations
 

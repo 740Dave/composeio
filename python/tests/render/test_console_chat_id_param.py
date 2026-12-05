@@ -1,6 +1,6 @@
 """SUPERSEDED — kept as the BACK-COMPAT half of [CXC-FC-VAR-SCOPE].
 
-[DEC-CONSOLE-CHAT-ID-PARAM] (2026-08-11) made "which Intelligence the console chats
+A change of 2026-08-11 made "which Intelligence the console chats
 with" a document-level `variables: {chat_id: ...}`, and this file was its enforcing
 test: the acceptance was THE FLIP — parse the scene, change the one line, assert all
 four channel sites follow.

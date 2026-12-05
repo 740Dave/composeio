@@ -87,7 +87,7 @@ updated: 2026-08-23
 - dynamic-rebinding: the floor is re-evaluated continuously, not once at load time — ComposeServer acts as the BINDER standing on the floor, so a plugin parked for a missing capability unparks itself the moment that capability becomes available, with no restart.
 - soft-vs-hard: a rule that merely REFERENCES a namespace degrades FALSY when that namespace is absent (soft) — the widget still runs, just evaluates the missing input as false. A `requires:` capability that is absent parks the plugin LOUDLY (hard) — the plugin does not run degraded. The author chooses which failure mode fits their plugin; the two are not the same mechanism wearing different names.
 - ready-fails-closed: the `ready:` predicate FAILS CLOSED — when no `ready_evaluator` is supplied, a declared `ready:` predicate is reported UNMET (the plugin parks) rather than assumed satisfied. A park must never be mistaken for readiness, so the ABSENCE of an evaluator parks loudly rather than silently passing. The DSL grammar itself ([SPEC:CXC-DSL]) is out of scope here; the Phase-0 interface carries `ready:` as an opaque expression the binder evaluates.
-- ready-fails-closed-provenance: architect-synthesis — realizes [DEC-PHASE0-FLOOR-SEMANTICS-FROZEN]'s `ready-decision`, formalizing this node's own park-loud grain.
+- ready-fails-closed-provenance: architect-synthesis — realizes the Phase-0 decision on `ready`, formalizing this node's own park-loud grain.
 - status: proposed
 - provenance: david-ruling — David originated the requires: floor, the park-loud-not-silent rationale, the admin-UX-names-the-unmet-item behavior, and the ready: DSL predicate (line 23288). Only the soft-vs-hard degrade contrast is architect synthesis (see soft-vs-hard).
 - part-of: [SPEC:CXC-COMPOSESERVER]
@@ -141,7 +141,7 @@ updated: 2026-08-23
 - deferred: access-token-per-bus is deferred as a hardening question — not yet designed.
 - parked-futures: (1) VPN leaf<->root ComposeBus federation — a connector type / segment_bridge cousin, deferred. (2) Dual-emit/mirror of specific semantics across N tenant buses — the ONE sanctioned cross-tenant path if it is ever built, and it would be a kernel-mediated mirror rule, never a shared plugin. Both explicitly deferred, not designed.
 - status: decided
-- provenance: david-ruling — David's multi-tenancy ruling, LOCKED PERMANENTLY, on [DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23].
+- provenance: david-ruling — David's multi-tenancy ruling, LOCKED PERMANENTLY, on the bus-standup design session of 2026-08-23.
 - part-of: [SPEC:CXC-COMPOSESERVER]
 - see-also: [CXC-CS-MICROKERNEL], [CXC-CS-PLUGIN-CONTRACT], [SPEC:CXC-COMPOSEBUS-KERNEL]
 
@@ -150,8 +150,8 @@ updated: 2026-08-23
 - claim: the canonical three-step standup sequence is defined at [SPEC:CXC-COMPOSEBUS-KERNEL]'s [CXC-CBK-STANDUP] (bare bus, attach declared connectors, load plugins respecting `requires:` floors). ComposeServer is where it is INSTANTIATED and executed, and where multi-tenant N-bus orchestration happens — a new module `composeio/composeserver.py`, NOT on `ComposeIOBus` itself.
 - kernel-residue: the bus kernel itself gains only bare primitives (`attach_connector`, `connectors`, `set_liveness_oracle`, `send_message`, the hook registrars) — see [SPEC:CXC-COMPOSEBUS-KERNEL]'s [CXC-CBK-KERNEL-PRIMITIVES]. There is exactly ONE canonical standup, never two competing sequences.
 - why: [CXC-CS-MICROKERNEL] — ComposeServer supervises/loads/config-persists/bus-provisions; loading and standing up plugins is its job, not the bus kernel's.
-- status: proposed — awaiting ratify (Phase-0 autonomous build decision; see [DEC-PHASE0-STANDUP-AND-SERVER-OUTSIDE-KERNEL] for review)
-- provenance: architect-synthesis — realizes [DEC-PHASE0-STANDUP-AND-SERVER-OUTSIDE-KERNEL] (an architect-autonomous Phase-0 build decision under David's 2026-08-23 overnight autonomy grant, recorded on that DEC node for his review).
+- status: proposed — awaiting ratify (Phase-0 autonomous build decision; see the Phase-0 decision to keep the standup and the server outside the kernel for review)
+- provenance: architect-synthesis — realizes the Phase-0 decision to keep the standup and the server outside the kernel (an architect-autonomous Phase-0 build decision under David's 2026-08-23 overnight autonomy grant, recorded on that DEC node for his review).
 - part-of: [SPEC:CXC-COMPOSESERVER]
 - see-also: [CXC-CS-MICROKERNEL], [SPEC:CXC-COMPOSEBUS-KERNEL]
 
@@ -162,7 +162,7 @@ updated: 2026-08-23
 - cadence: at LOAD + on-change (the [CXC-CS-DYNAMIC-SURFACE] re-announce) + PERIODIC (the loader's own BusClock tick, ~5s / `SERVER_ANNOUNCE_INTERVAL_S`). PERIODIC, not on-change-only, because a MISSING publication is itself the fault report — the same discipline that closes [CXC-VISION-ANNOUNCE-BIND]'s announce-then-bind spine.
 - caught-by: the composeio-first-bringup runtime smoke of Phase 0, 2026-08-23 — a plugin's `.announce()` was correctly DERIVED but NEVER PUBLISHED (zero callers outside its own definition, zero `_server/*` namespaces registered): a spec-conformant, statically-green plugin contract sitting over a lane with no publisher.
 - status: decided
-- provenance: architect-synthesis — decided and built in Phase 0, session s14 ([DEC-PHASE0-COMPOSESERVER-PUBLISHES-DERIVED-ANNOUNCE]).
+- provenance: architect-synthesis — decided and built in Phase 0, session s14.
 - decided-in-session: composeio-hardware-architect-s14-2026-08-23
 - part-of: [SPEC:CXC-COMPOSESERVER]
 - see-also: [CXC-CS-DYNAMIC-SURFACE], [CXC-CS-STANDUP-OWNERSHIP], [CXC-CS-MICROKERNEL]
@@ -171,7 +171,7 @@ updated: 2026-08-23
 
 ## 6. Phase 0 — locked plugin mechanics
 
-> This section folds in the 2026-08-23 bus-standup + multi-tenancy design session ([DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23]) and its Phase-0 autonomous build decisions. It makes this spec the correct oracle for the Phase-0 gap-analysis: what the plugin contract now concretely enforces, not only what it was proposed to enforce.
+> This section folds in the 2026-08-23 bus-standup + multi-tenancy design session and its Phase-0 autonomous build decisions. It makes this spec the correct oracle for the Phase-0 gap-analysis: what the plugin contract now concretely enforces, not only what it was proposed to enforce.
 
 ### [CXC-CS-ISOLATION-ENCODING] Isolation is an ordered IntEnum with NO ceiling field — force-inprocess is unrepresentable BY CONSTRUCTION
 
@@ -179,8 +179,8 @@ updated: 2026-08-23
 - isolation-prefer: `isolation_prefer` is a separate NON-BINDING hint, distinct from the floor.
 - freezes: this freezes [CXC-CS-ISOLATION-FLOOR]'s `level >= floor` formalization into the concrete interface Phase 1 imports.
 - why: a prohibition you cannot express is stronger than one you must remember to check — [CXC-CS-ISOLATION-FLOOR]'s park-loud grain, applied to the TYPE rather than to a guard.
-- status: proposed — awaiting ratify (Phase-0 autonomous build decision; see [DEC-PHASE0-FLOOR-SEMANTICS-FROZEN] for review)
-- provenance: architect-synthesis — realizes [DEC-PHASE0-FLOOR-SEMANTICS-FROZEN]'s `isolation-decision`, itself formalizing David's Q1 HARD-pin ruling already recorded on [CXC-CS-ISOLATION-FLOOR].
+- status: proposed — awaiting ratify (Phase-0 autonomous build decision; see the frozen Phase-0 floor semantics for review)
+- provenance: architect-synthesis — realizes the Phase-0 decision on isolation, itself formalizing David's Q1 HARD-pin ruling already recorded on [CXC-CS-ISOLATION-FLOOR].
 - part-of: [SPEC:CXC-COMPOSESERVER]
 - see-also: [CXC-CS-ISOLATION-FLOOR]
 
@@ -189,8 +189,8 @@ updated: 2026-08-23
 - must-extract: from code inspection of `bus.py`: (1) the reactive BINDINGS ENGINE (`bus.py:1016-1222`) -> the `state_manager` plugin — the kernel currently DOES transforms, violating [SPEC:CXC-COMPOSEBUS-KERNEL]'s [CXC-CBK-CONNECTOR-NEVER-TRANSFORMS] and [DX-CONNECTOR-FORWARDS-NEVER-TRANSFORMS]; extraction enforces the rule and makes `state_manager` largely an EXTRACTION, not a greenfield build. (2) the `_bus/time` publisher -> `time` plugin (receipt-clock + `BusClock` stay kernel). (3) the `_bus/heartbeat` publisher -> `liveness` plugin. (4) module discovery (`_bus/discovery`) -> a plugin. (5) log-mode namespaces -> a `log` plugin.
 - default-loaded: TWO of five actually SHED in Phase 0 (2026-08-23): (1) the reactive bindings engine -> `state_manager` plugin, binding via the post-publish hook at the exact former `_evaluate_bindings` site; (4) module discovery -> `discovery` plugin, binding via the module hook at the exact former `_bus/discovery`-send site. Both are default-loaded via `install_default(bus)` at bare-bus construction — see [CXC-CS-DEFAULT-PLUGIN-HOOKS]. THREE remain baked directly in `bus.py`, PENDING Phase 0b: (2) `_bus/time` (the 1 Hz publisher), (3) `_bus/heartbeat` + the liveness-oracle, (5) `publish_log`/log-mode namespaces. These three are PERIODIC/lifecycle-bound rather than event-driven, so extracting them requires the bus start/stop lifecycle-hook seam the event-driven hooks cannot carry — see [CXC-CS-LIFECYCLE-HOOKS].
 - legitimately-kernel: freshness verdict-PUBLISHING does not exist yet (`freshness_report` returns a plain dict) — nothing to extract there. The receipt-timestamp and the read-path verdict are legitimately kernel. The namespace registrar (`ns_announce.py`, COMPACT-WIRE) is already OUTSIDE `bus.py`, already on the registry-plugin trajectory. `countdown`'s `_countdown_claims` dict leaked into the kernel constructor and moves with `countdown` when IT becomes a plugin.
-- status: proposed — awaiting ratify (Phase-0 autonomous build decision; see [DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23]'s `extractions-determined`/`surprises-resolved` for review; corrected 2026-08-23 against the landed code and [DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS])
-- provenance: architect-synthesis — realizes the `extractions-determined` and `surprises-resolved` properties of [DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23]; the `default-loaded` property was corrected against the landed Phase-0 code (`origin/main` `ec83f69`) and [DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS], per the dispatch instruction that extraction mechanics carry the architect-synthesis tag.
+- status: proposed — awaiting ratify (Phase-0 autonomous build decision; the bus-standup session of 2026-08-23 determined the extractions; corrected 2026-08-23 against the landed code and the Phase-0b decision on the lifecycle-hook seam and the default sheds)
+- provenance: architect-synthesis — realizes the `extractions-determined` and `surprises-resolved` properties of the bus-standup design session of 2026-08-23; the `default-loaded` property was corrected against the landed Phase-0 code (`origin/main` `ec83f69`) and the Phase-0b decision on the lifecycle-hook seam and the default sheds, per the dispatch instruction that extraction mechanics carry the architect-synthesis tag.
 - part-of: [SPEC:CXC-COMPOSESERVER]
 - see-also: [CXC-CS-MICROKERNEL], [CXC-CS-DEFAULT-PLUGIN-HOOKS], [CXC-CS-LIFECYCLE-HOOKS], [SPEC:CXC-COMPOSEBUS-KERNEL]
 
@@ -199,8 +199,8 @@ updated: 2026-08-23
 - claim: the shed capabilities ([CXC-CS-EXTRACTION-INVENTORY]) bind to the kernel through GENERIC hook seams: `register_post_publish_hook(ns, new)` fired at the exact former `_evaluate_bindings` site; `register_module_hook(module)` fired at the exact former `_bus/discovery`-send site; `set_liveness_oracle(fn)` consulted by `node_is_alive` (see [SPEC:CXC-COMPOSEBUS-KERNEL]'s [CXC-CBK-LIVENESS-ORACLE-HOOK]). A bare `ComposeIOBus()` default-installs the shed engines (`state_manager`, `discovery`) at construction via lazy `install_default(bus)` functions living in `composeio/plugins/`.
 - kernel-stays-ignorant: the hook seams keep the kernel free of any plugin's identity — it fires hooks, never imports a plugin by name on the hot path. `install_default` is the standard-build default-load [CXC-CS-DEFAULT-PLUGINS] mandates.
 - ordering-preserved: each hook fires at the IDENTICAL call site the baked-in code used, so ordering is preserved and hundreds of tests that construct bare buses keep passing unmodified.
-- status: proposed — awaiting ratify (Phase-0 autonomous build decision; see [DEC-PHASE0-DEFAULT-PLUGINS-VIA-KERNEL-HOOKS] for review)
-- provenance: architect-synthesis — realizes [DEC-PHASE0-DEFAULT-PLUGINS-VIA-KERNEL-HOOKS].
+- status: proposed — awaiting ratify (Phase-0 autonomous build decision; see the Phase-0 decision to run default plugins through kernel hooks for review)
+- provenance: architect-synthesis — realizes the Phase-0 decision to run default plugins through kernel hooks.
 - part-of: [SPEC:CXC-COMPOSESERVER]
 - see-also: [CXC-CS-DEFAULT-PLUGINS], [CXC-CS-EXTRACTION-INVENTORY], [SPEC:CXC-COMPOSEBUS-KERNEL]
 
@@ -211,8 +211,8 @@ updated: 2026-08-23
 - pattern-mirrored: the three sheds mirror the Phase-0 `state_manager`/`discovery` pattern exactly — a bare `ComposeIOBus()` installs a default engine so behavior is byte-identical before/after, and `TimePlugin`/`LivenessPlugin`/`LogPlugin` (all `default_loaded`) wear the same engine for the standup/registry path.
 - publish-log-stays-a-method: `publish_log` STAYS a callable bus method delegating to the default `LogPlugin` engine — behavior-preservation over a purer "publish to the log namespace directly" shape.
 - landed-status: LANDED 2026-08-24 on origin/main at 46dda5d (Phase 0b). register_start_hook/register_stop_hook exist in bus.py, symmetric to the event-driven hooks; TimePlugin/LivenessPlugin/LogPlugin ship default_loaded; diamond-verified (first-bringup PASS, gap-analyzer CONFORM after the P1 announce-keying fix).
-- status: proposed — awaiting ratify (Phase-0b autonomous build decision; see [DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS] for review)
-- provenance: architect-autonomous — decided under David's overnight autonomy grant; realizes [DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS].
+- status: proposed — awaiting ratify (Phase-0b autonomous build decision; see the Phase-0b decision on the lifecycle-hook seam and the default sheds for review)
+- provenance: architect-autonomous — decided under David's overnight autonomy grant; realizes the Phase-0b decision on the lifecycle-hook seam and the default sheds.
 - part-of: [SPEC:CXC-COMPOSESERVER]
 - see-also: [CXC-CS-DEFAULT-PLUGIN-HOOKS], [CXC-CS-EXTRACTION-INVENTORY], [SPEC:CXC-COMPOSEBUS-KERNEL]
 
@@ -220,7 +220,7 @@ updated: 2026-08-23
 
 - ruling: David ratified the architect's leans on four ambiguous calls, 2026-08-23: (1) node-liveness = PLUGIN (publisher + receiver), with the kernel consulting it via a sanctioned liveness-oracle hook — see [SPEC:CXC-COMPOSEBUS-KERNEL]'s [CXC-CBK-LIVENESS-ORACLE-HOOK]. (2) freshness classes (multi-namespace aggregation) = PLUGIN; a single-namespace freshness VERDICT stays kernel — the two are different grains. (3) dynamic selectors = KERNEL (addressing, like scope — not a derived fact). (4) critical/ACK helpers move to `peer/critical.py` (transport QoS, out of bus-core) — see [SPEC:CXC-COMPOSEBUS-KERNEL]'s [CXC-CBK-SEND-MESSAGE-SEAM] for the kernel-side seam this leaves behind.
 - status: decided
-- provenance: david-ruling — David ratified all four leans on [DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23]'s `ambiguous-rulings` property.
+- provenance: david-ruling — David ratified all four leans on the ambiguous rulings of 2026-08-23.
 - part-of: [SPEC:CXC-COMPOSESERVER]
 - see-also: [CXC-CS-MICROKERNEL], [SPEC:CXC-COMPOSEBUS-KERNEL]
 
@@ -232,7 +232,7 @@ updated: 2026-08-23
 - status: decided
 - provenance: david-ruling — ratified 2026-08-24 via `docs/composeserver/DECISIONS-phase1-plan.md` (D1, D2).
 - dsd-source: docs/composeserver/DECISIONS-phase1-plan.md (D1, D2)
-- self-alive-definition: self-alive = bus RUNNING (`is_clock_running`, set by `start()`, cleared by `stop()`) AND liveness engine INSTALLED (`LivenessEngine.is_installed`); False after `bus.stop()` or after the liveness plugin is uninstalled. Refines D2's "am I running" intent to the landed operational check — the first implementation made `_self_is_alive()` sticky-True for the whole object lifetime (true even after stop/uninstall), a gap the diamond found and this fixes. DEFERRED, NOT ratified: whether a stopped-then-restarted bus's self-liveness returns to True (resumable-pause vs terminal `bus.stop()` semantics) — the landed code re-reads True on re-`start()` as a natural resumable-pause consequence, but the terminal-vs-resumable policy itself is unresolved and flagged for David. See [DEC-PHASE1-LIVENESS-SELF-ALIVE-TRACKS-RUNNING-STATE] (provenance architect-autonomous, faithful implementation of D2's intent, not a new policy).
+- self-alive-definition: self-alive = bus RUNNING (`is_clock_running`, set by `start()`, cleared by `stop()`) AND liveness engine INSTALLED (`LivenessEngine.is_installed`); False after `bus.stop()` or after the liveness plugin is uninstalled. Refines D2's "am I running" intent to the landed operational check — the first implementation made `_self_is_alive()` sticky-True for the whole object lifetime (true even after stop/uninstall), a gap the diamond found and this fixes. DEFERRED, NOT ratified: whether a stopped-then-restarted bus's self-liveness returns to True (resumable-pause vs terminal `bus.stop()` semantics) — the landed code re-reads True on re-`start()` as a natural resumable-pause consequence, but the terminal-vs-resumable policy itself is unresolved and flagged for David. See the Phase-1 decision that self-liveness tracks the running state (provenance architect-autonomous, faithful implementation of D2's intent, not a new policy).
 - part-of: [SPEC:CXC-COMPOSESERVER]
 - see-also: [CXC-CS-LIVENESS-FRESHNESS-SPLIT], [CXC-CBK-LIVENESS-ORACLE-HOOK], [SPEC:CXC-COMPOSEBUS-KERNEL]
 - proxy-beats: composebus 0.1.3 (unreleased): the default liveness plug-in can beat on behalf of other nodes. `bus.beat_for(node_id, started_at=None)` adds a node to its proxy set, `bus.stop_beat_for(node_id)` removes it, `bus.publish_heartbeat(node=...)` sends one beat. Proxy beats ride the same clock tick as the bus's own beat (one clock subscriber), and each is in the native wire shape: ns `_bus/heartbeat`, type heartbeat, scope global, envelope src = val.node = the node id, val.interval_s = the declared cadence, val.uptime_s since started_at. A removed node sends no goodbye; receivers mark it silent after 3 intervals. `beat_for` refuses the bus's own id (the bus already beats for itself, so D2's self-exclusion and the native beat are unchanged); a single beat in the bus's own name is only by explicit `publish_heartbeat(node=bus_id)`. Tested by python/composebus/tests/test_default_plugins_and_proxy_beats.py.
@@ -240,5 +240,5 @@ updated: 2026-08-23
 
 ---
 
-**Version**: 0.4 — 2026-08-24, recorded two ratified liveness-semantics rulings ([CXC-CS-LIVENESS-FALLBACK-SELF-EXCLUDED]: default `LivenessPlugin` stays fallback not oracle; a node's own heartbeat excludes from its own liveness verdict) closing the open questions the Phase-0b diamond surfaced, per `docs/composeserver/DECISIONS-phase1-plan.md` D1/D2. Prior: 0.3 — 2026-08-23, spec-catch-up amendment closing three gaps between this spec and the Phase-0 build landed at `origin/main` `ec83f69`: added [CXC-CS-LOADER-PUBLISHES-ANNOUNCE] (the announce-then-bind spine, already built) and [CXC-CS-LIFECYCLE-HOOKS] (the decided but not-yet-built start/stop hook seam), and corrected [CXC-CS-EXTRACTION-INVENTORY]'s `default-loaded` from "all five shed" to "2/5 shed in Phase 0, 3/5 pending Phase 0b" per [DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS]. The code already exists (or is decided and pending for the lifecycle seam); this amendment makes the spec honest, not new design.
+**Version**: 0.4 — 2026-08-24, recorded two ratified liveness-semantics rulings ([CXC-CS-LIVENESS-FALLBACK-SELF-EXCLUDED]: default `LivenessPlugin` stays fallback not oracle; a node's own heartbeat excludes from its own liveness verdict) closing the open questions the Phase-0b diamond surfaced, per `docs/composeserver/DECISIONS-phase1-plan.md` D1/D2. Prior: 0.3 — 2026-08-23, spec-catch-up amendment closing three gaps between this spec and the Phase-0 build landed at `origin/main` `ec83f69`: added [CXC-CS-LOADER-PUBLISHES-ANNOUNCE] (the announce-then-bind spine, already built) and [CXC-CS-LIFECYCLE-HOOKS] (the decided but not-yet-built start/stop hook seam), and corrected [CXC-CS-EXTRACTION-INVENTORY]'s `default-loaded` from "all five shed" to "2/5 shed in Phase 0, 3/5 pending Phase 0b" per the Phase-0b decision on the lifecycle-hook seam and the default sheds. The code already exists (or is decided and pending for the lifecycle seam); this amendment makes the spec honest, not new design.
 **Status**: Draft — awaiting architect ratify of every non-`ratified`-status claim above. §5-§6's david-ruling nodes ([CXC-CS-MULTI-TENANCY], [CXC-CS-LIVENESS-FRESHNESS-SPLIT], [CXC-CS-LIVENESS-FALLBACK-SELF-EXCLUDED]) carry David's word directly; the architect-synthesis/architect-autonomous nodes realize Phase-0/Phase-0b build decisions David authorized overnight 2026-08-23 and asked to review on return — still PENDING that review.

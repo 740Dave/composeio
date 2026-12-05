@@ -85,7 +85,7 @@ class WidgetSelectWidget(Widget):
         self.tabs_ns = str(tabs_ns or DEFAULT_TABS_NS)
         self.redirect_ns = str(redirect_ns or DEFAULT_REDIRECT_NS)
         self.category = str(category or DEFAULT_CATEGORY)
-        # [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D2 fit target: the region this
+        # fit target: the region this
         # selector places INTO (default the 332px rail).  A catalog widget that
         # doesn't fit is shown disabled + redirected, not silently no-op'd.
         self.region = str(region or DEFAULT_REGION)
@@ -104,8 +104,7 @@ class WidgetSelectWidget(Widget):
 
     def _fit(self, wtype: str) -> Tuple[bool, str]:
         """(fits_region, redirect_home) for a catalog type against this
-        selector's region — the generic min_size/region_affinity fit test
-        ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D2)."""
+        selector's region — the generic min_size/region_affinity fit test."""
         d = get_descriptor(wtype)
         if d is None:
             return True, ""
@@ -214,8 +213,7 @@ class WidgetSelectWidget(Widget):
         visible = bool(r["visible"]) and fits
         # A misfit row is DISABLED (greyed): it can't live in this region.  The
         # right side carries a "→ add on <home>" redirect instead of controls,
-        # so a toggle is never a silent no-op
-        # ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D2).
+        # so a toggle is never a silent no-op.
         # row panel
         canvas.set_fill_color(*(t.panel3 if visible else t.panel))
         canvas.fill_round_rect(x, y, w, _ROW_H, 9.0)
@@ -269,7 +267,7 @@ class WidgetSelectWidget(Widget):
         bordered chip naming where the widget CAN go (its redirect region,
         Title-cased).  A tap publishes ``redirect_namespace`` = the home region
         (the console tab-switch seam), so the constraint is discoverable +
-        ACTIONABLE, never a silent skip ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED])."""
+        ACTIONABLE, never a silent skip."""
         home = str(r.get("redirect") or "dashboard").title()
         label = f"→ add on {home}"
         canvas.set_font(ct.FONT_MONO, 10.0, "regular")
@@ -354,7 +352,7 @@ class WidgetSelectWidget(Widget):
         if kind == "redirect":
             # a misfit's "→ add on <home>" — navigate to the home region so the
             # add is actionable there (the console tab-switch seam), never a
-            # silent no-op ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D2).
+            # silent no-op.
             self.publish(self.redirect_ns, str(r.get("redirect") or "dashboard"))
             return
         if not r.get("fits", True):

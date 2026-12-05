@@ -172,7 +172,7 @@ class GaugeWidget(Widget):
         # [CXC-PRIM-CATALOG] bar-mode fill axis+origin (inert for dial/semicircle):
         # "vertical" fills bottom->top (fader/VU), "horizontal" fills left->right.
         self.orientation = str(orientation or "vertical").lower()
-        # chrome="bare" ([DEC-INTELLIGENCE-WIDGET-CONSOLIDATION]): the arc +
+        # chrome="bare": the arc +
         # readout ONLY — no card, no header, no tok/src lines, no threshold
         # row, no crit foot.  The ARC GEOMETRY itself is byte-identical (David
         # rejected redesigning the gauge twice); bare only GATES the decoration
@@ -927,7 +927,7 @@ class GaugeWidget(Widget):
         y = y_base + 8
 
         if bare:
-            # arc + big readout ONLY ([DEC-INTELLIGENCE-WIDGET-CONSOLIDATION]).
+            # arc + big readout ONLY.
             canvas.restore()
             return
 

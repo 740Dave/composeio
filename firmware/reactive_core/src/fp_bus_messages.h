@@ -118,8 +118,8 @@ inline std::string announce(const std::string& device_id,
 }
 
 /* result/enroll/complete ([DD-FPBUS-ENROLL-READBACK-SHAPE]).  ⛔ template_ref (a
- * fingerprint:// reference), NEVER raw bytes on the bus
- * ([DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F]); enroll.py resolves the
+ * fingerprint:// reference), NEVER raw bytes on the bus;
+ * enroll.py resolves the
  * ref back to bytes. */
 inline std::string enroll_complete(const std::string& device_id,
                                    const std::string& person, int ordinal,

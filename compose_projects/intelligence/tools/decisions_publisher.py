@@ -70,7 +70,7 @@ never modifies it.
 
 Run:  python3 decisions_publisher.py --mqtt mqtt://mqtt-broker.local:1883 [--interval 30]
       python3 decisions_publisher.py --once            # build + print the projection
-      python3 decisions_publisher.py --anchor DEC-M4-COMPOSER-CURRENT --once
+      python3 decisions_publisher.py --anchor <a node id> --once
       python3 decisions_publisher.py --selftest
 """
 from __future__ import annotations

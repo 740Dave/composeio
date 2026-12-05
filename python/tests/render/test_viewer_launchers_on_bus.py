@@ -177,7 +177,7 @@ def test_the_bbox_leg_still_lands(doc_launcher):
 
 
 def test_both_namespaces_are_declared_global_before_the_subscription(doc_launcher):
-    """Subscribe-only sources declare too ([DEC-COMPOSER-SEND-GLOBAL-SCOPE]): a
+    """Subscribe-only sources declare too: a
     namespace left AUTO with a local subscriber resolves LOCAL, which is how a
     message dies in-process LOOKING SENT."""
     mod, _transport, _opens = doc_launcher

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """project_validator — a DETERMINISTIC (no model) validator of David's projects
-against the required ComposeIO/ComposePlatform project structure
-([DEC-PROJECT-STRUCTURE], `decisions/decision-graph-composeux-architect.lts`).
+against the required ComposeIO/ComposePlatform project structure.
 
 WHY DETERMINISTIC (mirrors `permission_audit.py` / `memory_monitor.py`): "does
 this project have a decision file, a git remote, a specs dir" is mechanical
@@ -10,7 +9,7 @@ burn a reasoning model. This tool does the whole check for ZERO model tokens;
 the Projects tab renders the flags, David/the architect make the judgment
 calls (fix the gap? it's a legitimate WIP project?).
 
-WHAT "REQUIRED STRUCTURE" MEANS ([DEC-PROJECT-STRUCTURE], quoted):
+WHAT "REQUIRED STRUCTURE" MEANS (quoted):
 
   REQUIRED to register: a root dir + a `projects.lts` record
     {name, slug, TYPE, root, status, SUMMARY, git}.
@@ -36,8 +35,8 @@ WHAT "REQUIRED STRUCTURE" MEANS ([DEC-PROJECT-STRUCTURE], quoted):
 items being absent is expected/benign for a young project (David's own
 language: "never an error").
 
-THE REGISTRY (source of truth): `decisions/projects.lts`, per
-`[DEC-CONFIG-PROJECTS-CALLS-SETTLED]` D1 ("the project registry lives in
+THE REGISTRY (source of truth): `decisions/projects.lts`, as
+decided ("the project registry lives in
 `decisions/projects.lts` (repo/FactLattice, linkable)") and
 `docs/intelligence-console/DESIGN-configuration-and-projects.md` §3. A
 deliberately restricted, self-parseable FactLattice subset — the SAME
@@ -114,7 +113,7 @@ _NAMESPACE_RE = re.compile(r'\bnamespace[s]?\s*[:=]', re.IGNORECASE)
 # ---------------------------------------------------------------------------
 def seed_registry_projects() -> List[Dict[str, Any]]:
     """The known-projects list from the task brief, as best-guess registry
-    records. `seed_confidence` is NOT part of [DEC-PROJECT-STRUCTURE]'s
+    records. `seed_confidence` is NOT part of the project structure's
     schema — an honest extra field this tool adds so the seed visibly marks
     which entries are solid (a real, inspected directory) vs. a guess vs.
     genuinely unlocated (no directory found at all)."""

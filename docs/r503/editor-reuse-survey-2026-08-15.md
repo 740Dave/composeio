@@ -4,7 +4,7 @@
 Condensed from the full survey; the decision-relevant half.
 
 ⛔ **The one thing not glass-verified:** every §1 finding is a CODE READ. No text field with a caret was seen on
-screen in that session. Per `[PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-GREEN]` that is a different claim, and it is
+screen in that session. Machine-green is not glass-green: that is a different claim, and it is
 the finding everything else rests on. One command settles it:
 `python3 -m composeio.render.engine.runtime python/composeio/render/examples/components/keyboard.compose.yaml`
 then type into the `readout` field.
@@ -20,7 +20,8 @@ via SDL clipboard · click-to-place, drag-to-extend, double-click-word · soft w
 wheel scroll with caret-follow · secret mode masking to `$6$` crypt that never copies plaintext · file-drop ·
 a status line under the field.
 
-**`[PRINCIPLE-ONE-MEASUREMENT-PATH]` holds here in code, not just in spec** — `_prefix_widths` caches glyph
+**The principle of one measurement path holds here in code, not just in spec** —
+`_prefix_widths` caches glyph
 advances from the single `measure_text` path, and wrap, caret, hit-test and vertical nav all read that same
 array.
 
@@ -99,7 +100,7 @@ a named role. It converts the restyle from "audit 75 files" to "edit one token t
 | **Composer `core.py`** | Command-dispatcher owns the model; UI never writes it directly; undo is core-level inverse steps. Lift the discipline. |
 | **`config_settings.py`** | **SET-vs-CURRENT readback** — the peer publishes what it is actually running and the card shows a ✓/⚠ delta. **Directly transferable to roster-push convergence**, and it is what `[CXC-R503FI-VERIFIER-REQUIREMENT]` asks for. |
 | **`decisions_tab` → `graph_viewer`** | A shipped generalize-by-hooks example: subclass overrides eight named no-ops, base render stays byte-identical. |
-| **Colonial Fleet** | `bsg/widgets/cic/theme.py` `resolve_theme()` — semantic token → palette, SVG-extracted overrides win. **`[DEC-COLONIAL-OS-SVG-IS-SOURCE-OF-TRUTH]`: z-order and slots are read FROM the SVG.** `RadioButtonGroupWidget`, `SegmentedTabRowWidget`, `SevenSegmentDisplay` were already promoted out of BSG into engine core. **The restyle path is Inkscape, not Python.** |
+| **Colonial Fleet** | `bsg/widgets/cic/theme.py` `resolve_theme()` — semantic token → palette, SVG-extracted overrides win. **The SVG is the source of truth: z-order and slots are read FROM the SVG.** `RadioButtonGroupWidget`, `SegmentedTabRowWidget`, `SevenSegmentDisplay` were already promoted out of BSG into engine core. **The restyle path is Inkscape, not Python.** |
 
 ---
 
@@ -133,6 +134,7 @@ The survey correctly flags that `[SPEC:CXC-R503FI]` carries three decisions mark
 buildability**: `[DD-R503FI-BY-REFERENCE-MEANS-WHAT]`, `[DD-R503FI-FINGERPRINT-STORAGE-NEW-OR-EXTENSION]`,
 `[DD-R503FI-IDENTITY-VERIFICATION-METHOD]`.
 
-Per `[PRINCIPLE-RATIFY-BEFORE-DISPATCH]` these close **before** a build is dispatched, not during. The editor
+Per the rule to ratify before dispatch these close **before** a build is dispatched, not
+during. The editor
 spec can be authored now; the editor BUILD is gated on them, because the editor is a client of a service whose
 shape those three decide.

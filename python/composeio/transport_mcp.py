@@ -9,7 +9,7 @@ carrying TOOL CALLS. ONE aggregating router per ComposeServer
 per-plugin-namespaced (`fingerprint.enroll`). A session selects its tenant
 post-connect, PRE-BINDING -> BOUND, mirroring [CXC-WS-LIFECYCLE] exactly.
 
-THE THREE RESOLVED [DD-*] THIS BUILD ASSUMES (DEC-MCP-DD-RESOLVED-2026-08-25):
+THE THREE RESOLVED [DD-*] THIS BUILD ASSUMES:
   * TOPOLOGY: ONE connector per ComposeServer, tenant-scoped per session
     ([CXC-MCP-ENDPOINT-TOPOLOGY]) — NOT per-tenant endpoints.
   * WIRE: streamable-HTTP is the v1 transport (official MCP Python SDK); stdio
@@ -487,8 +487,8 @@ class MCPPeer:
     # -- COMMAND: a MUTATING query round-trip ([CXC-MCP-INVOKE-COMMAND]) --- #
     def _invoke_command(self, binding: ToolBinding, args: dict,
                         timeout: Optional[float]) -> dict:
-        """A `command` tool is a MUTATING QUERY ROUND-TRIP
-        ([DEC-MCP-COMMAND-DIRECTION-2026-08-25]). Mechanically it is IDENTICAL
+        """A `command` tool is a MUTATING QUERY ROUND-TRIP.
+        Mechanically it is IDENTICAL
         to `_invoke_read(read_mode=query)`: the connector subscribes the
         per-session result namespace BEFORE publishing the request, correlates
         by `request_id`, and returns the responder's authoritative reply
@@ -702,7 +702,7 @@ class MCPConnector:
         self._require_registry()
         if self.wire != "streamable-http":
             # [DD-MCP-TRANSPORT-CHOICE]: v1 ships streamable-HTTP only (this
-            # build's own resolved assumption, DEC-MCP-DD-RESOLVED-2026-08-25).
+            # build's own resolved assumption).
             # A declared `wire` this connector cannot actually serve MUST fail
             # loudly here — never silently degrade to serving streamable-HTTP
             # anyway, which is what omitting this guard would do.

@@ -125,8 +125,8 @@ class DropFileEvent:
     every other engine event so the runtime consumes it uniformly (the
     drag-drop-to-Intelligence seam).
 
-    `x`, `y` are the drop position in logical surface px (5b,
-    [DEC-THREAD-MARKDOWN-HEADERS] companion): SDL2's SDL_DropEvent carries no
+    `x`, `y` are the drop position in logical surface px (5b):
+    SDL2's SDL_DropEvent carries no
     coordinates, so the window reads the CURRENT mouse position at drop time
     (the same SDL_GetMouseState idiom the wheel event already uses) — good
     enough to route a drop onto the widget under the pointer (the message
@@ -155,7 +155,7 @@ class SkiaWindow(SkiaCanvas):
     no display server is running (or set SDL_VIDEODRIVER=kmsdrm/wayland).
 
     ``pos=(x, y)`` places the window at that screen origin instead of the
-    default OS-centered placement ([DEC-LAUNCH-PLACEMENT], David 2026-07-22:
+    default OS-centered placement (David 2026-07-22:
     a launched window opens 10px right of the console, top-aligned — not
     centered-behind).  ``None`` keeps SDL_WINDOWPOS_CENTERED.  ``raise_to_front``
     calls SDL_RaiseWindow after creation so the new window is above the
@@ -208,7 +208,7 @@ class SkiaWindow(SkiaCanvas):
         if self._resizable and not self._fullscreen:
             flags |= sdl2.SDL_WINDOW_RESIZABLE
 
-        # Explicit launch placement ([DEC-LAUNCH-PLACEMENT]): a launcher passes
+        # Explicit launch placement: a launcher passes
         # a screen origin so the window opens beside the console instead of
         # OS-centered on top of it.  Fullscreen ignores placement (it owns the
         # whole display).  SDL takes real x,y pixels here in place of the
@@ -226,7 +226,7 @@ class SkiaWindow(SkiaCanvas):
             raise RuntimeError(
                 f"SDL_CreateWindow failed: {sdl2.SDL_GetError().decode()}")
 
-        # Raise/focus the new window ([DEC-LAUNCH-PLACEMENT]): a launched
+        # Raise/focus the new window: a launched
         # window must come to the FRONT, not spawn behind the console.  SDL
         # raises within this process; cross-application focus stealing is
         # ultimately the window manager's policy (a glass-verify item).
@@ -454,7 +454,7 @@ class SkiaWindow(SkiaCanvas):
 
     def get_bounds(self) -> Optional[Tuple[int, int, int, int]]:
         """This window's on-screen bounding box ``(x, y, w, h)`` in screen
-        pixels, or None if not open ([DEC-LAUNCH-PLACEMENT]).  The console
+        pixels, or None if not open.  The console
         publishes this so a launcher knows where to place a new window
         (top-aligned, 10px right of the console's right edge).  x,y are the
         window ORIGIN (SDL_GetWindowPosition); w,h the window SIZE

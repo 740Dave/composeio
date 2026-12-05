@@ -8,7 +8,7 @@ read time: a console pins its own transcript by a PASSED id and refuses to `ls -
 ROOT is that multiple intelligences launched from a shared cwd all write their transcript + memory
 into ONE project dir — on 2026-08-12 that dir was THE REPO's, because the Terminal Widget's spawn
 path defaulted `cwd=None`. The harness keys a session's project dir (transcript `.jsonl` + memory
-store + statusline + agent/skill scope) off the ABSOLUTE cwd ([INSIGHT-CWD-IS-THE-SCOPE-LEVER]).
+store + statusline + agent/skill scope) off the ABSOLUTE cwd.
 
 WHY THE RE-KEY, AND WHY NOT A BYPASS. The guard originally read "one INSTANCE, one home", and its
 error message told the operator to use `~/compose-instances/<id>/`. David ruled memory PER ROLE
@@ -69,7 +69,7 @@ project_dir_key = _launcher.project_dir_key
 # ── 1. project_dir_key models the harness — anchored on GROUND TRUTH ──────────────────────────
 # These are REAL directories the live harness created under ~/.claude/projects/. If Claude Code
 # ever changes its cwd->key sanitization, this anchor fails and the whole invariant is re-checked
-# rather than silently drifting ([INSIGHT-TRUST-IS-A-CONSTRUCTED-PROPERTY]).
+# rather than silently drifting.
 _GROUND_TRUTH = {
     "/Users/you": "-Users-you",
     "/Users/you/composeio": "-Users-you-composeio",

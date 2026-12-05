@@ -9,8 +9,8 @@ module's own file location::
 
 Inside a linked git worktree that IS the worktree's *copy* of the module, so
 ``<repo>/defects/defect-graph.lts`` resolved to the WORKTREE's copy of the graph.
-Two defects filed by dispatched subagents — DEFECT-UART-FRAME-MESSAGE-TYPE-DOES-D62D7F
-and DEFECT-DOMAIN-RELATIONSHIP-VERBS-DISCARDED-SILENTLY-D542D5 — therefore landed on
+Two defects filed by dispatched subagents
+therefore landed on
 a graph that was live NOWHERE. Both agents honestly reported "filed"; both had to be
 excavated from unlanded commits and re-filed by hand. The registry exists to be read
 by the NEXT investigator, who would have found nothing and re-dug from scratch.

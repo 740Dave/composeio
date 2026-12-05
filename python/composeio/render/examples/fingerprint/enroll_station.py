@@ -32,7 +32,7 @@ uses, so the upload path is the real one, not a hand-rolled shortcut.
 
 ⚠ This station drives the MOCK enroll IN-PROCESS (direct HAL/session calls),
 not the bus ``enroll`` event round-trip the binding UX uses. It therefore
-never depended on ``DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F`` (the
+never depended on the enroll readback defect (the
 ``enroll_complete`` publish used to carry raw template bytes, which a JSON
 transport refuses) — CLOSED: ``binder.py``'s ``_ReferenceDeviceHarness``
 now uploads the readback to the dedicated template store and publishes a

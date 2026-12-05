@@ -149,7 +149,8 @@ operations that implies.
 
 **Why it is simpler, and why it is also more correct:**
 
-⛔ **The RPC surface inverts the platform's own model.** `[PRINCIPLE-STATE-ON-BUS-BEHAVIOR-IN-WIDGET]` and
+⛔ **The RPC surface inverts the platform's own model.** State on the bus, behaviour in the
+widget, and
 `DX-LEAF-OWNS-BEHAVIOR` say publish semantic STATE and let the cheapest node that can fully own the
 behaviour own it. Eleven commands publish MECHANISM. Each one is also a place the service can leave a device
 in a state the device did not choose — which is the origin of most of the failure analysis in that document.

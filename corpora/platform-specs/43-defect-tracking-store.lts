@@ -11,15 +11,15 @@ artifact-readiness: system-design
 # Defect-Tracking Store [SPEC:CXC-DEFECT-STORE]
 
 > The persistence layer for defect investigations. Born 2026-07-23 from the subagent-chip bug that was
-> "fixed" twice ([DEC-SUBAGENT-CHIP-FORK-DIVERGENCE]) and the agent built to stop that
-> ([DEC-DEFECT-INVESTIGATOR-AGENT]). The lesson: a defect that recurs is a PROCESS signal, and a process
+> "fixed" twice and the agent built to stop that. The lesson: a defect that recurs is a
+> PROCESS signal, and a process
 > signal needs a durable, QUERYABLE home — one that answers "how often is the root cause under-spec vs a
 > fork?" (an aggregate) AND "has THIS defect happened before, and what does it exemplify?" (a graph). Those
 > are two different data shapes, so the store is deliberately two-part: SQLite-primary + LTS-complement.
 
 - part-of: [SPEC:CXC-RETRO]
-- pinned-to: [DEC-DEFECT-TRACKING-STORE]
-- status: draft — David 2026-07-23 (live), spec-first per [DEC-SUBAGENT-CHIP-FORK-DIVERGENCE]'s lesson
+- pinned-to: the defect-tracking store
+- status: draft — David 2026-07-23 (live), spec-first, the lesson of the subagent chip that was fixed twice
 - premise: David — SQLite-primary for the aggregate signal, LTS-complement for the recurrence graph. The
   histogram of root causes is the loudest process lever (it says which discipline to tighten); the recurrence
   relationships are what a table cannot hold (a defect SUPERSEDES a prior fix, EXEMPLIFIES a decision/wart).
@@ -62,7 +62,7 @@ artifact-readiness: system-design
 ### [CXC-DS-LTS] The LTS-complement — the `[DEFECT-*]` node shape + its typed edges
 - A `[DEFECT-*]` node lives in the decision corpus (`decisions/decision-graph-composeux-architect.lts`, or a
   dedicated `decisions/defects.lts` as the corpus grows) and captures ONE significant/recurring defect the way
-  [DEC-SUBAGENT-CHIP-FORK-DIVERGENCE] captured the chip bug — the reasoning, not just the fact.
+  A decision node captured the chip bug — the reasoning, not just the fact.
 - PREFIX: `DEFECT-` — a new registered prefix in this domain (ComposeUX Composer, CXC- corpus). A `[DEFECT-*]`
   node is a defect INSTANCE record (distinct from a `[DEC-*]` decision node and a `wart` note). Slug convention:
   `[DEFECT-<AREA>-<SHORT>]`, e.g. `[DEFECT-SUBAGENT-CHIP-PRUNE]`.
@@ -77,11 +77,11 @@ artifact-readiness: system-design
     didn't hold — that edge IS the recurrence chain, walkable to see how many times an area has re-broken.
   - `exemplifies` -> **EXEMPLIFIES**: the general decision / pattern / wart this defect is a concrete instance
     of (e.g. a fork-divergence defect EXEMPLIFIES [DX-NARROW-WAIST]'s "reuse by reference, never fork", and
-    EXEMPLIFIES the wart in [DEC-SUBAGENT-CHIP-FORK-DIVERGENCE]). This is the edge that turns a pile of bugs
+    EXEMPLIFIES fork divergence). This is the edge that turns a pile of bugs
     into evidence FOR a principle — the histogram says "how much", the EXEMPLIFIES edges say "of what".
 
 ### [CXC-DS-EXAMPLE] Canonical shape — the chip bug as a [DEFECT-*] node (illustrative)
-- The 2026-07-22 chip bug, already captured as the DECISION [DEC-SUBAGENT-CHIP-FORK-DIVERGENCE], is the
+- The 2026-07-22 chip bug, already captured as a DECISION, is the
   reference for the INSTANCE shape. A [DEFECT-*] node for it would read:
 ```
 ### [DEFECT-SUBAGENT-CHIP-PRUNE] Done-chips didn't disappear — recurred (2nd fix) via un-spec'd + forked prune
@@ -95,8 +95,8 @@ artifact-readiness: system-design
 - branch: defect/subagent-chip-prune
 - enforcing-test: cross-widget acceptance parametrized over whatever renders self/subagents.
 - supersedes: [COMMIT-20856df]        # the morning fix on subagent_ledger that didn't hold (fork A)
-- exemplifies: [DX-NARROW-WAIST], [DEC-SUBAGENT-CHIP-FORK-DIVERGENCE]
-- relates-to: [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION], [CXC-ICV-SUBAGENTS]
+- exemplifies: [DX-NARROW-WAIST]
+- relates-to: [CXC-ICV-SUBAGENTS]
 ```
 - Recording that SAME defect in SQLite is one `record_defect_investigation(symptom="done-chips don't
   disappear", area="intelligence/console/intelligence_card.py", root_cause_class="fork-divergence",
@@ -126,7 +126,7 @@ artifact-readiness: system-design
       to the full DELTA machinery (SPEC §8.3)."
     implication: "db.py gains defect_investigations + record/list/rollup APIs (additive); the DEFECT- prefix
       is registered for the CXC- corpus; the defect-investigator agent's write-back targets both halves."
-- relates-to: [DEC-DEFECT-TRACKING-STORE], [DEC-DEFECT-INVESTIGATOR-AGENT], [DEC-SUBAGENT-CHIP-FORK-DIVERGENCE]
+- relates-to: the defect-tracking store; the defect-investigator agent; the fork divergence of the subagent chip
 
 ### [CXC-DS-OPEN] Open / glass
 - The [DEFECT-*] write-back (who authors the node, and whether the defect-investigator drafts a skeleton the

@@ -752,7 +752,7 @@ class MQTTTransport(Transport):
         # [CXC-FL-PATTERN] wildcard topic filters (deduped), re-subscribed
         # on every (re)connect like the exact-namespace set.
         self._pattern_topics: set[str] = set()
-        # [DEC-CONSOLE-MQTT-STARTUP-RACE] a scene publishes its first _bus/time
+        # A scene publishes its first _bus/time
         # tick and its namespace echoes within ~300ms of start(), BEFORE paho's
         # connect callback lands — those sends were logged as "not connected,
         # dropping" and genuinely lost.  Hold them briefly instead and flush on
@@ -982,7 +982,7 @@ class MQTTTransport(Transport):
         """Publish a bus message to MQTT.
 
         Before the connect callback lands, messages are QUEUED (not dropped)
-        and flushed in order on connect — see [DEC-CONSOLE-MQTT-STARTUP-RACE].
+        and flushed in order on connect.
 
         BEFORE `start()` TOO ([SPEC:CXC-SOURCES-ON-BUS] [CXC-SOB-PRE-START-HOLD]).
         This branch used to DROP a send with no client, on the premise that it
@@ -1169,7 +1169,7 @@ class MQTTTransport(Transport):
         topic = self._topic_for(message)
         qos = _QOS_MAP.get(message.type, 0)
 
-        # RETAIN + AGE ([BP-MQTT-QOS], [DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT]).
+        # RETAIN + AGE ([BP-MQTT-QOS]).
         # The expiry is attached ONLY to retained messages: on a non-retained
         # publish it would govern nothing a subscriber can observe, and an
         # `exp` in that envelope would invite a receiver to compute an age from
@@ -1695,8 +1695,8 @@ class MQTTTransport(Transport):
         `exp` are the original's, nothing is rebuilt and no sequence number is
         drawn, so an old value is not presented as freshly made. The Message
         Expiry Interval is what is LEFT of the original, so a receiver's
-        `age = exp - remaining` keeps counting from the original send
-        ([DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT]). Renewing a copy's
+        `age = exp - remaining` keeps counting from the original send.
+        Renewing a copy's
         life is the live source's job, not this one's.
         """
         now = _monotonic()
@@ -1943,7 +1943,7 @@ class MQTTTransport(Transport):
         one second or three days old, and a receiver's age counter starts at
         RECEIPT — so a stale retained value looks perfectly fresh at exactly
         the moment a subscriber is least able to detect it. That is the precise
-        lie [DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML] was ratified
+        lie the freshness contract was ratified
         to prevent, and retain implemented without this would re-create it.
 
         THE MECHANISM. MQTT 5's Message Expiry Interval is decremented BY THE

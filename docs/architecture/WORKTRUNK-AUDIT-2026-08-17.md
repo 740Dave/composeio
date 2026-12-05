@@ -419,7 +419,7 @@ $ cat …/r7-deploy/scenes/live.yaml        →  v2 from branch      ⛔ REWRITT
 ```
 
 The lock stops deletion. It does **not** stop `wt merge` from checking the merged commits out into the
-locked worktree. `[DEC-DEPLOYMENT-CHECKOUT-NOT-THE-DEV-TREE]` must say both halves.
+locked worktree. The rule on the deployment checkout must say both halves.
 
 `wt step prune` also honours the lock — [step.md](https://worktrunk.dev/step/#wt-step-prune):
 *"Locked worktrees and the main worktree are always skipped."* Locking is still worth doing; it is just
@@ -853,12 +853,12 @@ fast-forward makes them the same object. So:
 |---|---|---|
 | `[DEC-DISPATCHED-BUILDS-COMMIT-TO-BRANCH]` — *"never by squash (loses per-defect history + enforcing-test provenance for bisect)"* | `wt merge` squashes by default. **But `--no-squash` / `[merge] squash = false` genuinely preserves per-commit history on trunk** — measured: `step 1: broken intermediate` and `step 2: fixed` both landed, linearly. So the ruling is *satisfiable*, not contradicted. | ⭐ **Supersede anyway, and say why.** The stated ground for the ban is bisect. Under `--no-squash` our *builder's intermediate, non-building commits land on `main`* — `git bisect` then lands on commits that never passed a gate, which is the failure the ruling was trying to prevent. Under squash, every commit on `main` is a complete, `[[pre-merge]]`-gated unit — which is what bisect actually needs. **Recommend squash.** And note the ruling's own premise was abandoned when the project adopted `merge-tree --write-tree`, *"insensitive to provenance."* |
 | `[PRINCIPLE-WORKTREE-ISOLATION]` — *"`git-expert` lands it — assert base-ancestry, then cherry-pick"* | The mechanism is replaced. | Amend `principle:` to *"…and `wt merge` lands it."* Everything else on the node (`boundary:`, `cost:`, `operating-rule:`, `generalization:`) is **still true and reinforced** by Finding 6 — an isolation mechanism that isolates exactly one axis is precisely what `GIT_WORK_TREE` defeats. |
-| `[DEC-DEPLOYMENT-CHECKOUT-NOT-THE-DEV-TREE]` | Must state the exemption **and** that `git worktree lock` protects it from removal only, not from `wt merge` rewriting its files. | Amend with both halves + the FAQ quote. |
+| the rule on the deployment checkout | Must state the exemption **and** that `git worktree lock` protects it from removal only, not from `wt merge` rewriting its files. | Amend with both halves + the FAQ quote. |
 | `[LEC-CORPUS-SEAT]` / `[PCB-CORPUS-PLACEMENT]` | Untouched by worktrunk itself, but Q5's measurement — prune silently destroying gitignored corpus content — is decisive **for** the move and **against** any "gitignored `.lts` in the tree" variant. | Cite the prune measurement in the amendment as the falsifier. |
 | `[DEC-LANDING-GATE-MUST-BE-BASELINE-RELATIVE]` (`proposed`, 2026-08-11) | Still the closest thing to a `[[pre-merge]]` spec. Add: the escape hatch is now `--no-hooks` (a flag, visible), and the gate runs *after* the squash. | ⭐ Ratify into the hook spec. |
 | `[STRATEGY-LAND-IT-OR-IT-DOES-NOT-EXIST]` | The instrument half dies (all three named instruments take a live branch ref). | Replace with the `post-merge` receipt (Finding 8). Keep the `generalisation:` verbatim. |
 | `[DEC-GAP-ANALYZER-GETS-BASH-AND-RUNS-GIT-ITSELF]` (David personally overruled the architect) | Both load-bearing premises assumed a branch-side SHA. | ⭐ **Answered by Finding 8**: `$(git rev-parse {{ target }})` in `post-merge` is a trunk SHA — still a SHA, permanently reachable, strictly better than what the ruling assumed. Record it as a *strengthening*, not a loss. |
-| `[DEC-COMPOSEIO-IS-TRUNK-BASED]` `do-not-prune-rule` count | 23 → **42**. | Update. |
+| the rule that everything lands on main `do-not-prune-rule` count | 23 → **42**. | Update. |
 
 ---
 

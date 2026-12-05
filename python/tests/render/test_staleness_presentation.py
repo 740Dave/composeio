@@ -6,7 +6,7 @@ value was no longer believable and the glass kept rendering the old number.
 ⛔ EVERY ASSERTION HERE THAT MATTERS IS ON RENDERED PIXELS.  A change whose
 entire purpose is to make a failure VISIBLE cannot be certified by reading back
 an attribute the same code just wrote — that is the same mental model checking
-itself ([PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-GREEN]).  The attribute
+itself.  The attribute
 assertions in here exist only to name WHY a pixel assertion failed.
 
 BOTH DIRECTIONS ARE CONTROLLED.  A treatment that never fires is a claim; a

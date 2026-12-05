@@ -193,7 +193,7 @@ def test_away_watch_handler_takes_a_DECODED_value_not_a_paho_message(away_watch)
 
 def test_away_watch_bbox_leg_still_places_the_window(away_watch):
     """The bbox arrives on a SIBLING member of the same family, so it exercises
-    the handler's filter as well as [DEC-LAUNCH-PLACEMENT]."""
+    the handler's filter as well as the launch placement."""
     mod, transport, launches = away_watch
     transport.arrive(mod.BBOX_NS, {"x": 100, "y": 40, "w": 1280, "h": 800})
     transport.arrive(mod.INTENT_NS, {"scene_path": "x.compose.yaml"})

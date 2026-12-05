@@ -608,7 +608,7 @@ def test_an_oversized_argv_instruction_REFUSES_rather_than_truncating(tmp_path, 
 # ══ the prompt DERIVES the ritual, it does not RESTATE it ═════════════════
 # [SPEC:SESSION-BOOTSTRAP-READ] is the ratified wake procedure.  A generator that paraphrases
 # its rules into a Python string is a SECOND implementation whose copy drifts silently — the
-# class [INSIGHT-FORK-DIVERGENCE-IS-A-CLASS] names and [SBR-PATHS-SINGLE-SOURCE] forbids in
+# fork divergence that [SBR-PATHS-SINGLE-SOURCE] forbids in
 # its path-literal form.  These tests are the enforcement: the mirror must match the spec, and
 # the prompt must cover every step the spec names.
 

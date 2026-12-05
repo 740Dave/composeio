@@ -1,6 +1,6 @@
 """
 Tests for the LOCKED compact Deliverables rail card
-([DEC-DELIVERABLE-HISTORY-WIDGET]) — the previs
+— the previs
 docs/intelligence-console/previs/deliverable-compact.html on the engine.
 
 Focused per the slice acceptance: given a `self/deliverables` payload
@@ -21,7 +21,7 @@ REPO_ROOT = os.path.abspath(os.path.join(PY_ROOT, os.pardir))
 if PY_ROOT not in sys.path:
     sys.path.insert(0, PY_ROOT)
 
-# [DEC-CONSOLE-CHAT-ID-PARAM] the chat topics DERIVE from the scene's one
+# the chat topics DERIVE from the scene's one
 # chat_id line — see console_scene_ids for why hardcoding them is wrong.
 from tests.render.console_scene_ids import chat_ns
 from composeio.render.skia_backend import SkiaCanvas
@@ -285,7 +285,7 @@ def test_console_scene_carries_card_and_frozen_wiring():
     subbed = [ns for ns, _ in comp.subscriptions]
     assert "self/deliverables" in subbed
     # FROZEN-WIRING DISCIPLINE: the proven seam is untouched by this slice
-    # [DEC-CONSOLE-CHAT-ID-PARAM] the chat leg derives from the scene's ONE
+    # the chat leg derives from the scene's ONE
     # chat_id line; the host-pinned telemetry legs stay literal (they do NOT follow it).
     for frozen in ("thread/architect/narration", chat_ns("out"),
                    chat_ns("in"), "self/architect/context_pct",

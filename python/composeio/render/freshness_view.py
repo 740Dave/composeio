@@ -88,7 +88,7 @@ The whole treatment is `save`/`clip_rect`/`fill_rect`/`draw_line`/
 `fill_round_rect`/`fill_path`/`draw_text`/`set_opacity`/`restore` — every one
 already on the [CXC-R-DRAW-CONTRACT] narrow waist and already real on the
 ESP32 band renderer.  Widening the waist is a platform decision and this change
-did not need one ([PRINCIPLE-NARROW-WAIST]).
+did not need one.
 """
 
 from __future__ import annotations

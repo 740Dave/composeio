@@ -203,7 +203,7 @@ def _subst_dict(d: dict, scope: Dict[str, Any]) -> dict:
 def apply_variable_launch_overrides(
         doc_vars_raw: Dict[str, Any],
         overrides: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """[DEC-STATION-ID-IS-A-RUNTIME-BINDING-ATTRIBUTE] Merge LAUNCH-source
+    """Merge LAUNCH-source
     overrides on top of a scene's declared document ``variables:`` block,
     BEFORE $name chain resolution — so an override participates in chaining
     exactly like the declared default it replaces.
@@ -240,7 +240,7 @@ def resolve_doc_variables(config: dict,
     substitution itself stays parse-time, this is observability only.
 
     `overrides` is the (optional) LAUNCH-source override map
-    ([DEC-STATION-ID-IS-A-RUNTIME-BINDING-ATTRIBUTE]) applied on top of the
+    applied on top of the
     scene's declared defaults before chaining — omit it (the default) and
     resolution is exactly the pre-existing behavior."""
     doc_vars_raw = config.get("variables")

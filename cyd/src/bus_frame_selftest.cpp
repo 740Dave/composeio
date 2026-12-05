@@ -201,8 +201,7 @@ int main(void) {
          * BOTH decoders before the tag existed: this codec read -5 as nan and
          * the CAN bridge read it as 4294967291.  Neither was a safe
          * convergence target, which is why the fix was a wire bit and not a
-         * winner ([BP-VALUE-CODEC] / DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-
-         * EACAE9). */
+         * winner ([BP-VALUE-CODEC]). */
         uint8_t i4[kBusValueMaxNumeric];
         size_t in = bus_value_encode_i32(-5, i4);
         CHECK(in == 5 && i4[0] == kBusValueTagInt32,

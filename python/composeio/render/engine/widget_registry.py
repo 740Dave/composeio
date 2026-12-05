@@ -48,8 +48,8 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 CATEGORIES = ("collaboration", "rail", "config", "dashboard-eligible",
               "primitive")
 
-# The placement REGIONS a fit-aware surface can host a widget in
-# ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D1).  A ``region_affinity`` set (when
+# The placement REGIONS a fit-aware surface can host a widget in.
+# A ``region_affinity`` set (when
 # declared) names the regions a widget BELONGS to; absent = "wherever its
 # ``min_size`` fits".  ``rail`` = the 332px compact-card column; ``hero`` = the
 # big central read region; ``dashboard`` = the S5 composable grid; ``tab`` = a
@@ -68,7 +68,7 @@ class WidgetDescriptor:
     is the OPTIONAL pluggable-construction hook (``(spec, wid, comp) -> Widget``);
     ``None`` means the shipped ``build_leaf`` branch constructs it.
 
-    Placement ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D1):
+    Placement:
 
     * ``min_size`` ``(w, h)`` — the LOAD-BEARING generic fit test.  A surface
       that knows its own dimensions answers "does this widget fit?" by
@@ -102,7 +102,7 @@ class WidgetDescriptor:
             self.region_affinity = frozenset(str(r) for r in
                                              self.region_affinity)
 
-    # -- placement fit tests ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D1) ---------
+    # -- placement fit tests ---------
 
     def fits(self, area_w: Optional[float] = None,
              area_h: Optional[float] = None) -> bool:
@@ -130,8 +130,8 @@ class WidgetDescriptor:
     def redirect_region(self, region: str) -> str:
         """Where a widget that does NOT fit *region* should go instead.  The
         Dashboard is the ratified home for area-hungry composable widgets AND
-        the only USER-composable large region ([DEC-WIDGET-PLACEMENT-CALLS-
-        SETTLED]), so it is the redirect target whenever the widget is affine
+        the only USER-composable large region,
+        so it is the redirect target whenever the widget is affine
         to it (or declares no affinity); a widget explicitly affine to a
         NON-dashboard, non-*region* home names that home instead."""
         if self.region_affinity and "dashboard" not in self.region_affinity:

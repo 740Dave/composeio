@@ -194,7 +194,7 @@ from composeio.config import namespace_hash
 # THE ID LAYOUT AND THE VALUE CODEC ARE IMPORTED, NEVER RESTATED. Both of this
 # file's local copies became defects: its own `(ns << 13) | (type << 9) | src`
 # was one half of [BP-CAN-ID-DIVERGENCE], and its own value decoder was one half
-# of DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9.
+# of a defect in which a decoded value lost its type.
 from composeio.transport_can import (
     NODE_ID_MAX, NODE_ID_UNASSIGNED,
     _TYPE_SHIFT as CAN_TYPE_SHIFT,
@@ -722,8 +722,8 @@ def message_from_can(can_id: int, data: bytes) -> BusMessage | None:
 
     # THE VALUE DECODER IS NOT WRITTEN HERE ANY MORE.
     # `composeio.transport_uart.decode_value` is the ONE implementation; this
-    # file's inline copy is what made DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-
-    # EACAE9 a two-headed defect. That copy guessed INT for a 4-byte value while
+    # file's inline copy is what made the missing type tag
+    # a two-headed defect. That copy guessed INT for a 4-byte value while
     # the canon guessed FLOAT, so one wire value had two readings: 42.0 arrived
     # here as 1109917696 and 1000 arrived there as 1.4e-42. Neither was a safe
     # convergence target — negative integers were wrong in BOTH — so the fix was
@@ -899,7 +899,7 @@ class CANMQTTBridge:
             # this whole stack negotiated 3.1.1 for its entire life without
             # anyone noticing. At 3.1.1 there are no PUBLISH properties, so
             # `MessageExpiryInterval` is silently ignored and a retained value
-            # carries NO AGE ([DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT]).
+            # carries NO AGE.
             # A BRIDGE IS THE WORST PLACE TO LOSE IT: everything CAN-side is
             # already un-ageable, so this hop is the first one that CAN date a
             # value.

@@ -782,8 +782,8 @@ class ComposeApp:
         # ⛔ ONLY THE EXTERNAL BUS ANNOUNCES A CLOCK. A ComposeApp holds TWO
         # buses, and both used to call `start()` with the default
         # `announce_time=True` — which was two one-shot ticks and looked
-        # harmless. Now that `_bus/time` is a REAL 1 Hz signal
-        # ([DEC-BUS-TIME-IS-A-REAL-1HZ-SIGNAL]) that same line would run TWO
+        # harmless. Now that `_bus/time` is a REAL 1 Hz signal,
+        # that same line would run TWO
         # clocks and TWO heartbeats in one process, forever.
         #
         # The internal bus is the app's PRIVATE in-process fabric — the same

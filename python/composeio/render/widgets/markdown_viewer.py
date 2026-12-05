@@ -66,7 +66,7 @@ RGBA = Tuple[int, ...]
 _SCROLL_STEP = 48.0
 
 # Heading grammar + size hierarchy are the ONE shared substrate
-# ([DEC-THREAD-MARKDOWN-HEADERS]; reuse-by-reference, R3) — the doc viewer and
+# (reuse-by-reference, R3) — the doc viewer and
 # the chat thread detect + size headings through ``markdown_inline`` so a
 # ``## Foo`` renders identically in both.  base=HEADING_BASE (the viewer's
 # default 14px body) returns the tuned sizes verbatim, so this is a no-op

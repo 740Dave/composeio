@@ -30,8 +30,8 @@ THE MCP SURFACE — one retained read ([SPEC:CXC-MCP] [CXC-MCP-TOOL-DECLARATION]
 [CXC-MCP-INVOKE-READ]). ``get_current_free_bytes_on_monitored_filesystem`` decodes the
 retained value of ``buildhost/storage/free_bytes`` directly — no round-trip, no fabricated
 default (a namespace with nothing published yet returns an explicit "no value yet"). The
-name is deliberately verbose and agent-unambiguous per David's ruling
-([DEC-MCP-SURFACES-NAMED-FOR-INTELLIGENCE-2026-08-25]): an Intelligence reading the tool
+name is deliberately verbose and agent-unambiguous per David's ruling:
+an Intelligence reading the tool
 list must know, from the name alone, that it returns the CURRENT number of FREE BYTES on
 the MONITORED FILESYSTEM — not a percentage, not a total, not a threshold verdict.
 """

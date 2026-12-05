@@ -69,7 +69,7 @@ _BLINK_PERIOD_S = 0.5
 # ---------------------------------------------------------------------------
 # SIZING — the two numbers a resize edits ([CXC-LB-TILE])
 #
-# David 2026-08-05 (DEFECT-LAUNCH-BAR-ILLEGIBLE, "simply can't read them at
+# David 2026-08-05 ("simply can't read them at
 # all"): the mockup-derived 28 px icon / 7.5 pt label are microscopic on the
 # console's 4K glass (SDL reports 3840x2160 LOGICAL px there — 1 pt == 1 device
 # px, so nothing is scaled up for Retina).  Icons go to 64 px, labels to 12 pt,

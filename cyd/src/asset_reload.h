@@ -4,7 +4,7 @@
  * ([CXC-ACN-SHAPE] consumer half, the P-b device side of the P-a producer in
  *  services/bus_storage/change_notify.py).
  *
- * PROBLEM (DEFECT-CONFIG-FETCH-FIRMWARE-DOES-NOT-405602): a config-fetched
+ * PROBLEM: a config-fetched
  * device fetches its .compose.yaml from bus_storage ONCE at boot and never
  * notices when that asset is re-PUT — a MANUAL `_device/<id>/restart` was the
  * only way to pick up a change.  bus_storage already EMITS a retained change

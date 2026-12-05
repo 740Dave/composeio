@@ -94,8 +94,7 @@ class BrowseListing:
         CURATED SUBSTITUTE, not data.  This state is the one that used to lie:
         four seeded roots rendered exactly like four real assets.  It is now
         flagged as loudly as unreachable — banner + note-bearing status line —
-        per [INSIGHT-TRUST-IS-A-CONSTRUCTED-PROPERTY] (loud refusal beats a
-        plausible wrong answer)."""
+        because a loud refusal beats a plausible wrong answer."""
 
     entries: List[StoreEntry] = field(default_factory=list)
     available: bool = True       # False => store unreachable (not "empty")
@@ -267,8 +266,8 @@ class BusStoreAdapter:
             # / un-restarted bus_storage).  Fall back to the curated roots — but
             # mark the listing DEGRADED so the widget cannot present a handful of
             # seeded entries as if they were the store's real contents.  This is
-            # the exact failure that produced DEFECT-BUS-STORAGE-VIEWER-SHOWS-
-            # ONLY-F993A4: four curated roots read as "the store has 4 things".
+            # the exact failure that was seen once: four curated roots read as "the store
+            # has 4 things".
             ver = f" (v{self._server_version})" if self._server_version else ""
             if len(segments) == 0:
                 note = (f"showing curated entries — this server has no listing "
@@ -533,8 +532,7 @@ class StoreBrowserWidget(Widget):
 
         # ── degraded banner ──
         #   drawn ABOVE the rows and stealing their space, so substitute entries
-        #   can never be read as the store's contents ([INSIGHT-TRUST-IS-A-
-        #   CONSTRUCTED-PROPERTY]: as loud as STORE UNAVAILABLE).
+        #   can never be read as the store's contents (as loud as STORE UNAVAILABLE).
         list_y = crumb_y + CRUMB_H + 4.0
         if self._available and self._degraded:
             self._draw_degraded_banner(canvas, x0, list_y, W, t)
@@ -684,8 +682,7 @@ class StoreBrowserWidget(Widget):
         The store answered but could not be enumerated, so the rows below are a
         curated SUBSTITUTE.  Before this banner existed the substitute rendered
         identically to real data — which is precisely how a 4-entry seeded
-        fallback was read as "the store holds 4 things"
-        (DEFECT-BUS-STORAGE-VIEWER-SHOWS-ONLY-F993A4)."""
+        fallback was read as "the store holds 4 things"."""
         canvas.set_fill_color(t.warn[0], t.warn[1], t.warn[2], 28)
         canvas.fill_round_rect(x, y, w, BANNER_H, 8.0)
         canvas.set_font(ct.FONT_MONO, 9.5, "regular")

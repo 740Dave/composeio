@@ -99,7 +99,7 @@ def test_a_send_after_a_failed_publish_with_the_link_up_goes_behind_the_queue():
 
 def test_a_send_after_a_failed_flush_goes_behind_the_requeued_tail():
     """[CXC-SOB-HQ-R1-ORDER] Wrong implementation: after a flush fails with the link still up, the next send publishes at
-    once while m1 and m2 wait, so the wire is m3, m1, m2 (defect DEFECT-MQTT-TRANSPORT-SENDS-OUT-OF-638ADC).
+    once while m1 and m2 wait, so the wire is m3, m1, m2.
     Expected: the wire is m1, m2, m3."""
     with running(limit=LIMIT, interval=5.0) as h:
         assert h.send(event("m1")) is None, "queueing m1 with the link down raised"

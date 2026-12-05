@@ -1,5 +1,5 @@
 """
-Thread ATX-heading rendering ([DEC-THREAD-MARKDOWN-HEADERS]).
+Thread ATX-heading rendering.
 
 A ``## Foo`` inside a thread MESSAGE renders as a bold, sized heading — using
 the SAME heading grammar + size hierarchy the doc viewer uses

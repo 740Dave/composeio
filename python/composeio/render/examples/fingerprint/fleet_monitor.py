@@ -33,7 +33,7 @@ advance, exactly as ``widgets/bus_monitor.py`` already uses it.
 ADDRESSING ([CXC-FPBUS-ADDRESSING] ``dev-address-shape``): a device id MAY be
 path-shaped (``dev/s3-fp1``), so recovering ``(device_id, message)`` from a
 topic is NEVER a first-slash split — that already produced
-DEFECT-FINGERPRINT-READY-HEARTBEAT-NEVER-UPDATES-AD0D95 (``dev/s3-fp1``
+a defect (``dev/s3-fp1``
 parsed to device=``dev``). Every message this contract emits is published as
 ``f"{device_id}/{message}"`` with ``event_type == message`` (see
 ``composeio.peripherals.fingerprint.device.FingerprintDevice._publish`` and
@@ -53,7 +53,7 @@ hand-rolling a second staleness mechanism: ``note(device_id, interval_s)`` on
 every HEARTBEAT (not on announce — announce is retained/on-change, not a
 liveness cadence) records the declared interval that arrived; ``is_alive``
 answers "silent past its OWN 3x window" — ``HEARTBEAT_MULTIPLIER = 3.0``, the
-SAME constant ``[DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML]`` uses
+SAME constant the freshness contract uses
 platform-wide, applied here rather than inventing a second, surface-local
 multiplier for this one view. A device the receiver has never heard from is
 NOT alive (freshness.py's own rule — absence of evidence is not evidence of

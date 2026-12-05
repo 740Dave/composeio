@@ -624,7 +624,7 @@ Recorded as a gate rather than an intention, because a standing call like this i
 exactly what a compact drops. It binds the HAL contract and everything downstream
 of it — HAL, mock, R503HAL, fingerprint_storage, editor, enrollment station.
 
-It is [PRINCIPLE-RATIFY-BEFORE-DISPATCH] with DAVID as the ratifier. A clean lint,
+It is the rule to ratify before dispatch with DAVID as the ratifier. A clean lint,
 a passing preview and a confident subagent report do NOT satisfy it. The gate exists
 because the architect spent this session reporting on specs it had not read; the same
 failure aimed at a contract would put a builder to work against a surface nobody
@@ -925,8 +925,7 @@ whole-file copies, which would clobber concurrent work. Each fragment was
 verified by reconstruction: base + fragment reproduces the working tree
 byte-identically.
 
-Contents: the two corpus nodes (DX-INTERPRETATION-IS-AN-INFERENCE,
-STRATEGY-AUDIT-THE-SPEC-AGAINST-THE-HUMANS-OWN-WORDS), P14 + its ps fixture +
+Contents: the two corpus nodes (DX-INTERPRETATION-IS-AN-INFERENCE), P14 + its ps fixture +
 the protocol section, the 25-node dusk-gift roster, the seven agent-def edits as
 a patch in agents-NOT-MINE/, and the corpus-config fragment.
 
@@ -941,7 +940,7 @@ a patch in agents-NOT-MINE/, and the corpus-config fragment.
   re-derive-via in the profile is a NO-OP today. parser.py:190 excludes it
   deliberately, and the profile route is separately dead -- index_builder never
   forwards property_edges. The profile already documents this for `documents:`
-  as DECLARED BUT INERT. So [DEC-PROFILES-MAY-REGISTER-THEIR-OWN-EDGE-KEYS] is
+  as DECLARED BUT INERT. So the rule that profiles may register their own edge keys is
   a sound ruling the engine does not yet honour, and the fix is in the PUBLIC
   factlattice repo -- David's word alone.
 
@@ -1145,7 +1144,7 @@ instrument; this one was shown to fail first.
 
 States its own limit in the output, every run: it proves the DSD is WELL-FORMED,
 never that it is RIGHT. Whether a finding is correct or worth acting on is
-judgment and belongs to a reader -- [PRINCIPLE-SELF-PROVING-RECEIPT]'s boundary,
+judgment and belongs to a reader -- the boundary of a self-proving receipt,
 which covers only the deterministic half.
 
 
@@ -1371,7 +1370,7 @@ than the instance. An objection cheap for the architect to raise and expensive
 for David to refute does not function as push-back -- it is a TAX on his ideas,
 paid silently by good designs being dropped rather than defended.
 
-This INVERTS [PRINCIPLE-PUSH-BACK]. That principle guards against deference
+This INVERTS the push-back principle. That principle guards against deference
 where push-back was warranted. This is the mirror image: push-back where it was
 NOT warranted, which loses the same value in the opposite direction and is
 HARDER TO SEE -- a suppressed objection is at least visible to whoever suppressed

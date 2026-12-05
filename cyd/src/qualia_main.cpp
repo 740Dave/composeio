@@ -515,8 +515,8 @@ extern "C" void app_main(void) {
      * slaved board the human tier is the ONLY rendering verification. */
     /* [CXC-REPOINT] resolve the binding + arm the revert timer + read the
      * escape hatch BEFORE the network and before the transport reads the broker
-     * URI (ordering-is-load-bearing).  120 s = [DEC-BUILDHOST-COMMIT-CONFIRM-
-     * WINDOW-120S]. */
+     * URI (ordering-is-load-bearing).  120 s is
+     * the commit-confirm window. */
     bus_binding_boot_init(device_id(), 120);
     if (config_source() != ConfigSource::Http)
         bus_binding_note_store_ok();   /* store plane not exercised -> echo alone */

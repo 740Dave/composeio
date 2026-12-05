@@ -74,7 +74,7 @@ def test_rows_are_the_collaboration_registry_not_a_literal():
     reg = [d.type for d in list_widgets(category="collaboration")]
     assert [r["type"] for r in w._rows] == reg
     assert w._rows                       # non-empty
-    # [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D2 fit-aware default: every
+    # fit-aware default: every
     # RAIL-FITTING row is shown; a rail-misfit row is present but NOT visible
     # (disabled + redirected, not silently dropped).
     assert all(r["visible"] for r in w._rows if r["fits"])
@@ -159,7 +159,6 @@ def test_parser_wires_tabs_subscription():
 
 
 # --- D2 fit-aware: disable the rail-misfits + redirect ----------------------
-# ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D2)
 
 def _row_index(w, wtype):
     return next(i for i, r in enumerate(w._rows) if r["type"] == wtype)
@@ -213,7 +212,7 @@ def test_render_paints_rows():
     c = _drawn(w)
     assert surface_to_array(c)[..., :3].std() > 3.0
     # a FITTING row records up/down/toggle zones; a MISFIT row records a
-    # redirect zone instead ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D2).
+    # redirect zone instead.
     kinds = {k for (_a, _b, _c, _d, k, _i) in w._zones}
     assert {"up", "down", "toggle"} <= kinds
     assert "redirect" in kinds

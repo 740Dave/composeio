@@ -400,7 +400,7 @@ class BusListener:
             f"mqtt://{host}:{port}", label="roundtrip-harness")
         # DECLARE the publish namespace GLOBAL, explicitly. An AUTO scope with a
         # pattern subscriber present could _resolve_scope to LOCAL and the push
-        # would die in-process LOOKING SENT ([DEC-COMPOSER-SEND-GLOBAL-SCOPE]);
+        # would die in-process LOOKING SENT;
         # naming the scope is exactly what source_bus.declare exists to force.
         source_bus.declare(self._bus, self._set_ns, scope=Scope.GLOBAL,
                            source="roundtrip-harness")

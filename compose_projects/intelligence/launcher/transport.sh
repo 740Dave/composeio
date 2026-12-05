@@ -39,7 +39,7 @@ CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude || echo "$HOME/.claude/local/claud
 MQTT="${COMPOSEBUS_MQTT:-mqtt://mqtt-broker.local:1883}"
 ID="${INTELLIGENCE_ID:-architect}"
 
-# 0. [DEC-INSTANCE-KEYED-HOMES] (David 2026-07-23) OPTIONAL instance home. An instance works ACROSS
+# 0. (David 2026-07-23) OPTIONAL instance home. An instance works ACROSS
 #    many Compose* projects, so keying its memory/statusline/agents by PROJECT re-fragments the
 #    moment it cds between them — the key is the INSTANCE (role/identity), not the project. Set
 #    INSTANCE_HOME=~/compose-instances/<role>/ to cd there before launching, so the harness keys all
@@ -58,8 +58,8 @@ fi
 # 1. Ensure the architect's MCP servers are registered as project MCP servers IN THE CURRENT
 #    DIRECTORY, all by ABSOLUTE path — so they load no matter which project dir this session is
 #    resumed in (a relative path would only resolve from the repo root, which we are not in).
-#    THREE servers: composeio-channel (the bus channel), magma (the FactLattice/MAGMA query engine,
-#    [DEC-DECISION-MCP-MAGMA-REFRESH]), and decision-ops (the decision-graph MCP that pushes a MAGMA
+#    THREE servers: composeio-channel (the bus channel), magma (the FactLattice/MAGMA query
+#    engine), and decision-ops (the decision-graph MCP that pushes a MAGMA
 #    refresh on write). .mcp.json is gitignored, so THIS block is the durable source of truth — a
 #    fresh machine regenerates the full manifest. Keyed on `decision-ops` so an older channel-only
 #    file gets upgraded to all three.

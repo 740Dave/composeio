@@ -144,7 +144,7 @@ def test_reclaims_when_incumbent_releases(tmp_path):
     must RECLAIM the moment the incumbent releases. Simulates: incumbent holds →
     a reclaimer yields (does NOT relay while the incumbent lives) → incumbent
     dies (flock frees) → the reclaimer ACQUIRES. This is the exact
-    DEFECT-CHANNEL-OFFLINE-CONSOLE-CHANNEL-BRIDGE sequence; a one-shot
+    sequence that left the channel bridge offline; a one-shot
     acquire_singleton yields forever and this stays dark (RED before the fix)."""
     import threading
     import time

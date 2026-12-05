@@ -109,7 +109,7 @@ def test_s4_does_not_mount_a_rail_misfit():
 
 
 def test_s4_hot_add_mounts_into_running_rail_and_binds():
-    """[DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D3 (live half): hot_add_collaboration_
+    """The live half: hot_add_collaboration_
     widget mounts a rail-fitting catalog widget into the RUNNING rail via
     add_widget_live, and it lights up with the RETAINED bus value immediately
     (binds + renders, not blank)."""

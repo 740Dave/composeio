@@ -570,8 +570,8 @@ def test_registration_selftest_at_new_count():
     # [SPEC:CIO-DEFECT-REGISTRY] added defect_metrics_publisher (the 18th).
     # [SPEC:CXC-GRAPH-VIEWER] [CXC-GV-EMITTER-RETIRED] RETIRED decisions_publisher
     # (the pushed feed) — the Graph Viewer queries lts-engine directly; count 19 -> 18.
-    # [DEC-BUILT-TESTED-NEVER-REGISTERED-IS-A-CLASS] wired meta_publisher +
-    # daemon_watch (built + tested + never registered); count 18 -> 20.
+    # Then came meta_publisher +
+    # daemon_watch (built + tested + never registered before); count 18 -> 20.
     assert "defect_metrics_publisher" in src_all
     assert "decisions_publisher" not in src_all
     assert "meta_publisher" in src_all

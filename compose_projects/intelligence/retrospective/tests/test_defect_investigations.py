@@ -1,5 +1,4 @@
-"""Acceptance tests for the DEFECT-INVESTIGATION store ([DEC-DEFECT-TRACKING-STORE],
-[SPEC:CXC-DEFECT-STORE]).
+"""Acceptance tests for the DEFECT-INVESTIGATION store ([SPEC:CXC-DEFECT-STORE]).
 
 Proves, against a TEMP db (NEVER the real metrics.db): a defect record round-trips
 the full agent deliverable; root_cause_class normalizes to the taxonomy; bool flags

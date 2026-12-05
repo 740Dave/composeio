@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""memory_monitor — a DETERMINISTIC sensor on the automemory store ([DEC-MEMORY-BLOAT-MONITOR]).
+"""memory_monitor — a DETERMINISTIC sensor on the automemory store.
 
 David, from experience with Intelligences instantiated across 40+ sessions: automemory fills up
 and becomes a maintenance problem. This is the PERCEIVE half of the perceive/act split the decision
@@ -15,7 +15,7 @@ read is `MEMORY.md`, and only to count index-entry lines.
 Sibling pattern: this daemon mirrors `deliverable_watcher.py` / `meta_publisher.py` (poll loop,
 `--once`, `--selftest`) and PUBLISHES through `ComposeIOBus` via the shared `composeio.source_bus`
 seam ([SPEC:CXC-SOURCES-ON-BUS]) — it names a NAMESPACE and a SCOPE, never a transport. Same wire
-shape (`{ns,type,src,ts,scope,seq,val}`, [DEC-CONSOLE-MQTT-STARTUP-RACE] queue-before-connect
+shape (`{ns,type,src,ts,scope,seq,val}`, queue-before-connect
 semantics, which now live inside the MQTT transport where they belong). It previously built an
 `MQTTTransport` itself: no paho, but still a substrate name, and just as dark on a CAN-only device.
 

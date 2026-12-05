@@ -4,7 +4,7 @@
 # ⚠ AS OF 2026-07-22 THE CONSOLE RUNS THESE IN-PROCESS. A single console launch
 #   (`python -m composeio.render.engine.runtime <scene> --transports`) now brings the whole data
 #   layer up on DAEMON THREADS the console owns, pinned to ITS session — see
-#   `compose_projects/intelligence/console/data_sources.py` ([DEC-INPROCESS-SOURCES]). That fixes the two bugs this
+#   `compose_projects/intelligence/console/data_sources.py`. That fixes the two bugs this
 #   script caused: `ls -t | head -1` grabbing a CONCURRENT session's transcript, and
 #   `project_validator` being forgotten (empty Projects tab). Pin the console's session with
 #   `COMPOSEIO_SESSION_JSONL=<session.jsonl>` (or `JSONL=...`); disable in-process with
@@ -66,9 +66,9 @@ LOG_DIR="${LOG_DIR:-/tmp/composeio-daemons}"
 mkdir -p "$LOG_DIR"
 
 # ── ONE SESSION OWNER: refuse to co-run beside an in-process console ([CXC-IC-SELF-IDENTITY]) ──
-# As of [DEC-INPROCESS-SOURCES] a `runtime … --transports` console OWNS the whole data layer on
+# A `runtime … --transports` console OWNS the whole data layer on
 # daemon threads it runs IN-PROCESS, pinned to ITS session. Launching THIS standalone set beside it
-# is the twin-fork of [DEC-DOUBLING-IS-TRANSCRIPT-FORK]: the per-<id> singleton flock stops the
+# is the twin of the transcript fork that doubled the thread: the per-<id> singleton flock stops the
 # doubling, but whichever publisher wins the lock FIRST serves the bus — and if this standalone set
 # wins with an ls -t transcript guess it pins a CONCURRENT instance's .jsonl and leaks its
 # context/thread into the console. So REFUSE + complain LOUDLY (David's remembered plan) rather than
@@ -170,7 +170,7 @@ launch deliverable_opener  compose_projects/intelligence/publisher/deliverable_o
 #    which the transcript-tailing monitor is blind to) -> deliverable/modified alert.
 launch deliverable_watcher compose_projects/intelligence/publisher/deliverable_watcher.py \
        --ledger "$LEDGER" --repo-root "$REPO_ROOT" --mqtt "$MQTT" --interval 3
-# 8. memory_monitor        — [DEC-MEMORY-BLOAT-MONITOR] deterministic, READ-ONLY stat of the
+# 8. memory_monitor        — deterministic, READ-ONLY stat of the
 #    automemory dir -> self/memory (bytes/files/entries/pct/status) for the Intelligence card's
 #    memory gauge. Defaults to $MEMORY_MONITOR_DIR or the built-in automemory path; ADDED
 #    additively — does not touch daemons 1-7 above.
@@ -184,7 +184,7 @@ launch away_watch_publisher compose_projects/intelligence/tools/away_watch_publi
 # 10. project_validator  — validates the projects.lts registry + publishes self/projects
 #     (the Projects tab's data source). Also compose_projects/intelligence/tools/, poll loop like the others.
 launch project_validator   compose_projects/intelligence/tools/project_validator.py --mqtt "$MQTT" --interval 60
-# 11. doc_viewer_launcher — [DEC-DOCVIEWER-WINDOW] consumes _app/doc/open {path} and spawns
+# 11. doc_viewer_launcher — consumes _app/doc/open {path} and spawns
 #     a STANDALONE read-only doc-viewer window per doc (docviewer.compose.yaml), replacing the
 #     old in-console doc-browser overlay. Repo-scoped path guard + same-path dedupe. Pure
 #     consumer (no periodic publish); ADDED additively — does not touch daemons 1-10 above.

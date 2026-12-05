@@ -63,7 +63,7 @@ OUT_SVG = os.path.join(_REPO_ROOT, "compose_projects", "bsg", "widgets", "cic",
 # in verbatim — no separate extraction).  ``radio-button-group-bounding-box`` is a
 # tiny placement rect (never drawn) whose viewBox geometry positions the
 # ``colonial_radio_buttons`` widget in the row1 button bar.  David's SVG is the
-# source of truth ([DEC-COLONIAL-OS-SVG-IS-SOURCE-OF-TRUTH]) — we render his
+# source of truth — we render his
 # EXACT shapes at their SVG placement, never an approximation.
 CHROME_LABELS = [
     "screen-area",                 # BACK layer: the black screen frame-of-reference

@@ -78,7 +78,7 @@ ANSWERED_NS = "_app/dsd/answered"
 # attributes), NOT the `{val: ...}` bus envelope the composeio scheme wraps.
 NOTICE_INBOUND_ID_DEFAULT = "architect"
 NOTICE_FROM = "dsd-viewer"
-# [DEC-LAUNCH-PLACEMENT] the console publishes its screen bbox here.
+# the console publishes its screen bbox here.
 # [CXC-FC-S4-BBOX] DERIVED, not a literal. This was `"_app/console/bbox"` here AND in four
 # sibling launchers — five spellings of one topic. The producer now derives its topic from
 # the running app's id, so a consumer that kept the literal would subscribe a topic nobody

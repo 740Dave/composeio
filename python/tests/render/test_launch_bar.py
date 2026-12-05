@@ -341,7 +341,7 @@ def test_launcher_register_guard_covers_roster(app_launcher):
 
 
 # --------------------------------------------------------------------------- #
-# THE FORK-DIVERGENCE GUARD (DEFECT-FORK-DIVERGENCE-RECURRING-CLASS-A-62CF12).
+# THE FORK-DIVERGENCE GUARD.
 # The Graph Viewer rename repointed decisions_viewer_launcher but MISSED
 # app_launcher — the launcher the ribbon actually goes through — so the tile kept
 # spawning the OLD scene and the fix "landed" while changing nothing on the glass.
@@ -497,7 +497,7 @@ def test_launcher_path_guard_refuses_escape(app_launcher):
 # ---------------------------------------------------------------------------
 # LB-C12 — the ribbon SCENE is BUS-BOUND ([CXC-LB-RIBBON-BUS-BOUND]).
 #
-# REGRESSION GUARD for DEFECT-LAUNCH-BAR-BUTTONS-DON-T-* (David 2026-08-05): the
+# REGRESSION GUARD for buttons that did nothing (David 2026-08-05): the
 # ribbon shipped launched with `--transports` but WITHOUT a `transports:` block
 # in its own scene, so RenderApp._build_bus connected NO global MQTT leg — every
 # tile publish auto-resolved to global scope and was then DROPPED at

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bake the colonial_console EXT-mode screen art bundled with the render engine
-([SPEC:CXC-CIC] [DEC-COLONIAL-OS-SVG-IS-SOURCE-OF-TRUTH]).
+([SPEC:CXC-CIC]).
 
 The ``EXT`` radio mode shows a FULL external CAMERA / planet view in the console
 screen-area — David's mockup
@@ -79,7 +79,7 @@ OUT_SVG = os.path.join(_REPO_ROOT, "compose_projects", "bsg", "widgets", "cic",
 # EXT-shows-base-stars defect.  ``standard_ux_shape_element`` is extracted too
 # (never DRAWN by the EXT widget) so the bundle's DESIGN BOX derives IDENTICALLY to
 # the bundled chrome — that is what makes the EXT content register pixel-exact with
-# the amber frame + screen hole ([DEC-COLONIAL-OS-SVG-IS-SOURCE-OF-TRUTH]).
+# the amber frame + screen hole.
 EXT_LABELS = [
     "standard_ux_shape_element",   # design-box anchor (not drawn; keeps register)
     "ext-view",                    # THE external-view content (its own image)

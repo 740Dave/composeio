@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LAYER 3 of [SPEC:AUTH-PATH] — the pre-commit `.lts` property reconciliation gate.
+"""LAYER 3 of the authoring path — the pre-commit `.lts` property reconciliation gate.
 
 WHAT IT ENFORCES
 ----------------
@@ -7,8 +7,8 @@ For every staged `.lts`, every PROPERTY-SHAPED LINE THE AUTHOR WROTE must appear
 the parser's `properties`. A line that looks like `- key: value` but whose key region
 violates `^[a-z][a-z0-9_-]*$` parses as PROSE: the field vanishes from the node, and
 `lts_lint` reports the corpus CLEAN, because prose is not an error. `lost: 0` at 100%
-coverage is likewise not a gate — a dropped key produced exactly that reading
-([AUTH-PATH-RECURRENCE]). So this gate reconciles the TEXT against the PARSER'S OWN
+coverage is likewise not a gate — a dropped key produced exactly that reading.
+So this gate reconciles the TEXT against the PARSER'S OWN
 LINE-CONSUMPTION RECORD (`LineCoverage.consumed`), which is the only signal that
 distinguishes "became a property" from "was read as prose".
 
@@ -20,7 +20,7 @@ author caught zero of eight. A diagnostic depends on being read; this does not.
 
 WHY REJECT AND NOT WARN
 -----------------------
-[AUTH-PATH-LAYER-3-PRECOMMIT] `suggested-strictness`. A warning at commit time is read
+A warning at commit time is read
 by the same author who wrote the losing line — which is the failure mode being fixed.
 Exit 1 blocks the commit.
 
@@ -42,7 +42,7 @@ over the lines THIS COMMIT ADDS. Measured reason (2026-08-12, `--census corpora 
 one-word typo fix to `docs/intelligence-console/dsd-viewer-widget.lts` with 46
 unrelated findings, and a gate that turns every edit into an unrelated 46-line
 remediation is the "fires constantly -> gets disabled" failure
-[AUTH-PATH-COVERAGE-MATRIX] `sequencing` names explicitly. Pre-existing findings in a
+to avoid. Pre-existing findings in a
 touched file are still REPORTED, as a counted advisory, so the debt stays visible
 without being load-bearing. Whole-file strictness is available on demand:
 `--all-lines`, and `--census` for the standing survey.
@@ -65,10 +65,10 @@ EXIT CODES — three outcomes, never two (the same discipline as pre-commit-test
   2 = the gate could not DETERMINE the answer (parser missing, unreadable blob, git
       error) -> BLOCK, loudly. NEVER a pass. A gate that no-ops when its dependency is
       absent reads green while protecting nothing; this repo has already been bitten by
-      exactly that ([DEFECT-THE-PRE-COMMIT-TEST-GATE-6E7171], green by construction for
+      exactly that (green by construction for
       13 days).
 
-BYPASS (deliberate, and it leaves a trace — [AUTH-PATH-NOT-A-CAGE])
+BYPASS (deliberate, and it leaves a trace)
   SKIP_LTS_PROPERTY_GATE=1 git commit ...   # this gate only
   git commit --no-verify                    # every hook
 Not made impossible on purpose: "a gate nobody can pass gets patched out under
@@ -344,7 +344,7 @@ def check_text(text: str, path: str, parse_text,
 # --------------------------------------------------------------------------------------
 # git EXPORTS GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE into every hook it runs, and those
 # BEAT `git -C <dir>` — `-C` changes the working directory, it does NOT repoint repository
-# discovery ([INSIGHT-WORKTREE-IS-NOT-THE-ENVIRONMENT] instance 6). Stripped in RANGE mode,
+# discovery. Stripped in RANGE mode,
 # where inheriting them would silently classify whatever repo invoked us. NOT stripped in
 # `--cached`, where GIT_INDEX_FILE legitimately points at a temporary index during a partial
 # or amended commit — and reading the wrong index there would gate the wrong bytes.
@@ -383,7 +383,7 @@ def _blob(repo: str, path: str, rev_range: Optional[str]) -> str:
 
     They differ constantly (`git add -p`, an edit after `git add`), and gating the
     working tree while committing the index is the same wrong-bytes class as
-    [DEFECT-THE-PRE-COMMIT-TEST-GATE-6E7171]. In range mode the head revision's blob is
+    a gate that tests another checkout. In range mode the head revision's blob is
     the equivalent authority.
     """
     rev = f":{path}" if not rev_range else f"{rev_range.split('..')[-1] or 'HEAD'}:{path}"

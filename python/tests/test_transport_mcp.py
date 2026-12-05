@@ -470,7 +470,7 @@ def test_v7_query_subscribes_result_before_publishing(monkeypatch):
 
 # ========================================================================== #
 # COMMAND direction — a MUTATING QUERY ROUND-TRIP whose single correlated reply
-# carries its authoritative outcome ([DEC-MCP-COMMAND-DIRECTION-2026-08-25]).
+# carries its authoritative outcome.
 # Mechanically identical to read(query); the DIFFERENCE is that the responder's
 # handler MUTATES. The connector still only FORWARDS + DECODES (G1).
 # ========================================================================== #

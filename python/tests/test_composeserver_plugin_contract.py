@@ -1,8 +1,7 @@
 """Locks the FROZEN ComposePlugin contract + the kernel standup/multi-tenancy/
 multi-attach/oracle seams that Phase 1 imports.
 
-[SPEC:CXC-COMPOSESERVER] [SPEC:CXC-COMPOSEBUS-KERNEL] /
-[DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23].
+[SPEC:CXC-COMPOSESERVER] [SPEC:CXC-COMPOSEBUS-KERNEL].
 """
 from __future__ import annotations
 
@@ -181,7 +180,6 @@ def test_liveness_oracle_hook_overrides_builtin_then_restores():
 
 
 # --- the ANNOUNCE-BIND SPINE: the LOADER publishes the derived announce ----- #
-# [DEC-PHASE0-COMPOSESERVER-PUBLISHES-DERIVED-ANNOUNCE]
 from composeio.namespace import Scope  # noqa: E402
 
 

@@ -79,7 +79,7 @@ C1-C9 are rev 1's, unchanged in substance, restated by one line each with their 
 1. **Clause inventory**: every normative statement in SPEC.md (22 MUST / 5 SHOULD / 9 MAY keyword instances + un-keyworded normative regexes/tables) gets a clause id; each clause ≥1 case; the review's V-table rows V1-V11 seed the first eleven clause-case groups. Rev 1's 28 grammar cases (G1-G28) carry over with clause ids attached; strict/legacy mode variants double the vocabulary cases (same input, two expected severities).
 2. **New case groups for rev 2**: A1 (version-marker semantics: absence/presence/unknown-version), A2 (declared / x-marked / undeclared / edit-distance-suggestion / core-table closure), A3 (verb strict/legacy / prose-target diagnostic), C12 (migrator idempotence + mechanical-classes-only).
 3. **Adequacy by mutation**: deleting any production, diagnostic emission, or severity rule fails ≥1 case; run in CI against the engine.
-4. **The selfcheck** keeps the running-process role, consumes the derived control corpus; SL-1..32 retained as a provenance-labeled regression annex.
+4. **The selfcheck** keeps the running-process role, consumes the derived control corpus; its 32 cases retained as a provenance-labeled regression annex.
 5. **Measured gap this closes**: 0 of the keyword-normative clauses currently have a clause-labeled test; V5 violated an explicit ⛔AMENDED block undetected through two audits because no executable artifact connects SPEC to code.
 
 ---

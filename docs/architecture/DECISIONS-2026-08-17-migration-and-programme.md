@@ -158,7 +158,8 @@ both `can0.service` and the kiosk's `wayfire.ini` autostart are boot-path constr
 
 ### D8 · Correct the stale SJW record
 
-`[DEC-WIDEN-THE-PI-SJW]` records `sjw 1` as *"unrecoverable without re-measuring."* The host was
+The decision to widen the Pi's SJW records `sjw 1` as *"unrecoverable without
+re-measuring."* The host was
 re-measured and shows **`sjw 2`**. Target `sjw 4` is unaffected.
 
 **My recommendation** — amend the node. A wrong recorded value is worse than a missing one.

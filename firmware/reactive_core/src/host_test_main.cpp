@@ -605,7 +605,7 @@ static void fingerprint_parity_tests() {
     }
 
     /* ---- TEMPLATE REFERENCE RESOLUTION SEAM -------------------------
-     * [DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18] firmware-fetch
+     * The firmware-fetch
      * slice: a push entry's `template` may arrive as a `fingerprint://
      * <opaque-id>` STRING reference (RosterPublisher always converts once
      * validation passes — DP-CIO-6, no transport carve-out; JSON cannot
@@ -1013,7 +1013,6 @@ static void fingerprint_parity_tests() {
 
     /* ================================================================
      * CHANGE-1 — HAL live-rebind + fail-loud
-     * (DEFECT-ARMED-ROSTER-LOADED-R503-DEVICE-78C389)
      * ================================================================ */
 
     /* test_change1a_fail_loud_never_impersonates_armed_or_loaded
@@ -2122,7 +2121,7 @@ int main() {
     /* ---------------------------------------------------------------
      * ASSET-CHANGE-NOTIFY CONSUMER — the config-fetch live-update
      * self-select ([CXC-ASSET-CHANGE-NOTIFY] [CXC-ACN-SHAPE],
-     * asset_reload.{h,cpp}).  DEFECT-CONFIG-FETCH-FIRMWARE-DOES-NOT-405602.
+     * asset_reload.{h,cpp}).
      * Pure hash-string decisions: the {old,new} event carries NO asset
      * path, so the ONLY scoping is old==held.
      * --------------------------------------------------------------- */

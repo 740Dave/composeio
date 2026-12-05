@@ -336,7 +336,7 @@ void bus_binding_boot_init(const char* device_id, uint32_t confirm_window_s) {
         snprintf(s_device_id, sizeof(s_device_id), "%s", device_id);
     ensure_nvs();
 
-    /* Two-stage escape hatch ([DEC-REPOINT-ESCAPE-HATCH-IS-TWO-STAGE]). */
+    /* Two-stage escape hatch. */
     uint32_t hold = measure_hatch_hold();
     HatchAction act = binding_hatch_action(hold, CXC_ESCAPE_HATCH_SHORT_MS,
                                            CXC_ESCAPE_HATCH_LONG_MS);

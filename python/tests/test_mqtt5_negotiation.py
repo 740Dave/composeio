@@ -2,7 +2,7 @@
 
 David: "Seems like we should upgrade to MQTT5."
 
-The groundwork landed with retain ([DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT]):
+The groundwork landed with retain:
 `MQTTTransport` now builds `mqtt.Client(protocol=mqtt.MQTTv5)` because the age
 contract is UNAVAILABLE at 3.1.1 — PUBLISH properties do not exist there, so
 `MessageExpiryInterval` is silently ignored and a retained message carries no age.

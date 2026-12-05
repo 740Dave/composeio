@@ -2,8 +2,8 @@
 
 Re-derives, on the TRUE send -> transport -> dispatch path (two `ComposeIOBus`
 peers sharing ONE `LocalTransport` object as their global connector), the two
-liveness rulings ratified 2026-08-24 (DECISIONS-phase1-plan.md D1/D2;
-[DEC-PHASE1-DSD-CALLS-SETTLED]). NOT a spy that patches an internal method: every
+liveness rulings ratified 2026-08-24 (DECISIONS-phase1-plan.md D1/D2). NOT a spy that
+patches an internal method: every
 heartbeat below crosses a real connector and lands in a DIFFERENT bus's real
 `_dispatch_incoming` / `_dispatch_freshness`, exactly as an MQTT beat would.
 

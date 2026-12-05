@@ -58,7 +58,7 @@ os.environ["COMPOSEIO_OVERLAY_ENV"] = "none"
 # the developer's desktop while `scripts/pre-commit-tests.sh` stayed headless.
 # Shared with tests/conftest.py by REFERENCE — see tests/_glass_policy.py for the
 # measured incident, and note that glass tests are NOT suppressed, they are
-# announced ([PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-GREEN] — human eyes are
+# announced (human eyes are
 # load-bearing, so the answer is consent, not silence).
 #
 # ⛔ LOADED BY EXPLICIT PATH, NEVER VIA sys.path. The first version of this did

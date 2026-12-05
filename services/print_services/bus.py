@@ -162,8 +162,8 @@ class BusClient:
         """Declare `namespace` GLOBAL with the json engine, exactly once.
 
         GLOBAL (explicit, never AUTO) so the message leaves the process onto MQTT
-        and never hits `_resolve_scope`'s local-if-self-subscribed heuristic
-        ([DEC-COMPOSER-SEND-GLOBAL-SCOPE]). json because these payloads are
+        and never hits `_resolve_scope`'s local-if-self-subscribed heuristic.
+        json because these payloads are
         free-form dicts/None — a strict engine would reject them, and an empty /
         None value under `binary` is the engine-mismatch SIGABRT hazard.
         """

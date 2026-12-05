@@ -538,7 +538,7 @@ and the expensive thing is not the change, it is a *second* change later.
    the lowest-priority thing on the bus.
 2. **`scope` preservation** — silently lost on every CAN round trip today. The ratified
    relay semantics *require* scope; a relay that cannot see it cannot implement them.
-3. **Value type tag** — `DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9`. int32 and float32
+3. **Value type tag.** int32 and float32
    both encode to 4 bytes with **no discriminator**, so every decoder guesses. The canon
    guesses float (`1000` → `1.4e-42`, `-5` → `nan`); the bridge guesses int (`42.0` →
    `1109917696`). Negative integers are wrong in **both**. Costs **one bit**; the UART
@@ -1062,7 +1062,7 @@ a transceiver that works.
 
 | defect | why not fixed |
 |---|---|
-| ~~`DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9`~~ | **FIXED 2026-08-13 in F.** In-band `[0xFE]`/`[0xFF]` value tags + the bridge's second decoder deleted. All 20 cases in `python/tests/test_value_codec_type_ambiguity.py` pass; the 10 strict-xfails were deliberately un-marked. **Not yet on any board.** |
+| ~~a value decoded from the binary wire lost its type~~ | **FIXED 2026-08-13 in F.** In-band `[0xFE]`/`[0xFF]` value tags + the bridge's second decoder deleted. All 20 cases in `python/tests/test_value_codec_type_ambiguity.py` pass; the 10 strict-xfails were deliberately un-marked. **Not yet on any board.** |
 | ~~`can_mqtt_bridge.message_from_can` missing the float32 branch~~ | **FIXED** by deletion — it imports `decode_value` now. Two decoders cannot disagree if there is one. |
 | `bus_can.cpp` never calls `twai_initiate_recovery()`; `connected()` returns `s_started` | **A bus-off ESP32 reports CONNECTED forever.** Instrument built on the C3; recovery not implemented — see H2 |
 | `restart-ms 100` masks persistent faults as intermittent flakiness | See H1 — a policy decision, not a bug, but it contradicts the codebase's own stated ethic |

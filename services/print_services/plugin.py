@@ -8,8 +8,7 @@ as bus peers. This module re-dresses that SAME service as a
 DISCOVERED + LOADED by the config-manifest loader
 (`composeserver_loader.py`), run against ComposeServer's per-tenant bus (the
 repoint — no private broker connection), and expose an MCP surface
-([SPEC:CXC-MCP] [CXC-MCP-TOOL-DECLARATION]) named FOR AN INTELLIGENCE
-([DEC-MCP-SURFACES-NAMED-FOR-INTELLIGENCE-2026-08-25]).
+([SPEC:CXC-MCP] [CXC-MCP-TOOL-DECLARATION]) named FOR AN INTELLIGENCE.
 
 ⛔ ADDITIVE, NOT A REWRITE. This file EDITS NOTHING in the print_services core.
 It REUSES the shipped pieces BY REFERENCE:

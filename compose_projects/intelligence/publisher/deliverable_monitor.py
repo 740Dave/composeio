@@ -2,8 +2,8 @@
 """deliverable_monitor — the LIVE complement to the batch deliverable_sweep.
 
 Where the sweep is the boundary reconciler (session-start/end; catches
-out-of-band changes + removals), THIS is the realtime cadence ([DEC-DELIVERABLE-
-LIVE-MONITOR]): it tails the Intelligence's transcript `.jsonl` for a qualifying
+out-of-band changes + removals), THIS is the realtime cadence:
+it tails the Intelligence's transcript `.jsonl` for a qualifying
 document write, updates the ONE affected ledger node via the shared sweep, and
 emits a `deliverable/new` (or `deliverable/modified`) semantic alert on the bus —
 which the console's live-alert banner surfaces with an Open button.

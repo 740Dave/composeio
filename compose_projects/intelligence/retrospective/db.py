@@ -138,7 +138,7 @@ project decision-LTS via the MCP write surface (§5, not built here).
                                    `compose_projects/intelligence/retrospective/watch_sessions.py` — this store never
                                    parses `.lts` and never infers a mapping.
 
-`defect_investigations` — the DEFECT-INVESTIGATION history ([DEC-DEFECT-TRACKING-STORE], [SPEC:CXC-DEFECT-STORE]):
+`defect_investigations` — the DEFECT-INVESTIGATION history ([SPEC:CXC-DEFECT-STORE]):
   the SQLite-PRIMARY aggregate signal, one row per defect-investigator run, complementing the LTS `[DEFECT-*]`
   recurrence GRAPH (the spec defines that convention). Columns mirror the agent's final-text deliverable:
   id (PK autoincrement), ts, symptom (short), area (area/file), root_cause_class (normalized to
@@ -204,7 +204,7 @@ _DEFECT_INVESTIGATIONS_ADDED_COLUMNS = (
     ("defect_id", "TEXT"),
 )
 
-# defect-investigation root-cause taxonomy ([DEC-DEFECT-TRACKING-STORE]) — the
+# defect-investigation root-cause taxonomy — the
 # by-root-cause rollup over these IS the process-improvement signal. An unknown /
 # absent class normalizes to "other" (conservative — never silently dropped);
 # the defect-investigator agent's "implementation-oversight" collapses to
@@ -824,7 +824,7 @@ def mark_resumed(label: str, ts: float,
 
 
 # ---------------------------------------------------------------------------
-# defect-investigation store ([DEC-DEFECT-TRACKING-STORE], [SPEC:CXC-DEFECT-STORE])
+# defect-investigation store ([SPEC:CXC-DEFECT-STORE])
 # — the SQLite-PRIMARY aggregate signal: one row per defect-investigator run, and
 # `defects_by_root_cause()` is the histogram that IS the process-improvement signal
 # (the recurrence GRAPH is the LTS-COMPLEMENT [DEFECT-*] nodes; see the spec).

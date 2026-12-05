@@ -294,7 +294,7 @@ def extract_semantic_palettes(source: SvgSource,
     palettes now live in a dedicated file, ``colonial_base_ux_semantic_colors.svg``,
     with the themes directly under a layer — we FALL BACK to scanning the whole
     document for theme-shaped groups, so the source-of-truth move needs no caller
-    change ([DEC-COLONIAL-OS-SVG-IS-SOURCE-OF-TRUTH]).
+    change.
 
     Returns ``{theme: {"base": "#RRGGBB", "highlight": "#RRGGBB"}}`` for every
     theme that supplies BOTH swatches with a valid fill; a theme missing a swatch

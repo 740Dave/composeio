@@ -1,6 +1,6 @@
 /*
  * bus_binding.h — WHERE is this board's ComposeBus?  The ESP-IDF sibling of
- * config_source.h.  [SPEC:CXC-REPOINT] [DEC-BUS-BINDING-IS-STATE-NOT-A-COMMAND]
+ * config_source.h.  [SPEC:CXC-REPOINT]
  *
  * config_source selects HOW config is fetched (bus/http/cached); bus_binding
  * selects WHERE FROM — the MQTT broker and bus_storage URLs, which move
@@ -59,7 +59,7 @@ bool        bus_binding_active_is_trial(void);
 /* Called EARLY in main(), BEFORE wifi_init() ([CXC-REPOINT-COMMIT-CONFIRMED]
  * ordering-is-load-bearing: the revert timer must be armed before the network
  * so a DHCP/TLS hang still reverts).  Reads the escape-hatch GPIO (two-stage
- * clear per [DEC-REPOINT-ESCAPE-HATCH-IS-TWO-STAGE]), resolves the active tier,
+ * clear), resolves the active tier,
  * and if it is a TRIAL arms the one-shot revert timer for `confirm_window_s`.
  * device_id keys the per-device tier and the confirm-echo namespace. */
 void bus_binding_boot_init(const char* device_id, uint32_t confirm_window_s);

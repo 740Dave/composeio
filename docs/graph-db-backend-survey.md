@@ -1,6 +1,6 @@
 ---
 title: "Graph-DB Backend Survey for MAGMA"
-scope: "[DEC-MAGMA-AGGREGATION-AND-SCALING] part 4 — a comparative analysis of open-source graph databases that could back MAGMA IF the in-memory FactLattice engine hits its ceiling. Weighted against MAGMA's actual requirements; concludes with a ranked recommendation and a switch trigger tied to the perf-test ceiling."
+scope: "A comparative analysis of open-source graph databases that could back MAGMA IF the in-memory FactLattice engine hits its ceiling. Weighted against MAGMA's actual requirements; concludes with a ranked recommendation and a switch trigger tied to the perf-test ceiling."
 audience: "The architect deciding whether/when to move MAGMA off its in-memory engine."
 status: "Research — no migration proposed yet. Decision-support for a ceiling we have not hit."
 written: "2026-07-23"
@@ -145,7 +145,7 @@ property-graph standard): define a property graph over base tables, then do
   store. DuckDB answers **both** the graph traversal (via DuckPGQ) *and* the count/rollup questions
   (native SQL) in **one embedded engine**. That collapses the "MAGMA for traversal + SQLite for
   counting" two-store split the primer describes into a single dependency. For
-  `[DEC-MAGMA-AGGREGATION-AND-SCALING]` specifically — a decision that is *about* aggregation AND
+  the aggregation and scaling decision specifically — a decision that is *about* aggregation AND
   scaling — this is the option that addresses both halves at once.
 - **Embedded vs server:** embedded. ✓
 - **Python story:** excellent — DuckDB's Python API is one of the best in the category. ✓
@@ -329,7 +329,8 @@ time:
   ceiling (purpose-built graph joins), with a Cypher query model that translates our BFS almost
   line-for-line.
 - **If the scaling decision lands together with the §8 aggregation decision** (and given the ticket
-  is `[DEC-MAGMA-AGGREGATION-AND-SCALING]`, it likely does) → adopt **DuckDB + DuckPGQ** instead, and
+  is the graph aggregation and scaling decision, it likely does) → adopt **DuckDB +
+  DuckPGQ** instead, and
   get graph traversal *and* native count/sum/group-by in one embedded engine, retiring the separate
   SQLite-for-rollups store the primer describes. Accept DuckPGQ's research-stage maturity as the cost
   of that consolidation, with recursive-CTE-in-DuckDB as the in-engine fallback if PGQ isn't ready.

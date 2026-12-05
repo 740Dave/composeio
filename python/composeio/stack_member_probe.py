@@ -12,7 +12,7 @@ Exit status follows pgrep's contract, so the bringup's `surface_absent` keeps it
        missing or inaccessible, a lock file that exists but cannot be opened, and a scene that
        declares no host lock. See classify(): an unreadable lock must never read as absent.
 
-WHY A LOCK AND NOT THE PROCESS TABLE (DEFECT-CONSOLE-STACK-CONSOLE-RIBBON-APP-A37C0E, 2026-11-26).
+WHY A LOCK AND NOT THE PROCESS TABLE (2026-11-26).
 The bringup used to infer membership from command-line TEXT (`pgrep -f <token>`). Text
 cannot tell a member from a shell that merely MENTIONS one: a caller's `zsh -c "… pgrep -f
 intelligence.tools.app_launcher"` counted as a live app_launcher, so it was never launched.

@@ -1,5 +1,5 @@
 """
-[DEC-STATION-ID-IS-A-RUNTIME-BINDING-ATTRIBUTE] compliance tests.
+Compliance tests for the station id as a runtime binding attribute.
 
 A console's duty-station id is a run-time-populated binding attribute
 (document `variables:` + a LAUNCH-source override), not a scene constant.

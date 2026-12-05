@@ -22,7 +22,7 @@ REPO_ROOT = os.path.abspath(os.path.join(PY_ROOT, os.pardir))
 if PY_ROOT not in sys.path:
     sys.path.insert(0, PY_ROOT)
 
-# [DEC-CONSOLE-CHAT-ID-PARAM] the chat topics DERIVE from the scene's one
+# the chat topics DERIVE from the scene's one
 # chat_id line — see console_scene_ids for why hardcoding them is wrong.
 from tests.render.console_scene_ids import chat_ns
 from composeio.render.skia_backend import SkiaCanvas
@@ -574,7 +574,7 @@ def test_console_scene_frozen_subscriptions_intact():
     from composeio.render.engine.parser import parse_compose_yaml
     comp = parse_compose_yaml(SCENE)
     subbed = [ns for ns, _ in comp.subscriptions]
-    # [DEC-CONSOLE-CHAT-ID-PARAM] the chat leg derives from the scene's ONE
+    # the chat leg derives from the scene's ONE
     # chat_id line; the host-pinned telemetry legs stay literal (they do NOT follow it).
     for frozen in ("thread/architect/narration", chat_ns("out"),
                    chat_ns("in"), "self/architect/context_pct",
@@ -585,7 +585,7 @@ def test_console_scene_frozen_subscriptions_intact():
     # the fidelity pass's ADDED bindings (self/cost removed for KISS)
     # [CXC-IH-5A] id-scoped to self/architect/* + thread/architect/*
     # thread/architect/diagram dropped with the retired Canvas tab
-    # ([DEC-CANVAS-TAB-RETIRED], 2026-07-24) — its only consumer is gone.
+    # (2026-07-24) — its only consumer is gone.
     for added in ("self/architect/registered", "self/architect/avatar/expression",
                   "self/architect/rate_limit"):
         assert added in subbed, added

@@ -150,7 +150,7 @@ def test_no_retired_toplevel_deliverable_ledger_literal_in_runtime_code():
     ledger.lts` path — the location is resolved through
     `composeio.bootstrap_paths.DELIVERABLE_LEDGER(_REL)`.
 
-    This is the regression guard for DEFECT-DELIVERABLE-LEDGER-RETIRED-PATH: the
+    This is the regression guard for a retired ledger path: the
     sweep, its live monitor, its filesystem watcher, its bus publisher, and the
     console data layer must all name the ledger via the single source of truth.
     A surviving literal points a `--write` at the empty retired path, which both

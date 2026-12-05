@@ -1,6 +1,6 @@
 """composeio.defect_ops — the deterministic CORE (report / attempt / resolve /
 query) over a defect-graph `.lts`, the SISTER of `decision_ops` and a NEW CONSUMER
-of the ONE FactLattice engine ([DEC-ONE-FACTLATTICE-PARSER]) — never a second
+of the ONE FactLattice engine — never a second
 engine.
 
 WHY ([SPEC:CIO-DEFECT-REGISTRY]): a fix-resistant defect loses its history

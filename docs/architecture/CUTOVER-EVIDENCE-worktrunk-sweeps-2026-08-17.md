@@ -27,7 +27,7 @@
 - **Commit SHAs stop being minted as provenance** (existing ones are not invalidated).
 - **Subagent findings must be persisted to a file** to count.
 - **Push on first commit** to private repos; public repos need David's word
-  (`[DEC-PUSH-IS-FREE-EXCEPT-TO-A-PUBLIC-REPO]`, 2026-08-17).
+  (2026-08-17).
 
 ---
 
@@ -78,7 +78,7 @@ success-only instrument, exactly as `commit:` is.
 | same | 287 | "hygiene (no commit, no push, no `.claude/`)" | 1 | **CONTRADICTS** | Backwards for dispatched builds. |
 | same | 242 | dispatch table: "land a branch, cherry-pick … → `git-expert`" | 1 | **CONTRADICTS** | Read at wake. Add a `worktrunk-expert` row. |
 | `.claude/agents/composeux-architect.md` | 214 | "→ git-expert — the base-ancestry + cherry-pick branch-landing dance" | 1,3 | **CONTRADICTS** | Pipeline terminal step. |
-| same | 275–278 | "a PUSH to origin stays an explicit-go … push on his word" | 1,3 | **CONTRADICTS — stale TODAY** | Already contradicted by `[DEC-PUSH-IS-DELEGATED-TO-THE-SUPERVISING-ARCHITECT]` (2026-08-15) and now by `[DEC-PUSH-IS-FREE-EXCEPT-TO-A-PUBLIC-REPO]`. |
+| same | 275–278 | "a PUSH to origin stays an explicit-go … push on his word" | 1,3 | **CONTRADICTS — stale TODAY** | Already contradicted by the rule that a push is delegated to the supervising architect (2026-08-15) and now by the rule that a push is free except to a public repository. |
 | same | 280–281 | "With a test suite + a not-yet-pushed branch, do the whole change in one pass" | 1 | **NEEDS-REWORD** | Safety now rests on branch isolation + the merge gate. |
 | `.claude/agents/composeplatform-qa.md` | 146–149, 152–182 | "Emit the verdict — Deliver a structured report … the headline the architect acts on" | 1,6 | **CONTRADICTS** | ⭐ **The single highest-leverage edit in the entire sweep.** QA already holds `Write` (line 11). Its verdict must be a **file committed on the branch** so `[[pre-merge]]` can read it. Nothing anywhere currently instructs this. |
 | same | 234–235 | "pipeline-position: … before architect-accept and git-expert landing" / "next-step: [AGENT-GIT-EXPERT]" | 3 | **STALE** | Machine-readable roster edge asserting the old terminal role. |
@@ -104,7 +104,7 @@ success-only instrument, exactly as `commit:` is.
 | `composeio-hardware-architect.md` | 304–306 | `[PLACEMENT UNRATIFIED]` "in both the commit subject and the spec body" | **NEEDS-REWORD** — branch commit subjects are squashed away |
 | `composeio-hardware-architect.md` | 310–315 | "`pre-commit` routes `corpora/*.lts` into the test suite" | **NEEDS-REWORD** — goes inert on the move (see Sweep 4) |
 | `composeux-architect.md` | 185 | points at `docs/agent-roster-drafts/BUILD-PROCESS.md` | **pointer to a doc that must also be swept** |
-| `composeux-architect.md` | 228–229, 349 | cites `[INSIGHT-REF-ONLY-FF-STRANDS-THE-CHECKOUT]`; "committed vs uncommitted" | **STALE / NEEDS-REWORD** — the axis becomes landed vs unlanded |
+| `composeux-architect.md` | 228–229, 349 | cites the insight that a ref-only fast-forward strands the checkout; "committed vs uncommitted" | **STALE / NEEDS-REWORD** — the axis becomes landed vs unlanded |
 
 ## Tier 3 — other-project surfaces, and the carve-outs
 
@@ -164,7 +164,7 @@ There is **no** `composeio/CLAUDE.md`; the two that exist are clean.
 | file | line | issue | verdict |
 |---|---|---|---|
 | `session_handover/BOOTSTRAP-CORPUS-QUERIES.md` | 122–131 | "git-expert was PROMOTED to Tier 1 … **It makes the one boundary decision that determines whether any other decision survives** — what reaches `main`" | **NEEDS-REWORD — the ruling survives, the mechanism does not.** "It is its call" becomes false; the hooks make the call |
-| same | 218 | roster row citing `[INSIGHT-REF-ONLY-FF-STRANDS-THE-CHECKOUT]` | **STALE** — drop that cite; `[STRATEGY-LAND-IT-OR-IT-DOES-NOT-EXIST]` survives |
+| same | 218 | roster row citing the insight that a ref-only fast-forward strands the checkout | **STALE** — drop that cite; `[STRATEGY-LAND-IT-OR-IT-DOES-NOT-EXIST]` survives |
 | same | 27, 167 | `corpora/intelligence-console/…lts` paths | **STALE after the move** |
 | same | 111–112 | "a worktree-prune loop reporting 'file absent' for every branch including one that existed" | ⚠ **STILL-TRUE — do not touch.** The lesson is the negative-control rule; the prune loop is incidental |
 
@@ -301,7 +301,8 @@ a SHA on origin/main, re-fetched"*, and the `generalisation:` (*"Every landed-ne
 ONE-SIDED. State which direction yours is sound in"*). The **instrument half dies** — all three named
 instruments take a **live branch ref**, and `wt merge` destroys the branch.
 ⭐ The replacement is a **one-call merge receipt**, which directly closes a gap
-`[PRINCIPLE-SELF-PROVING-RECEIPT]` already records: *"git-expert's landings report SHAs the architect
+the self-proving receipt principle already records: *"git-expert's landings report SHAs the
+architect
 could verify but usually does not."* **The cutover closes a principle-level gap; say so.**
 
 ### 8. `[DEC-GAP-ANALYZER-GETS-BASH-AND-RUNS-GIT-ITSELF]` — `decision-graph-…:2226-2237`
@@ -321,30 +322,36 @@ permanently reachable, which is strictly better than the branch-side SHA the rul
 ⭐ **The single most under-used node for the cutover** — the closest existing thing to a specification
 of `[[pre-merge]]`, raised 2026-08-11, still `proposed`. **Ratify it INTO the hook spec.** Under
 deterministic landing the escape hatch is not a human choosing `--no-verify`; it is the hook being
-disabled wholesale. Pair with `[DEFECT-THE-PRE-COMMIT-TEST-GATE-6E7171]` (`defect-graph.lts:581-589`),
+disabled wholesale. Pair with the defect where the pre-commit gate tested the main checkout
+(`defect-graph.lts:581-589`),
 which measured the complementary failure: *"green-by-construction … it never executes the committed code."*
 
 ### 10–18 (condensed)
-- `[INSIGHT-WORKTREE-IS-NOT-THE-ENVIRONMENT]` `insights_and_warts.lts:129-141` — the corpus move
+- the insight that a worktree is not the environment `insights_and_warts.lts:129-141` — the
+  corpus move
   **kills instance 5 outright**. Its own `meta-lesson:` says a wart recording its remedy as OPEN
   *"must be updated when the remedy lands."* `generalization:` STILL-TRUE.
-- `[INSIGHT-REF-ONLY-FF-STRANDS-THE-CHECKOUT]` `:121-127` — **already partly stale**; keep verbatim
+- the insight that a ref-only fast-forward strands the checkout `:121-127` — **already
+  partly stale**; keep verbatim
   *"a passing test suite proves the code works, NOT that it was built on the right parent."*
-- `[DEC-CHAINED-WORKTREE-DISPATCH-REOPENS-STALE-BASE]` `:1819-1827` — ⭐ **cleanest close in the
+- The chained worktree dispatch that reopens a stale base, `:1819-1827` — ⭐ **cleanest close in the
   sweep**; its own `invalidating_assumption` is exactly what the cutover falsifies.
-- `[DEC-BEEPOUT-IS-ITS-OWN-ENDPOINT-NOT-A-HOOKUP-MODE]` `:2172` — ⛔ **the only node whose lifecycle
+- The beep-out as an endpoint of its own, `:2172` — ⛔ **the only node whose lifecycle
   VALUE is a branch name** (`hw/beep-out-sheets`, live). Land or gate it **before** cutover.
-- `[DEC-DEPLOYMENT-CHECKOUT-NOT-THE-DEV-TREE]` `:2065-2075` — ⛔ the deployment checkout at
+- the rule that the deployment checkout is not the development tree `:2065-2075` — ⛔ the
+  deployment checkout at
   `~/worktrees/composeio-main` holds ~11–18 long-lived processes. **The ruling must state it is EXEMPT
-  from `wt` lifecycle.** Amend `[DEC-COMPOSEIO-IS-TRUNK-BASED]`'s `do-not-prune-rule` count (23 → 41).
+  from `wt` lifecycle.** Amend the `do-not-prune-rule` count of the rule that everything
+  lands on main (23 → 41).
 - **The 2026-08-06 hook cluster** (`:1559`, `:1584`, `:1594`, `:1603`) — **SUPERSEDED as a set.** The
   hook is USER scope for ALL repos and is **currently broken**
-  (`[DEFECT-WORKTREECREATE-HOOK-BRANCHES-FROM-THE-726559]`: *"every hook-created worktree is STALE AT
+  (*"every hook-created worktree is STALE AT
   CREATION"*). **The cutover fixes this defect by deletion — record that.**
 - `[CXC-BUILD-*]` `07-composer-agent-build-plan.lts` — a 9-step ordered batch merge, opposite of
   squash-as-you-go. ⛔ **These six are `body-only`: `lts_find(text="worktree")` returns a confident
   ZERO. If the audit is re-run with `lts_find` alone, the entire file is invisible.**
-- `[INSIGHT-WORKTREES-POLLUTE-SKILL-DISCOVERY]` `:97-103` — ⭐ **the ratified node that ARGUES FOR the
+- the insight that worktrees pollute skill discovery `:97-103` — ⭐ **the ratified node that
+  ARGUES FOR the
   move.** Same failure one namespace over: `.claude/skills/` tracked, replicated by worktrees,
   **108 `SKILL.md` on disk, 18× collision, discovery failing SELECTIVELY.** Substitute `corpora/` and
   41 for 18. **Cite it as precedent; it is the strongest support the move has.**
@@ -357,11 +364,11 @@ which measured the complementary failure: *"green-by-construction … it never e
 
 | # | pair | conflict | resolution the cutover must state |
 |---|---|---|---|
-| **A** | `[PRINCIPLE-WORKTREE-ISOLATION]` ↔ `[DEC-COMPOSEIO-IS-TRUNK-BASED…]` | one mints a branch per dispatch; the other calls branches liabilities. **Neither owns destruction.** Measured: 160 refs, 41 worktrees | `wt` owning creation *and* destruction. The two nodes must **cross-reference each other**, which they do not today |
-| **B** | `[DEC-DISPATCHED-BUILDS-COMMIT-TO-BRANCH]` ↔ `[DEC-COMPOSEIO-IS-TRUNK-BASED]` / `[STRATEGY-LAND-IT]` | the squash ban preserves per-commit provenance; the adopted instrument is *"insensitive to provenance."* **The project abandoned the ban's premise 18 days ago and never noticed** | Supersede the ban |
-| **C** | `[LEC-CORPUS-SEAT]` + `[PCB-CORPUS-PLACEMENT]` ↔ `[INSIGHT-WORKTREES-POLLUTE-SKILL-DISCOVERY]` + `[CXC-FC-STORE-ACCESS]` | **four ratified nodes, split two-two.** Two: corpus resolution must be a function of the REPO. Two: a replicated tree must live OUTSIDE it. **Both right about different costs; no node reconciles them** | ⭐ Adopt the **FC two-access-path shape** — one out-of-tree home + a **tracked, reviewable registration**. `[PCB-CORPUS-PLACEMENT]` called its two options *"mutually exclusive, which is what forced the choice"*; removing the forcing is the cleanest supersession |
-| **D** | `[DEC-PUSH-IS-DELEGATED-TO-THE-SUPERVISING-ARCHITECT]` ↔ `[DEC-DISPATCHED-BUILDS-COMMIT-TO-BRANCH]` | "push small and often" vs "push once green on David's explicit go" | Both now superseded by `[DEC-PUSH-IS-FREE-EXCEPT-TO-A-PUBLIC-REPO]`. Make the supersession **explicit on the older nodes** |
-| **E** | `[STRATEGY-LAND-IT]` ↔ `wt merge` | the instrument takes a **branch ref**; `wt merge` destroys the branch at the moment it would be used | Replace with the merge receipt; keep the `generalisation:` |
+| **A** | `[PRINCIPLE-WORKTREE-ISOLATION]` ↔ the rule that everything lands on main | one mints a branch per dispatch; the other calls branches liabilities. **Neither owns destruction.** Measured: 160 refs, 41 worktrees | `wt` owning creation *and* destruction. The two nodes must **cross-reference each other**, which they do not today |
+| **B** | `[DEC-DISPATCHED-BUILDS-COMMIT-TO-BRANCH]` ↔ the rule that everything lands on main / the land-it strategy | the squash ban preserves per-commit provenance; the adopted instrument is *"insensitive to provenance."* **The project abandoned the ban's premise 18 days ago and never noticed** | Supersede the ban |
+| **C** | `[LEC-CORPUS-SEAT]` + `[PCB-CORPUS-PLACEMENT]` ↔ the insight that worktrees pollute skill discovery + `[CXC-FC-STORE-ACCESS]` | **four ratified nodes, split two-two.** Two: corpus resolution must be a function of the REPO. Two: a replicated tree must live OUTSIDE it. **Both right about different costs; no node reconciles them** | ⭐ Adopt the **FC two-access-path shape** — one out-of-tree home + a **tracked, reviewable registration**. `[PCB-CORPUS-PLACEMENT]` called its two options *"mutually exclusive, which is what forced the choice"*; removing the forcing is the cleanest supersession |
+| **D** | the rule that a push is delegated to the supervising architect ↔ `[DEC-DISPATCHED-BUILDS-COMMIT-TO-BRANCH]` | "push small and often" vs "push once green on David's explicit go" | Both now superseded by the rule that a push is free except to a public repository. Make the supersession **explicit on the older nodes** |
+| **E** | the land-it strategy ↔ `wt merge` | the instrument takes a **branch ref**; `wt merge` destroys the branch at the moment it would be used | Replace with the merge receipt; keep the `generalisation:` |
 
 ## Provenance that rots
 
@@ -375,10 +382,10 @@ which measured the complementary failure: *"green-by-construction … it never e
   Two already degenerate: `- branch: main`, and `- branch: HELD-no-branch:/private/tmp/…patch`
   (`:879`) — an author already hit this wall and wrote a tmp path into the field.
   **Amendment: replace with `fixed-at:` carrying a trunk SHA plus the test that pins the fix** — which
-  the corpus already prefers elsewhere (`[DEFECT-FLOAT32-…-5AA80B-A1]:1082` cites a test, not a branch).
-- Other branch provenance: `[DEC-GRAPH-VIEWER-TRANSITION-SEQUENCING]:1573` (branch **GONE**),
-  `[DEC-CTK-PORT-EXPOSED-ENGINE-DIALECT-GAPS]:1657`, `[CXC-RM-PATH]` roadmap `:347`,
-  `[DEFECT-SUBAGENT-CHIP-PRUNE]` `43-…:87`.
+  the corpus already prefers elsewhere (the float32 defect at `:1082` cites a test, not a branch).
+- Other branch provenance: the graph-viewer transition `:1573` (branch **GONE**),
+  the engine's dialect gaps `:1657`, `[CXC-RM-PATH]` roadmap `:347`,
+  the subagent-chip defect `43-…:87`.
   ⚠ `spec/bus-protocol-corrections-2026-08-14` is **THE ONE STANDING EXCEPTION** held by a ratified
   gate — **`wt merge` must be able to honour a named gate, or the tool breaks that ruling.**
 

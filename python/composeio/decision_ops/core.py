@@ -3,7 +3,7 @@ over a project decision-graph `.lts` file (e.g.
 `decisions/decision-graph-composeux-architect.lts`).
 
 REUSE, do not reimplement: node/edge PARSING and the corpus-level dangle/collision
-verdict come from `factlattice` ([DEC-ONE-FACTLATTICE-PARSER]) via `composeio.lts_lint`
+verdict come from `factlattice` via `composeio.lts_lint`
 (`lint()` / `find_dangles`), exactly per this build's brief. This module does not
 parse `.lts` structure itself for `query()` — it hands the file to
 `factlattice.parse()` and reads `ParsedCorpus.nodes`/`.properties`.
@@ -51,8 +51,8 @@ Four operations:
                                                   returns structured results
                                                   (id, title, lifecycle-position,
                                                   rationale, file:line) -- the
-                                                  anti-re-ask gate for
-                                                  [FIX-DSD-IS-A-QUERY]
+                                                  anti-re-ask gate for a
+                                                  decision question
     resolve(graph_path, node_id, ...)         -- ANNOTATE resolved/superseded,
                                                   never delete (idempotent)
 
@@ -575,8 +575,8 @@ def _parse_selector(selector: Selector) -> Dict[str, Optional[str]]:
 
 def query(graph_path: str, selector: Selector = None, *, profile=None,
          limit: Optional[int] = None) -> List[dict]:
-    """Return matching nodes by id / prefix / free-text -- THE anti-re-ask gate
-    ([FIX-DSD-IS-A-QUERY]): a DSD/question-generation candidate must be run
+    """Return matching nodes by id / prefix / free-text -- THE anti-re-ask gate:
+    a DSD/question-generation candidate must be run
     through this before being asked, and dropped if a committed node already
     answers it.
 

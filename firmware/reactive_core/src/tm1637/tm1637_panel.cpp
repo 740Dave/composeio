@@ -8,7 +8,7 @@
  * compiled ONLY into the combined device env (env:fingerprint_tm1637_s3).
  *
  * ============ PUSH-PULL, NOT OPEN-DRAIN (root cause of the dark tubes) ======
- * DEFECT-TM1637-ALL-FOUR-7-SEGMENT-E11525.  The original seams released a line
+ * The original seams released a line
  * HIGH by going Hi-Z (pinMode INPUT), trusting the module's pull-up to raise
  * it.  On the cheap 4-digit breakouts at 3.3 V that pull-up is absent/too weak,
  * so a released line never reaches a valid HIGH: no clean CLK edge, no START,

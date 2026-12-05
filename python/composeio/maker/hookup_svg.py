@@ -1268,7 +1268,7 @@ def hookup_viewer_scene(svg_path: str, *, title: str = "Hookup",
 # ⚠ AND IT STILL CANNOT CLOSE THE QUESTION.  Zero collisions means no two
 # things are printed on each other.  It does not mean the drawing is legible —
 # density, contrast, colour and crossing-count all live outside it.
-# `[PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-GREEN]`: this gate can only ever
+# Machine-green is not glass-green: this gate can only ever
 # refuse; a PASS is a precondition for asking David, never a substitute.
 # ===========================================================================
 _LABEL_PAD = 1.0        # px of slack: touching bounding boxes still read apart

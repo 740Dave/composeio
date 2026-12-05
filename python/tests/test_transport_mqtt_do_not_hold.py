@@ -9,8 +9,8 @@ THE CARRIER. The namespace DECLARES `hold=False`; the bus stamps that onto each
 outgoing `BusMessage.hold`; a transport with a hold queue drops such a message
 while disconnected and counts it. The transport knows nothing about heartbeats
 or namespaces. An ordinary message is still held and flushed, in order: the
-network-loop / pre-connect behaviour ([DEC-CONSOLE-MQTT-STARTUP-RACE],
-[CXC-SOB-PRE-START-HOLD]) must not regress, and each check below that a
+network-loop / pre-connect behaviour ([CXC-SOB-PRE-START-HOLD]) must not regress, and each
+check below that a
 do-not-hold message is dropped is paired with an ordinary one that is not.
 
 These assert on the WIRE (the fake client's publish log), not on intent.

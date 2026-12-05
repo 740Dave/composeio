@@ -98,7 +98,7 @@ def _deliver_bus_state(widget: Any, namespace: str, value: Any) -> None:
 FRESHNESS_POLL_INTERVAL_S = 0.25
 
 # ---------------------------------------------------------------------------
-# Window launch placement + console bbox ([DEC-LAUNCH-PLACEMENT], David
+# Window launch placement + console bbox (David
 # 2026-07-22).  A launched window (Away/Night Watch, doc-viewer) must open
 # BESIDE the console and come to the FRONT, not centered-behind.
 #
@@ -126,8 +126,8 @@ _BBOX_HEARTBEAT_S = 2.0          # re-publish at least this often (late subscrib
 
 
 def _launch_window_opts() -> Tuple[Optional[Tuple[int, int]], bool]:
-    """Read this process's launch placement from the environment
-    ([DEC-LAUNCH-PLACEMENT]).  Returns ``(pos, raise_to_front)`` where *pos*
+    """Read this process's launch placement from the environment.
+    Returns ``(pos, raise_to_front)`` where *pos*
     is ``(x, y)`` screen origin or None (keep OS-centered).  A launcher sets
     COMPOSEIO_WINDOW_X / COMPOSEIO_WINDOW_Y (ints) and COMPOSEIO_WINDOW_RAISE
     (truthy) on the spawned runtime; a normally-launched console sets none."""
@@ -369,7 +369,7 @@ class RenderApp:
 
         self.bus = bus or self._build_bus(connect_transports)
         self._owns_bus = bus is None
-        # [DEC-LAUNCH-PLACEMENT] console bbox publish gate + state.  The
+        # console bbox publish gate + state.  The
         # console (windowed, transports on, NOT a launched child, not
         # explicitly disabled) advertises its screen bbox so launchers place
         # new windows beside it.  A launched window carries COMPOSEIO_WINDOW_X
@@ -700,7 +700,7 @@ class RenderApp:
                   **kwargs: Any) -> "RenderApp":
         """`variable_overrides` is the LAUNCH-source override map for the
         scene's document-level ``variables:`` block
-        ([DEC-STATION-ID-IS-A-RUNTIME-BINDING-ATTRIBUTE]) — e.g. a physical
+        — e.g. a physical
         console's station id. It is consumed at PARSE time (never reaches the
         RenderApp constructor), and omitting it renders exactly as before."""
         return cls(parse_compose_yaml(path, variable_overrides=variable_overrides),
@@ -710,8 +710,7 @@ class RenderApp:
     def from_dict(cls, config: dict,
                   variable_overrides: Optional[Dict[str, Any]] = None,
                   **kwargs: Any) -> "RenderApp":
-        """`variable_overrides`: see `from_file`
-        ([DEC-STATION-ID-IS-A-RUNTIME-BINDING-ATTRIBUTE])."""
+        """`variable_overrides`: see `from_file`."""
         return cls(parse_widget_tree(config, variable_overrides=variable_overrides),
                     **kwargs)
 
@@ -1448,7 +1447,7 @@ class RenderApp:
         if not self.headless:
             if self.windowed:
                 from ..window import SkiaWindow
-                # [DEC-LAUNCH-PLACEMENT] a launcher-spawned window opens at an
+                # a launcher-spawned window opens at an
                 # explicit origin (beside the console) and raises to the front.
                 pos, raise_to_front = _launch_window_opts()
                 # [CXC-DVL-GEOMETRY] restore-on-launch precedence: a persisted
@@ -1507,7 +1506,7 @@ class RenderApp:
         # clicked entry, not the scene's baked-in default.  Same guard as the
         # declared initials: a live/retained value already on the bus wins.
         # Independent of the COMPOSEIO_WINDOW_* placement env
-        # ([DEC-LAUNCH-PLACEMENT]) — this seeds bus state, that positions the
+        # — this seeds bus state, that positions the
         # window; a launch may carry both.
         for ns_name, value in _launch_scene_initials().items():
             if self.bus.get_state(ns_name) is None:
@@ -2109,8 +2108,8 @@ class RenderApp:
         self.mark_dirty()
 
     def _maybe_publish_bbox(self, now: float) -> None:
-        """Publish the console window's screen bbox on change or heartbeat
-        ([DEC-LAUNCH-PLACEMENT]).  Only the console (gate set in __init__)
+        """Publish the console window's screen bbox on change or heartbeat.
+        Only the console (gate set in __init__)
         publishes; the payload ``{x, y, w, h}`` lets any launcher place a new
         window top-aligned 10px right of the console.  Publish on the FIRST
         loop (last_bbox is None), whenever the window moves/resizes, and every
@@ -2346,7 +2345,7 @@ class RenderApp:
                 t0 = time.monotonic()
                 if not self.process_events():
                     break
-                # [DEC-LAUNCH-PLACEMENT] advertise the console's screen bbox so
+                # advertise the console's screen bbox so
                 # launchers place new windows beside it (no-op off the console).
                 self._maybe_publish_bbox(t0)
                 # [CXC-DVL-GEOMETRY] flush a throttle-pending geometry write
@@ -2429,7 +2428,7 @@ VARIABLE_OVERRIDE_ENV_PREFIX = "COMPOSEIO_VAR_"
 
 def _variable_overrides_from_env(env: Optional[Dict[str, str]] = None
                                   ) -> Dict[str, str]:
-    """[DEC-STATION-ID-IS-A-RUNTIME-BINDING-ATTRIBUTE] Document-variable
+    """Document-variable
     overrides supplied via ``COMPOSEIO_VAR_<NAME>=<value>`` env vars — the
     per-physical-device launch source (a kiosk's systemd unit / launch script
     sets one env var per machine, no CLI plumbing required).  ``<NAME>`` is
@@ -2501,7 +2500,8 @@ def main() -> None:
     # is a host singleton, decided HERE (before any window exists) so the invariant
     # holds for EVERY launch path rather than only the one that remembers to check.
     # A second surface yields and exits 0; it must not open a window and must not
-    # disturb the incumbent.  See DEFECT-TWO-CONSOLES-SPAWNED-THEN-KILLED.
+    # disturb the incumbent.  That is how two consoles
+    # came up and were killed again.
     _surface_lock = _acquire_surface_singleton(app)
     if _surface_lock is False:
         return
@@ -2511,7 +2511,7 @@ def main() -> None:
     # dependency on the intelligence tree); a no-op unless the scene declares
     # design.personalization.
     _maybe_apply_console_personalization(app)
-    # [DEC-INPROCESS-SOURCES] When transports are on, ONE console launch also
+    # When transports are on, ONE console launch also
     # brings up the session-owned data-source daemons IN-PROCESS (daemon threads
     # this process owns), pinned to THIS console's session — replacing the
     # fragile standalone start-console-daemons.sh path. Gated off with
@@ -2547,8 +2547,7 @@ def _surface_singleton_required(app: "RenderApp") -> bool:
     """
     # A scene may also declare itself a host singleton WITHOUT hosting the data
     # layer (`design.surface_singleton: true`): the Launch Bar ribbon, a console-stack
-    # member whose liveness the bringup reads from this lock
-    # (DEFECT-CONSOLE-STACK-CONSOLE-RIBBON-APP-A37C0E).
+    # member whose liveness the bringup reads from this lock.
     comp = getattr(app, "comp", None)
     return _scene_hosts_data_layer(app) or bool(
         comp is not None and getattr(comp, "surface_singleton", False))
@@ -2621,7 +2620,7 @@ def _maybe_apply_console_personalization(app: "RenderApp") -> None:
 
 def _scene_hosts_data_layer(app: "RenderApp") -> bool:
     """[CXC-IC-SELF-IDENTITY] The in-process console data layer
-    ([DEC-INPROCESS-SOURCES]) is hosted ONLY by a scene that DECLARATIVELY opts
+    is hosted ONLY by a scene that DECLARATIVELY opts
     in via `design.data_sources: true` (parsed to `comp.data_sources`).  This is
     the discriminator that keeps a NON-console `--transports` scene sharing the
     same `<id>` — notably the Launch Bar ribbon, a pure tile scene — from

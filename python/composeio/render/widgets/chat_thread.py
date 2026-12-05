@@ -203,7 +203,7 @@ class _VLine:
     indent: float = 0.0
     bullet: bool = False
     para_start: bool = False
-    # ATX heading support ([DEC-THREAD-MARKDOWN-HEADERS]): a ``## Foo`` message
+    # ATX heading support: a ``## Foo`` message
     # line becomes a heading vline — ``size`` overrides the body size (from the
     # SHARED ``markdown_inline.heading_size`` hierarchy) and ``heading`` marks
     # it for the taller line pitch.  ``size=None`` (every non-heading line) uses
@@ -1142,7 +1142,7 @@ class ChatThreadWidget(Widget):
         indent = canvas.measure_text("• ").width
         vlines: List[_VLine] = []
         for para in text.replace("\r", "").split("\n"):
-            # ATX heading ([DEC-THREAD-MARKDOWN-HEADERS]): a ``#``..``######``
+            # ATX heading: a ``#``..``######``
             # line renders bold at the SHARED heading-size hierarchy (the same
             # detector + sizing the doc viewer uses — never a second heading
             # grammar).  Headings render bold like the viewer: plain/bold runs
@@ -1282,7 +1282,7 @@ class ChatThreadWidget(Widget):
     @staticmethod
     def _vline_layout(vline: _VLine, body_size: float) -> Tuple[float, float]:
         """The (font size, line height) for a visual line — the ONE place
-        measure and draw agree ([DEC-THREAD-MARKDOWN-HEADERS]).  A heading vline
+        measure and draw agree.  A heading vline
         uses its own ``size`` and the tighter 1.35 heading pitch (the viewer's
         heading line ratio); every other line is the body size at the historical
         1.5 pitch, so non-heading measure/draw are byte-identical to before."""

@@ -12,7 +12,7 @@ Two layers live here, above the ComposeBus kernel ([SPEC:CXC-COMPOSEBUS-KERNEL])
   * ``ComposeServer`` — the MULTI-TENANCY outer loop. One ComposeServer MAY host
     N ``ComposeIOBus`` objects, one per tenant. Plugins are ALWAYS per-tenant;
     there are NO shared plugin instances, ever — a LOCKED core-contract invariant
-    ([DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23] multi-tenancy). The kernel is the
+    (multi-tenancy). The kernel is the
     SOLE cross-tenant entity. This holds because the plugin contract is
     bus-agnostic: multi-tenancy is pure kernel orchestration.
 
@@ -43,7 +43,7 @@ logger = logging.getLogger("composeio.composeserver")
 # The loader re-announces on this cadence, reusing the same BusClock tick pattern
 # `_bus/time` / `_bus/heartbeat` use. ANNOUNCE-BIND requires PERIODIC re-announce:
 # a MISSING publication is itself the fault report, which a one-shot announce (or
-# a query) cannot provide ([DEC-PHASE0-COMPOSESERVER-PUBLISHES-DERIVED-ANNOUNCE]).
+# a query) cannot provide.
 SERVER_ANNOUNCE_INTERVAL_S = 5.0
 
 
@@ -51,7 +51,7 @@ SERVER_ANNOUNCE_INTERVAL_S = 5.0
 # THE ANNOUNCE-BIND SPINE — the LOADER publishes each plugin's DERIVED announce
 # to `_server/plugins/<name>/*` on the plugin's tenant bus. The PLUGIN stays
 # bus-agnostic and never writes announce code; the loader emits it on the
-# plugin's behalf ([DEC-PHASE0-COMPOSESERVER-PUBLISHES-DERIVED-ANNOUNCE]).
+# plugin's behalf.
 #
 # SCOPE IS LOCAL — this is intra-server discovery and `_server/*` is PER-TENANT
 # (the multi-tenancy lock); it is never uplinked globally.
@@ -260,7 +260,7 @@ def standup(
 
     # ANNOUNCE AT LOAD — the loader publishes every declared plugin's derived
     # announce + status to `_server/plugins/<name>/*`, closing the announce-bind
-    # spine ([DEC-PHASE0-COMPOSESERVER-PUBLISHES-DERIVED-ANNOUNCE]). The value is
+    # spine. The value is
     # stored + local subscribers notified even before `start()`; the periodic
     # re-announce (the server's clock tick) begins when the bus starts.
     publish_server_state(bus, list(plugins or []), result.loaded,

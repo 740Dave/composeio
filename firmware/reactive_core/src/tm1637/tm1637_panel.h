@@ -1,7 +1,6 @@
 /*
  * tm1637_panel.h — the reactive_core 4-tube TM1637 PANEL subsystem.
  * [SPEC:CXC-VISION-SEMANTIC-REALIZATION] [CXC-TM1637-SHARED-CLK]
- * [DEC-R503-AND-FOUR-TM1637-ON-ONE-ESP32-S3]
  *
  * ⛔ A SEPARATE SUBSYSTEM FROM THE R503 FINGER PATH.  This file names no HAL
  * type, no fingerprint namespace, and no R503 pin.  It is compiled ONLY into

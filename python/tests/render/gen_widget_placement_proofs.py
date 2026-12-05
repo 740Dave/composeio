@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate the VISUAL PROOFS for the fit-aware widget-placement build
-([DEC-WIDGET-PLACEMENT-CALLS-SETTLED]) — the artifacts David reviews on glass:
+— the artifacts David reviews on glass:
 
   * config_collab_fit_aware.png — the collaboration widget-select surface with
     the rail-MISFIT rows greyed + carrying a "→ add on Dashboard" redirect

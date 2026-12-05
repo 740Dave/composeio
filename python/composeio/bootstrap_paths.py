@@ -57,7 +57,7 @@ WATCH_REPORTS_DIR: Path = REPO_ROOT / "docs" / "watch_reports"
 #    branch landed, and committing a corpus file from a stale tree DELETED
 #    records — `defects/defect-graph.lts` was one merge away from losing a
 #    defect filed sixteen hours earlier. Precedent, already ratified:
-#    [INSIGHT-WORKTREES-POLLUTE-SKILL-DISCOVERY] measured the identical failure
+#    skill discovery showed the identical failure
 #    one namespace over (108 `SKILL.md` on disk, 18x collision, discovery
 #    failing SELECTIVELY) and its rule is "keep worktrees outside the repo, or
 #    keep the replicated tree out of the walked namespace".

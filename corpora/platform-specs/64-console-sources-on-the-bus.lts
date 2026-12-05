@@ -15,7 +15,8 @@ created: 2026-08-08
 > `composeio/{scope}/{ns}` topics. A source that writes `client.publish(f"composeio/global/{ns}", ...)`
 > has hardcoded MQTT; on a CAN-only device it publishes into the void. This spec routes every source
 > through `ComposeIOBus` so the app declares a NAMESPACE and a SCOPE and stops naming a substrate — and
-> it implements [DEC-INTERNAL-BUS-SELECTIVE-UPLINK], `decided` since 2026-07-22 and unbuilt because the
+> it implements the internal bus with a selective uplink, `decided` since 2026-07-22 and
+> unbuilt because the
 > bus API used to reject the sources' payloads. That blocker was fixed on 2026-08-08; the bypass has no
 > remaining justification.
 
@@ -55,7 +56,7 @@ created: 2026-08-08
   therefore the MQTT topic. A consumer outside the process MUST be unable to tell the conversion
   happened, except for the deltas enumerated in [CXC-SOB-WIRE-DELTAS].
 - invariant: each source keeps its importable `main(argv)` entry point and stays runnable standalone as
-  a script with IDENTICAL argv. [DEC-INPROCESS-SOURCES] depends on a source being runnable both as a
+  a script with IDENTICAL argv. The in-process design depends on a source being runnable both as a
   console thread and as a script; a conversion that only works in-process breaks the per-source
   testability that decision bought.
 - invariant: the per-`<id>` singleton `flock` behaviour ([CXC-IC-SINGLETON], `singleton.py`) is
@@ -94,7 +95,7 @@ created: 2026-08-08
 - prior-defect: `ComposeIOBus.publish_state` auto-registered an unknown namespace with a **binary**
   state engine, which then rejected the real payload — `publish_state("self/context", 0.203)` raised
   `ValueError: Invalid value '0.203' for binary engine. Valid: ['off','on']`. That single line is why
-  the sources bypassed the bus API and hand-rolled raw paho ([DEC-BUS-ENVELOPE-RAW-PAHO], 2026-07-19).
+  the sources bypassed the bus API and hand-rolled raw paho (2026-07-19).
 - change: "The create-on-demand path (`ComposeIOBus.ensure_namespace`) now defaults to the `json`
   engine, and validation is OPT-IN via explicit declaration (commit `de04af3`, 2026-08-08). Explicit
   `register_namespace()` keeps its own `binary` default, and every already-DECLARED namespace is
@@ -328,7 +329,7 @@ created: 2026-08-08
 
 - verify-machine: `python/tests/test_transport_mqtt_send_failures.py`, from [CXC-SOB-HELD-QUEUE-SEND-FAILURES] alone. Fixtures and seams are the test-seam field of [CXC-SOB-IF-SEND-ERROR-MODEL]. Planted values differ from the defaults (limit 3 and interval 0.05, never 5 and 1.0; `PENDING_MAX` 10). One mechanism per test; no assertion on an empty result before asserting that the thing happened.
 - verify-machine: R1 `::test_a_send_after_a_failed_publish_with_the_link_up_goes_behind_the_queue`: link up, client raises `OSError` on the first publish of m2 only, send m1, m2, m3, m4; assert the wire is m1, m2, m3, m4 and that m3 and m4 are never on the wire before m2. Fails the landed behaviour, where the send of m2 raises to the caller and m2 is lost (wire m1, m3, m4).
-- verify-machine: R1 `::test_a_send_after_a_failed_flush_goes_behind_the_requeued_tail`: m1 and m2 are held with the link down, interval 5.0; the connect's flush fails on m1 once and the link stays up; m3 is sent; then one more connect. Assert the wire is m1, m2, m3. Fails the landed behaviour (defect DEFECT-MQTT-TRANSPORT-SENDS-OUT-OF-638ADC: m3 goes out at once, wire m3, m1, m2).
+- verify-machine: R1 `::test_a_send_after_a_failed_flush_goes_behind_the_requeued_tail`: m1 and m2 are held with the link down, interval 5.0; the connect's flush fails on m1 once and the link stays up; m3 is sent; then one more connect. Assert the wire is m1, m2, m3. Fails the landed behaviour (m3 goes out at once, wire m3, m1, m2).
 - verify-machine: R1 `::test_a_retained_topic_never_ends_on_the_older_value`: STATE, one namespace, interval 5.0; OLD is held with the link down, the connect's flush fails on it once and the link stays up, NEW is sent, then one more connect; assert the topic's publishes are OLD then NEW. Fails the landed behaviour, which publishes NEW at once and OLD at the next connect, so the broker keeps OLD.
 - verify-machine: R1 `::test_a_send_that_arrives_during_a_flush_joins_the_back`: m1 is queued before the connect; the fake client's publish blocks on an event while m1 is in flight; a second thread sends m2, and may wait for the lock or return; `health()["pending"]`, read from the test thread while m1 is blocked, is at least 1 and, once the second thread has returned or has had 0.2 s to run, m2 has not been offered to the client; after release both threads end and the wire is m1, m2. Fails an implementation that swaps the queue out (pending reads 0 while m1 is in flight) or that publishes m2 ahead of m1.
 - verify-machine: R1b `::test_the_replay_skips_a_topic_that_still_has_a_queued_message`: a STATE value for topic T is cached from an earlier send; a newer message for T is queued and its first attempt at the connect flush fails; assert the cached older payload is NOT published for T by that connect, and the newer one is delivered at the retry. Fails a replay that runs unconditionally after a failed flush.
@@ -378,7 +379,7 @@ created: 2026-08-08
 - applies-to: the multi-writer rule, first case: `deliverable/new` and `deliverable/modified`, which `deliverable_watcher` (the converted re-sender) and `deliverable_monitor` both publish on the console's one bus. The watcher MUST NOT re-send an alert after the monitor has written the same namespace since the watcher's last send; its re-send resumes after the watcher's own next alert. The next case is `self/avatar/expression`, when its second writer lands ([CXC-ICD-D20]: an explicit Intelligence publisher over the inferred one).
 - applies-to: `<subject>/at`, published by `CountdownService` (`python/composeio/countdown.py`, source `countdown`) once per schedule. GLOBAL STATE, declared quiet by construction with no refresh cadence, so H = 86,400 s. `schedule` publishes the target through the helper's `send`, and the bus-clock tick (`COUNTDOWN_INTERVAL_S` = 1.0 s) calls `try_resend` with the unchanged target for each `/at` this service published and still derives. A schedule adopted from another writer's `/at` is not re-sent, because that writer owns its renewal; `cancel`, retirement after the linger, and `stop` end the renewal, so the copy then lapses within H.
 - applies-to: `self/decisions`, published by `decisions_curator` (`compose_projects/intelligence/tools/decisions_curator.py`, source `decisions-curator`) only after a successful curate operation. Declared with no refresh cadence, so H = 86,400 s. A new projection goes out through the helper's `send`; the source parks through `source_bus.park` with a 1 s tick (`TICK_S`) that calls `try_resend` with the last projection it published. Before its first curate operation it has published nothing and re-sends nothing.
-- constraint: the requirement MUST NOT be met by lengthening H, removing the expiry, or retaining without one. The expiry is the staleness signal; a retained copy that never lapses is the lie [DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT] was ratified to prevent, and a dead source's last value would be served as current indefinitely.
+- constraint: the requirement MUST NOT be met by lengthening H, removing the expiry, or retaining without one. The expiry is the staleness signal; a retained copy that never lapses is the lie that the age contract was ratified to prevent, and a dead source's last value would be served as current indefinitely.
 - constraint: the re-send is not a conversion wire delta. [CXC-SOB-WIRE-DELTAS] enumerates what routing through the bus may change and calls anything else a defect; this node is a standing behaviour requirement added after that conversion, and at the default horizon its period (8 h) lies outside the 120 s capture of SOB-C2 by construction.
 - known-hazard: a re-send made before the transport connects is HELD ([CXC-SOB-PRE-START-HOLD]) and the helper counts it as sent when `publish_state` returns. If the cap then drops it, the copy is lost for at most the next H/3, not for H, because the timer has restarted and the next re-send is due within H/3. A change-only source's other loss route, the unclean broker restart, is [CXC-SOB-RETAINED-REASSERT-ON-RECONNECT].
 - known-hazard: every change-only STATE namespace now costs one extra identical message per H/3 (three per 24 h at the default). A consumer that reads a repeated identical value as an event rather than as state is not conforming; STATE consumers on the bus absorb it (`Namespace.publish_state` notifies only when `new != old`, [CXC-SOB-WIRE-DELTAS] item 4).
@@ -389,7 +390,7 @@ created: 2026-08-08
 - verify-machine: `python/tests/test_retained_reassert.py`, specified by the test node [CXC-SOB-TEST-RETAINED-REASSERT-WITHIN-HORIZON] (a harness with a retained store that honours expiry, and two planted faults that must be caught).
 - verify-machine-result: EMPTY
 - verify-human: EMPTY (peer-visible check: on a console whose roster has not changed for longer than 24 h, `mosquitto_sub -t 'composeio/global/fleet/roster' -C 1` returns the roster within a second)
-- see-also: [CXC-SOB-PRE-START-HOLD], [CXC-SOB-WIRE-DELTAS], [CXC-SOB-HANDLE], [CXC-FC-S3-ROSTER], [DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT], [DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML]
+- see-also: [CXC-SOB-PRE-START-HOLD], [CXC-SOB-WIRE-DELTAS], [CXC-SOB-HANDLE], [CXC-FC-S3-ROSTER]
 - part-of: [SPEC:CXC-SOURCES-ON-BUS]
 - evidence-fills-with: the raw output of the two-writer row of `python/tests/test_retained_reassert.py` run on the real `deliverable_watcher.run` and the real `deliverable_monitor` sharing one bus, with its negative control failing, with the commit and the sha256 of the output file
 - evidence-fills-with: the raw output of the stale-retained row of `python/tests/test_retained_reassert.py` (an old foreign value delivered retained after a broker restart does not stop renewal) with its negative control failing, with the commit and the sha256 of the output file
@@ -432,7 +433,7 @@ created: 2026-08-08
 - constraint: LOCATION. This lives in the TRANSPORT (`python/composeio/transport_mqtt.py`), not the bus. Three reasons, read from the code: (1) the loss is a property of the MQTT broker's retained store, and substrate knowledge belongs behind the transport ([CXC-SOB-THESIS]); a CAN transport has no broker-side retained store to heal. (2) The bus has no reconnect hook (`bus.py` registers none) and holds no envelope history: `Namespace` stores the value, `_message_log` is a bounded slice (`_log_limit = 1000`, `bus.py:181, 1403-1404`), and `seq` is assigned once, in `publish_state`, by `_next_seq`. Only the transport sees the `seq` and `ts` that went on the wire. (3) `_on_connect_ok` (`transport_mqtt.py:1207-1252`) already owns the connect boundary and its lock.
 - requirement: what is stored. `_send_now` (`transport_mqtt.py:816-860`), after `publish` returns without raising, records per topic, for a STATE message only: the exact serialized payload string it sent, the topic, the qos, the expiry E it computed (`_expiry_for`), the monotonic time it was sent, and the identity `(source, seq, ts)`. The payload already contains the envelope's `seq`, `ts` and the `exp` field. One entry per topic, bounded by the number of namespaces; the entry is replaced by the next send of that topic. The cache is a last-value map, not a queue: it holds nothing waiting to be sent and has no ordering contract, so it is not a second pre-connect queue ([CXC-SOB-PRE-START-HOLD], [DX-NARROW-WAIST]). It lives in the transport object and is not persisted: a process restart starts empty and the source's own first publish repopulates it.
 - requirement: seq and ts. The replay publishes the STORED PAYLOAD STRING byte for byte, so `seq`, `ts`, `src`, `val` and `exp` are exactly those of the original send. It MUST NOT rebuild the message, call the bus's `_next_seq`, or re-stamp `ts`: the value's identity is the identity it was first given, and a re-stamped copy would present an old value as freshly made. The bus's sequence counter is untouched by a replay.
-- requirement: expiry. The replay carries the REMAINING lifetime, `E - floor(now - sent_at)`, as its Message Expiry Interval, never a fresh `E`; the `exp` field in the payload stays the original E. A receiver computes `age = exp - remaining` (`_annotate_age`, `transport_mqtt.py:1303-1344`), so the age of a replayed copy keeps counting from the original send instead of resetting to zero ([DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT]). An entry whose remaining lifetime is under 1 s is NOT replayed (the broker would have dropped it anyway; this also keeps a short-lived periodic namespace such as `_bus/time` from being resurrected). Renewing a copy's life is the source's job and belongs to [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]; the two nodes divide the work: that one keeps a live source's copy from expiring, this one restores a copy the broker lost.
+- requirement: expiry. The replay carries the REMAINING lifetime, `E - floor(now - sent_at)`, as its Message Expiry Interval, never a fresh `E`; the `exp` field in the payload stays the original E. A receiver computes `age = exp - remaining` (`_annotate_age`, `transport_mqtt.py:1303-1344`), so the age of a replayed copy keeps counting from the original send instead of resetting to zero. An entry whose remaining lifetime is under 1 s is NOT replayed (the broker would have dropped it anyway; this also keeps a short-lived periodic namespace such as `_bus/time` from being resurrected). Renewing a copy's life is the source's job and belongs to [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]; the two nodes divide the work: that one keeps a live source's copy from expiring, this one restores a copy the broker lost.
 - requirement: composition with [CXC-SOB-PRE-START-HOLD]. Inside `_on_connect_ok`, under the same `_pending_lock`, the order is: re-subscribe, then `_flush_pending`, then the replay. A topic sent during this connect's flush has a send time at or after the connect started and is skipped, so a held message is never sent twice on the first connect; a topic not in the flush batch is replayed. A message dropped at the pre-connect cap was never sent, so it is not in the cache and is NOT healed by this node (its source's next change, or its re-assertion within H/3, heals it); the cap's counted drop and its WARNING are unchanged.
 - requirement: ownership. Only messages that passed through this transport's `send()` are cached. Values received from the broker go through `_on_message` and `Bus._dispatch_incoming` into the namespace without calling `send()`, so a value another publisher wrote is never replayed by this transport. Scope is `MessageType.STATE` only, not every retained type ([DD-SOB-RETAINED-REPLAY-SCOPE]).
 - known-hazard: a replayed message reaches peers that are already subscribed as a LIVE delivery (retain flag clear), so those peers read its age as 0.0 although its `ts` is the original. A peer that holds the same value absorbs it (`new != old`); a peer that does not is given a value that was current when sent. A consumer that needs the value's age uses `ts` or the retained-delivery age, not the live flag.
@@ -444,7 +445,7 @@ created: 2026-08-08
 - verify-machine: `python/tests/test_transport_mqtt_retained_replay.py`, specified by the test node [CXC-SOB-TEST-RETAINED-REASSERT-ON-RECONNECT] (a fake leg and a real-broker leg, and three planted faults that must be caught).
 - verify-machine-result: EMPTY
 - verify-human: EMPTY (a peer-visible check after a deliberate unclean broker restart: `mosquitto_sub -t 'composeio/global/fleet/roster' -C 1` returns the roster within a few seconds of the console's reconnect, with no roster change)
-- see-also: [CXC-SOB-PRE-START-HOLD], [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON], [CXC-SOB-THREAD-SAFETY], [CXC-SOB-THESIS], [DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT]
+- see-also: [CXC-SOB-PRE-START-HOLD], [CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON], [CXC-SOB-THREAD-SAFETY], [CXC-SOB-THESIS]
 - part-of: [SPEC:CXC-SOURCES-ON-BUS]
 - evidence-fills-with: the raw output of a probe that stores a newer value from a second writer while the transport is disconnected, then reconnects, and shows the replay overwrote it; and of a probe that does the same on an unsubscribed topic while connected; each with the commit and the sha256 of the output file
 
@@ -486,7 +487,7 @@ created: 2026-08-08
 - requirement: for EVERY converted source, `python3 <module>.py <the exact argv data_sources.py passes>`
   MUST produce the same wire traffic as the in-process thread. `--selftest` (where a module has one)
   MUST stay green and MUST NOT require a broker.
-- rationale: [DEC-INPROCESS-SOURCES] made the sources threads; it explicitly did NOT make them
+- rationale: the change of 2026-07-22 made the sources threads; it explicitly did NOT make them
   thread-only. The standalone path is the debugging surface and the headless fallback
   (`COMPOSEIO_INPROCESS_SOURCES=0`), and it is the only way to bisect a source in isolation when the
   console goes dark.
@@ -516,7 +517,7 @@ created: 2026-08-08
   `[lts_engine_status] declared: self/lts_engine/status scope=global`. This is acceptance criterion
   SOB-C3's mechanism: "no namespace silently goes dark" is checkable by reading one boot log.
 - rationale: `_resolve_scope` falls back to "local if local subscribers exist, global otherwise". That
-  heuristic already caused a real defect — [DEC-COMPOSER-SEND-GLOBAL-SCOPE], where a composer
+  heuristic already caused a real defect, where a composer
   self-subscribed its own outbound namespace, auto-resolved to LOCAL, and the message died in-process
   LOOKING SENT. The console is full of self-subscribing widgets; leaving scope to the heuristic here
   would reproduce that defect across 30+ namespaces at once.
@@ -533,7 +534,7 @@ created: 2026-08-08
   when scope is `global`/`auto`. A namespace registered `Scope.LOCAL` never reaches MQTT. This was
   proven directly on 2026-08-08. Selective uplink shipped long ago and is called `scope`.
 - constraint: an earlier attempt at a separate `uplink_policy` module (plus 45 tests) was RETRACTED for
-  exactly this reason ([DEC-RETRACT-UPLINK-POLICY-AND-DELETE-BROWSER-CONSOLE-ASSET]) — a parallel
+  exactly this reason — a parallel
   mechanism for something the bus already does, i.e. the fork-divergence class, committed inside the
   session spent fixing it. This spec MUST NOT reintroduce it under any name: no allow-list module, no
   policy table, no `uplink.yaml`. If a future need genuinely cannot be expressed as a namespace's
@@ -719,7 +720,7 @@ created: 2026-08-08
 - why it is mis-read: `DataSourceSupervisor._guarded` treats a CLEAN RETURN from `run()` as "this source
   yielded its host singleton" and RE-INVOKES it after `reclaim_poll_s` — the reclaim-on-release behaviour
   from [CXC-IC-SINGLETON] / IC-C27, generalized to the source class after
-  [DEFECT-IN-PROCESS-SINGLETON-SOURCE-YIELDS]. A converted source that returns therefore enters a
+  an in-process source that yielded for good. A converted source that returns therefore enters a
   RECLAIM RETRY LOOP that re-subscribes every 5 seconds forever, and reports NO error. The failure is a
   slow leak of duplicate routes plus a log the operator learns to ignore — not a crash.
 - requirement: every converted source parks through the ONE helper,
@@ -788,7 +789,7 @@ created: 2026-08-08
     wire; the acceptance question becomes "did any consumer notice", which is a different, human
     question.
 - rationale: the frozen-contract invariant ([CXC-SOB-CONTRACT-FROZEN]) and the selective-uplink goal
-  ([DEC-INTERNAL-BUS-SELECTIVE-UPLINK]) are in direct tension: one says the wire must not change, the
+  are in direct tension: one says the wire must not change, the
   other's entire point is that intra-app traffic stops appearing on it. Splitting the stages resolves
   the tension honestly instead of letting a reviewer discover it mid-slice. It also keeps the rollback
   points meaningful: Stage A reverts as a transport change, Stage B as a one-line scope edit.
@@ -928,7 +929,7 @@ created: 2026-08-08
   it is a real fork in the road and the architect owns it.
 - rationale: it matches the prior recommendation in the 2026-08-08 connection-collapse strategy
   ("add an optional injected bus/client that defaults to self-created"), it preserves the
-  [DEC-INPROCESS-SOURCES] standalone contract exactly, it keeps every dependency EXPLICIT and therefore
+  the standalone contract exactly, it keeps every dependency EXPLICIT and therefore
   testable with a fake, and it needs no process-global mutable state.
 - alternatives: (a) a process-wide accessor `source_bus.current()` mirroring `bus_client.acquire()` —
   fewer signature changes, but it is ambient global state, it makes a test's bus leak between test
@@ -952,7 +953,8 @@ created: 2026-08-08
 - alternatives: (a) flip `self/*` + `thread/*` + `deliverable/*` in Stage A on the strength of the
   existing classification — rejected: it bundles a design decision into a mechanical win and makes a
   dark surface indistinguishable from a routing bug; (b) never flip, keep everything global — rejected:
-  it abandons [DEC-INTERNAL-BUS-SELECTIVE-UPLINK] and keeps the bus noisy, and the routing change alone
+  it abandons the internal bus with a selective uplink and keeps the bus noisy, and the
+  routing change alone
   does not deliver the decided end-state.
 - status: proposed — awaiting ratify
 - invalidating_assumption: "That the Intelligence Host spawner keeps spawning builder consoles as
@@ -989,7 +991,7 @@ created: 2026-08-08
 ### [DD-SOB-ROSTER-REASSERT-OR-CADENCE] For `fleet/roster`, re-send at H/3 or declare a refresh cadence
 
 - decision: RATIFIED 2026-11-30 — re-send at H/3 (8 h at the default) and declare NO cadence ([CXC-SOB-RETAINED-REASSERT-WITHIN-HORIZON]).
-- rationale: declaring a cadence turns the namespace PERIODIC, which sets its retained expiry to three times the interval and makes every receiver's freshness contract mark it stale after that ([DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML]). That is a behaviour change for the roster's consumers, and the roster is deliberately quiet-bus (publish on change). The re-send keeps today's receiver semantics and adds three messages a day.
+- rationale: declaring a cadence turns the namespace PERIODIC, which sets its retained expiry to three times the interval and makes every receiver's freshness contract mark it stale after that. That is a behaviour change for the roster's consumers, and the roster is deliberately quiet-bus (publish on change). The re-send keeps today's receiver semantics and adds three messages a day.
 - alternatives: (a) declare a cadence of the 5 s tick: a short expiry, so a stopped source's copy goes in seconds (arguably right for a liveness roster) at the cost of the receiver-side staleness change and a publish every 5 s; (b) declare a long cadence such as 1 h: the same receiver change with an expiry of 3 h.
 - status: ratified
 - invalidating_assumption: "That no consumer of `fleet/roster` wants a fast-expiring retained copy as a liveness signal. If one does, alternative (a) is the right shape for this namespace."
@@ -1013,27 +1015,20 @@ created: 2026-08-08
 ### Semantic
 
 - [SPEC:CXC-SOURCES-ON-BUS] DEPENDS_ON [SPEC:CXC-INTELLIGENCE-CONSOLE]
-- [SPEC:CXC-SOURCES-ON-BUS] REALIZES [DEC-INTERNAL-BUS-SELECTIVE-UPLINK]
 - [SPEC:CXC-SOURCES-ON-BUS] RELATED_TO [SPEC:CXC-DVL]
 - [SPEC:CXC-SOURCES-ON-BUS] RELATED_TO [SPEC:CXC-DSDV]
 - [CXC-SOB-THESIS] EXEMPLIFIES [plt.cio:SPEC:DP-CIO-2]
 - [CXC-SOB-THESIS] UPHOLDS [DX-NARROW-WAIST]
-- [CXC-SOB-CONTRACT-FROZEN] UPHOLDS [DEC-INPROCESS-SOURCES]
 - [CXC-SOB-CONTRACT-FROZEN] RELATED_TO [CXC-IC-SINGLETON]
-- [CXC-SOB-BYPASS-EXPIRED] SUPERSEDES [DEC-BUS-ENVELOPE-RAW-PAHO]
 - [CXC-SOB-HANDLE] USES [CXC-SOB-STANDALONE]
 - [CXC-SOB-HANDLE] UPHOLDS [DX-NARROW-WAIST]
-- [CXC-SOB-STANDALONE] UPHOLDS [DEC-INPROCESS-SOURCES]
-- [CXC-SOB-DECLARE] EXEMPLIFIES [DEC-COMPOSER-SEND-GLOBAL-SCOPE]
 - [CXC-SOB-DECLARE] USES [CXC-SOB-INVENTORY]
-- [CXC-SOB-NO-POLICY-LAYER] DOCUMENTS [DEC-RETRACT-UPLINK-POLICY-AND-DELETE-BROWSER-CONSOLE-ASSET]
 - [CXC-SOB-WIRE-DELTAS] DEPENDS_ON [CXC-SOB-CONTRACT-FROZEN]
 - [CXC-SOB-THREAD-SAFETY] DEPENDS_ON [CXC-SOB-HANDLE]
 - [CXC-SOB-LOG-NOISE] RELATED_TO [CXC-SOB-HANDLE]
 - [CXC-SOB-INVENTORY] USES [CXC-SOB-EXTERNALITY]
 - [CXC-SOB-FUN-IS-EXTERNAL] EXEMPLIFIES [CXC-SOB-EXTERNALITY]
 - [CXC-SOB-RUN-BLOCKS] DEPENDS_ON [CXC-IC-SINGLETON]
-- [CXC-SOB-RUN-BLOCKS] RELATED_TO [DEFECT-IN-PROCESS-SINGLETON-SOURCE-YIELDS]
 - [CXC-SOB-SUBSCRIBE] RELATED_TO [CXC-SOB-RUN-BLOCKS]
 - [CXC-SOB-TWO-STAGE] UPHOLDS [CXC-SOB-CONTRACT-FROZEN]
 - [CXC-SOB-CENSUS] DEPENDS_ON [CXC-SOB-EXTERNALITY]

@@ -12,7 +12,7 @@ hardened with a per-`<id>` flock; this module is THAT implementation, extracted
 so every daemon reuses it BY REFERENCE.
 
 Why one shared module and not a copy per daemon: a copy in ~15 files is the exact
-fork-divergence [DEC-SUBAGENT-CHIP-FORK-DIVERGENCE] warns against — a fix that
+fork-divergence the subagent chip once had — a fix that
 must be re-applied 15x is a fix that will drift. So this holds the ONLY host-lock
 call site in the repo (grep-provable, asserted by
 ``compose_projects/intelligence/publisher/test_singleton_hardening.py``).
@@ -124,7 +124,7 @@ def acquire_singleton_reclaiming(name: str, lock_dir: str | None = None,
                                  poll_s: float = 5.0, should_stop=None,
                                  on_yield=None):
     """RECLAIM-ON-RELEASE variant ([SPEC:CXC-IC-SINGLETON] publisher bounce-safety,
-    IC-C27 2026-08-05, after DEFECT-CHANNEL-OFFLINE-CONSOLE-CHANNEL-BRIDGE): for a
+    IC-C27 2026-08-05, after the channel bridge stayed offline): for a
     console PUBLISHER (yield-if-held) that must SURVIVE A BOUNCE.
 
     The plain ``acquire_singleton`` is a ONE-SHOT: a daemon that loses the boot

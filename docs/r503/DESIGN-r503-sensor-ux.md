@@ -21,8 +21,8 @@ Captured from the r503-sensor-ux design session, then AUDITED against David's ow
   (David 2026-08-22): having lived with the built interaction — in particular the **colour-shift timing
   after finger-to-sensor**, the axis he was most concerned about — he confirms no changes are needed.
   The pattern cells AND the finger-to-sensor colour-shift timing are **LOCKED by lived observation**,
-  not merely provisional; there is **no open tripwire**. (Per `PRINCIPLE-CONDITIONAL-LATITUDE-MUST-CARRY-A-STOP`:
-  the conditional carried a stop, the condition was observed on glass, and this is the verdict on it —
+  not merely provisional; there is **no open tripwire**. (The
+  conditional carried a stop, the condition was observed on glass, and this is the verdict on it —
   not a hedge left to rot inside the plan.)
 - **D4 — start polled, defer WAKEUP.** Confirmed. No 6th wire now.
 - **D5 — ratified:** downgrade "empirically verified" to what was actually shown (color verified;

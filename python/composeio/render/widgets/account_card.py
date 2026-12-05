@@ -1,6 +1,6 @@
 """
 ComposeUX AccountCardWidget — the consolidated "Account" rail card
-([DEC-INTELLIGENCE-WIDGET-CONSOLIDATION], previs
+(previs
 ``docs/intelligence-console/previs/intelligence-consolidated.html`` rev 5).
 
 The windowed rate-limit bars (5-hour / 7-day) off ``self/rate_limit`` plus a
@@ -61,8 +61,7 @@ def _signin_tri(canvas: Canvas, x: float, cy: float, w: float, h: float,
 
 
 class AccountCardWidget(Widget):
-    """The consolidated Account rail card ([DEC-INTELLIGENCE-WIDGET-
-    CONSOLIDATION])."""
+    """The consolidated Account rail card."""
 
     def __init__(self, widget_id: str, *,
                  account_id: Optional[str] = None,

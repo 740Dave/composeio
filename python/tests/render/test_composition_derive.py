@@ -300,7 +300,7 @@ def test_c13_appearance_kind_error_has_hint():
 
 
 def test_c13_missing_required_label_is_error():
-    # a 'base' context requires slot:radio@mode ([DEC-CXC-COMP-SLOT-DELIMITER-AT]
+    # a 'base' context requires slot:radio@mode (it
     # retired the legacy radio-button-group-bounding-box label); its ABSENCE is an
     # ERROR.  (A base WITH slot:radio@mode is conformant — see the positive test.)
     r = lint(_svg(_g("standard-ux-layout",

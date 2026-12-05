@@ -14,7 +14,7 @@ showed NO decisions — `self/decisions` was empty on the wire. Two layered caus
      feed never published.
   2. WIRING GAP (under-spec): even with the import fixed, NOTHING launched the feed. It
      was absent from BOTH `compose_projects/intelligence/console/data_sources.py` (the console's
-     in-process sources, [DEC-INPROCESS-SOURCES]) AND `start-console-daemons.sh`. The
+     in-process sources) AND `start-console-daemons.sh`. The
      console registered the decisions VIEWER LAUNCHER (spawns the window) but not the
      FEED (fills it) — so the window opened DARK. No spec said the feed must be a
      registered running source, so it drifted dark with no alarm.
@@ -158,7 +158,7 @@ def test_decisions_feed_emitter_is_retired_and_its_launcher_survives():
     [INV-DERIVED] exists to eliminate.
 
     ⛔ WHY THIS ASSERTION IS A GATE AND NOT A TAUTOLOGY. Retirement was DEFERRED once,
-    deliberately ([DEC-GRAPH-VIEWER-TRANSITION-SEQUENCING]): landing it early would have
+    deliberately: landing it early would have
     re-broken the just-fixed feed and stranded the launch bar's `_app/decisions/open`
     tile on a namespace nothing served. So this test pins the two things that had to be
     true BEFORE the emitter could go, and both are verifiable here:

@@ -4,7 +4,7 @@ identity, and the loader for the `defect` FactLattice profile.
 Split out from `core.py` so the identity rule (a symptom -> its DEFECT- node id)
 and the lifecycle/edge vocabulary are one small, testable surface. The `defect`
 profile itself is `defect-profile.yaml` (a NEW CONSUMER of the ONE FactLattice
-engine, [DEC-ONE-FACTLATTICE-PARSER] — never a second engine); this module loads
+engine — never a second engine); this module loads
 it and hands it to `factlattice.parse()`/`lint()` exactly as decision_ops hands
 the ComposeIO profile.
 

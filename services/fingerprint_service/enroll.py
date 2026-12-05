@@ -13,10 +13,10 @@ slot ([CXC-FPSVC-SCEN-ENROLL-KEYS-BY-LOGICAL]). The enroll command shape is
 [DD-FPBUS-ENROLL-READBACK-SHAPE] ``<dev>/result/enroll/complete {person,
 ordinal, template_ref, request_id}``.
 
-[DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F] — the readback used to carry
+The readback used to carry
 the raw template BYTES inline (``data["template"]``), which a JSON bus transport
 cannot serialise (DP-CIO-18) — the exact defect class
-[DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18] closed in the opposite
+that the roster push had closed in the opposite
 (SERVICE->DEVICE) direction. This is that fix's mirror: the device side (the
 station/reference-device harness that captured the bytes) uploads them to the
 SAME dedicated ``fingerprint_template_store`` (never bus_storage) under a fresh
@@ -76,8 +76,8 @@ class EnrollOrchestrator:
     bus: FingerprintBusSink
     source: str = "fingerprint_service"
     readback_capable: Callable[[str], bool | None] | None = None
-    # The template-store GET seam ([DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-
-    # A4128F]): uri -> bytes, matching ``composeio.resolve.resolve_bytes``
+    # The template-store GET seam:
+    # uri -> bytes, matching ``composeio.resolve.resolve_bytes``
     # exactly. Defaults to the REAL dedicated store; a test injects an
     # in-memory fake so the reference/integration suites never need a live
     # HTTP server. Never bus_storage's resolve_bytes target — only ever called
@@ -129,8 +129,8 @@ class EnrollOrchestrator:
         ordinal). The device already allocated and owns the slot; no slot appears
         in this record ([CXC-FPSVC-SCEN-ENROLL-KEYS-BY-LOGICAL]).
 
-        The wire template is a `fingerprint://` reference
-        ([DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F]), resolved here to
+        The wire template is a `fingerprint://` reference,
+        resolved here to
         the real bytes before the superset upsert — the superset itself still
         holds raw bytes, exactly as it always has; only the WIRE shape
         changed."""

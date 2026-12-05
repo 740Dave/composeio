@@ -23,7 +23,7 @@ REPO_ROOT = os.path.abspath(os.path.join(PY_ROOT, os.pardir))
 if PY_ROOT not in sys.path:
     sys.path.insert(0, PY_ROOT)
 
-# [DEC-CONSOLE-CHAT-ID-PARAM] the chat topics DERIVE from the scene's one
+# the chat topics DERIVE from the scene's one
 # chat_id line — see console_scene_ids for why hardcoding them is wrong.
 from tests.render.console_scene_ids import chat_ns
 from composeio.render.skia_backend import SkiaCanvas
@@ -248,7 +248,7 @@ def test_threshold_edit_publishes_config_namespace():
 
 
 def test_threshold_edit_direct_writes_meta_file_preserving_all_keys(tmp_path):
-    """[DEC-HANDOVER-MEASURED] (supersedes D13): with a meta_path, a threshold
+    """(supersedes D13) With a meta_path, a threshold
     edit DIRECT-WRITES lifecycle.compact_threshold into the meta-object file
     (read-modify-write) — preserving EVERY other key — and does NOT publish."""
     import json
@@ -345,7 +345,7 @@ def test_configuration_is_the_fourth_console_tab():
     tabs = [w for w in walk(comp.root) if isinstance(w, ConsoleTabWidget)]
     assert len(tabs) == 1
     # Configuration is the last console tab.  The Canvas tab was RETIRED
-    # ([DEC-CANVAS-TAB-RETIRED], 2026-07-24 — "basically replaced by
+    # (2026-07-24 — "basically replaced by
     # doc-viewer"), so Projects + Configuration slide up.  [CXC-ICP-S5-DASHBOARD]
     # adds a Dashboard tab between Projects and Configuration.
     assert tabs[0].labels == ["Collaboration", "Artifacts",
@@ -373,7 +373,7 @@ def test_scene_declares_meta_and_config_namespaces_additively():
     from composeio.render.engine.parser import parse_compose_yaml
     comp = parse_compose_yaml(SCENE)
     subbed = [ns for ns, _ in comp.subscriptions]
-    # [DEC-DOCVIEWER-WINDOW] the three doc-browser OVERLAYS that each subscribed
+    # the three doc-browser OVERLAYS that each subscribed
     # self/meta are GONE.  [CXC-IC-CONFIG-MASTERDETAIL] then split the bootstrap
     # manifest into THREE master/detail sections (Bootstrap Manifest / Identity /
     # Dusk Gifts), each a bootstrap_manifest instance consuming self/meta — so the
@@ -399,7 +399,7 @@ def test_frozen_tab_binding_set_is_intact():
     from composeio.render.engine.parser import parse_compose_yaml
     comp = parse_compose_yaml(SCENE)
     subbed = set(ns for ns, _ in comp.subscriptions)
-    # [DEC-CONSOLE-CHAT-ID-PARAM] the chat leg is id-PARAMETERISED now, so the
+    # the chat leg is id-PARAMETERISED now, so the
     # frozen set derives the same `$chat_id` the scene does — asserting the literal
     # would freeze WHICH intelligence the console talks to, when what is frozen is
     # the binding SHAPE.  The host-pinned telemetry legs stay literal on purpose:
@@ -419,7 +419,7 @@ def test_frozen_tab_binding_set_is_intact():
         # console-level tab + model picker seams
         "_app/console/tab", "_app/model_picker",
         # (Canvas tab + its thread/architect/diagram binding were RETIRED
-        #  2026-07-24 — [DEC-CANVAS-TAB-RETIRED]; no longer a frozen sub.)
+        #  2026-07-24; no longer a frozen sub.)
     }
     assert not (frozen_subs - subbed), \
         f"frozen subscriptions dropped: {frozen_subs - subbed}"

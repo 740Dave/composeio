@@ -1,6 +1,6 @@
 """Enforcing regression for the STALE-CODE / live-freshness defect (2026-07-24).
 
-THE DEFECT ([INSIGHT-STALE-CODE-IS-A-FRESHNESS-CLASS]): a decision write lands in the
+THE DEFECT: a decision write lands in the
 source `.lts`, but `lts_find`/`lts_node` and the boot-read returned STALE until a manual
 process BOUNCE. Root cause was stale CODE (the running `factlattice_engine.server` predated
 the propagated `[MECH-SELFHEAL]` self-heal), NOT a stale file — the `.lts` file is the

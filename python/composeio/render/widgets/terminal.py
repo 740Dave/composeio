@@ -276,7 +276,7 @@ class TerminalWidget(Widget):
     precisely to scope the resulting damage to one widget.  The widget never touches
     emulator state from the reader thread and never calls mark_dirty / add_full — a
     terminal that marks full damage per chunk would hold the 1280x1300 console at ~19 fps
-    forever ([DEC-DAMAGE-FANIN-SCOPE], which David caught on FEEL while the machine tests
+    forever (which David caught on FEEL while the machine tests
     were green)."""
 
     def __init__(self, widget_id: str, *,
@@ -332,7 +332,7 @@ class TerminalWidget(Widget):
         # the child spawned here on 2026-08-12 inherited the repo as its project key and wrote
         # the SAME `MEMORY.md` as its host, live.  The invariant already existed in the OTHER
         # spawn path (`IntelligenceHost.spawn`); it was never taught to this one — which is
-        # [INSIGHT-FORK-DIVERGENCE-IS-A-CLASS], not an oversight.  Both paths now resolve
+        # fork divergence, not an oversight.  Both paths now resolve
         # through `project_dir_for(role)`, one function, one definition site.
         #
         # An explicit `cwd:` in the scene still wins (a probe, a test); an absent role leaves it

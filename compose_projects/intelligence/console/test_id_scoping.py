@@ -117,7 +117,7 @@ def test_the_scoped_set_is_nonempty_and_id_carrying():
     assert all(any(f"/{i}/" in ns for i in known) for ns in scoped), scoped
     # spot-check the load-bearing ones are present and scoped.
     # thread/architect/diagram dropped with the retired Canvas tab
-    # ([DEC-CANVAS-TAB-RETIRED], 2026-07-24) — its only consumer is gone.
+    # (2026-07-24) — its only consumer is gone.
     # `thread/architect/narration` is still here — it is the HOST pane's narration leg
     # now rather than a leg of a single bespoke thread, and it must not go missing in
     # either form.

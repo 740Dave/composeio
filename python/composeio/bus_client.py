@@ -9,10 +9,10 @@ sources each constructed their own `mqtt.Client()` — and each client's paho
 network loop ran its own thread. All of that traffic is intra-app:
 the widgets subscribing it live in the SAME process.
 
-WHY IT LOOKED LIKE THAT, AND WHY THE REASON EXPIRED. Per
-[DEC-BUS-ENVELOPE-RAW-PAHO] (2026-07-19), a per-source client with a unique
+WHY IT LOOKED LIKE THAT, AND WHY THE REASON EXPIRED. As
+decided on 2026-07-19, a per-source client with a unique
 client-id was a deliberate fix for an rc=7 client-id collision — back when these
-were separate OS PROCESSES. [DEC-INPROCESS-SOURCES] (2026-07-22) made them daemon
+were separate OS PROCESSES. The change of 2026-07-22 made them daemon
 THREADS inside one console process. The reason expired at that moment; the
 pattern did not, and reached 17 sites. That is the definition of a vestige.
 
@@ -59,7 +59,7 @@ supervised-loop sequence `MQTTTransport.start()` uses ([CXC-SOB-NETWORK-LOOP-SUR
 AN OUTAGE IS LOUD, NOT A QUIET RETRY. Retrying is not hiding: a broker that is
 unreachable or refuses us is a misconfiguration somebody must see (the old
 broker was taken offline ON PURPOSE so that anything not yet repointed fails
-loudly, DEC-HOP-OLD-BROKER-OFFLINE-ON-PURPOSE-2026-11-27). So, per broker:
+loudly). So, per broker:
 
   * the FIRST failed connect logs at ERROR on the `composeio.bus_client`
     logger and names the broker host:port exactly as configured;
@@ -163,7 +163,7 @@ def acquire(mqtt_url: str, *, label: str, will_subscribe: bool = False,
             client = client_factory()
         else:
             # A STABLE shared client-id: one connection means one id, so the
-            # rc=7 collision [DEC-BUS-ENVELOPE-RAW-PAHO] worked around is now
+            # rc=7 collision that the client per source worked around is now
             # structurally impossible rather than merely avoided.
             client = _new_client(f"composeio-shared-pub-{host}")
         _start(client, host, port, keepalive)

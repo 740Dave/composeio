@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """daemon_watch — the HEARTBEAT/CANARY liveness watcher for the persistent
-ComposePlatform console daemons ([DEC-CAROUSEL-PLATFORM-CALLS-SETTLED], DSD D5).
+ComposePlatform console daemons (DSD D5).
 
 WHY IT EXISTS: decision-ops silently ran as 3 duplicate `decision_ops.mcp_server`
 instances (observed 2026-07-30) with NO signal — the singleton flock
@@ -17,7 +17,7 @@ missing signal: it POLLS every daemon's liveness every ~5s and
 
 TWO LIVENESS SIGNALS, unioned (the crux — a console daemon can run either way):
   * FLOCK (primary): most console daemons now run IN-PROCESS on daemon THREADS of
-    the console runtime ([DEC-INPROCESS-SOURCES]); there is NO separate process to
+    the console runtime; there is NO separate process to
     pgrep, only the per-role singleton flock the thread holds (whose recorded pid
     is the console runtime's). So liveness = "is a live process HOLDING the
     role's flock?" — probed non-destructively by a try-acquire (LOCK_EX|LOCK_NB):
@@ -106,8 +106,8 @@ class DaemonSpec:
     episodic: bool = False
     # per_session: exactly one instance is spawned PER CLAUDE SESSION, so N live
     #   processes means N sessions, not a fork. `decision_ops_mcp` is the case —
-    #   it is a stdio MCP CHILD of each session that registers it
-    #   ([DEC-2026-07-24-STALENESS-FIX-AND-RECONCILE-STRATEGY]), so an ABSOLUTE
+    #   it is a stdio MCP CHILD of each session that registers it,
+    #   so an ABSOLUTE
     #   count cannot distinguish "4 sessions open" from "a duplicate fork". Until
     #   the check is made session-count-aware, report the count but never raise a
     #   DUPLICATE. NOTE this deliberately gives up the signal this module was
@@ -158,8 +158,8 @@ def default_registry(ident: str = DEFAULT_ID,
         # roster (roster 18 / this registry / start-console-daemons.sh 13) and
         # under-watched by two. The durable fix is to DERIVE the console-data-layer
         # slice of this registry from build_console_sources and keep only the
-        # non-roster entries below (launchers, MCP, storage) explicit —
-        # [DEC-BUILT-TESTED-NEVER-REGISTERED-IS-A-CLASS].
+        # non-roster entries below (launchers, MCP, storage) explicit,
+        # so that nothing is built and tested but never registered.
         DaemonSpec("memory_publisher", "memory-publisher-{id}",
                    "memory_publisher.py", note="self/<id>/memories index"),
         DaemonSpec("lts_engine_status", "lts-engine-status",

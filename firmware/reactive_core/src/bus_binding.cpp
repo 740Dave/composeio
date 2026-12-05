@@ -1,8 +1,6 @@
 /*
  * bus_binding.cpp (Arduino) — the ARDUINO sibling of cyd/src/bus_binding.cpp.
- * [SPEC:CXC-REPOINT] [DEC-BUS-BINDING-IS-STATE-NOT-A-COMMAND]
- *                    [DEC-REPOINT-ESCAPE-HATCH-IS-TWO-STAGE]
- *                    [DEC-REPOINT-RESCUE-FLOOR-IS-COMPILED-IP]
+ * [SPEC:CXC-REPOINT]
  *
  * WHERE is this board's ComposeBus?  Same answer, same record shape, same NVS
  * key layout as the ESP-IDF glue — only the platform primitives differ:
@@ -47,7 +45,7 @@
 #include "bus_uri.h"            /* mqtt:// host+port split for the floor        */
 
 /* --- Compiled rescue floor (the ONE address a bus message cannot corrupt) ---
- * [DEC-REPOINT-RESCUE-FLOOR-IS-COMPILED-IP]: a COMPILED IP, never a `.local`
+ * A COMPILED IP, never a `.local`
  * mDNS name (mDNS does not resolve on these boards; the escape hatch erases
  * NVS -> boots this floor -> always works, so the device is brick-proof).
  * These come from reactive_core's existing build_flags (platformio.ini): the
@@ -272,8 +270,8 @@ static BusBinding compiled_floor(void) {
      * mirrors the store (see cyd/src/bus_binding.cpp).  Nothing reads it. */
     snprintf(b.docs,  sizeof(b.docs),  "%s", BUS_STORAGE_URL);
     /* mqtt floor = compiled IP derived from the store host + MQTT_PORT, so it
-     * is NEVER the `.local` MQTT_BROKER default ([DEC-REPOINT-RESCUE-FLOOR-IS-
-     * COMPILED-IP]).  An explicit -DMQTT_BROKER_URI overrides. */
+     * is NEVER the `.local` MQTT_BROKER default.
+     * An explicit -DMQTT_BROKER_URI overrides. */
 #ifdef MQTT_BROKER_URI
     snprintf(b.mqtt, sizeof(b.mqtt), "%s", MQTT_BROKER_URI);
 #else
@@ -359,7 +357,7 @@ void bus_binding_boot_init(const char* device_id, uint32_t confirm_window_s) {
     if (device_id && device_id[0])
         snprintf(s_device_id, sizeof(s_device_id), "%s", device_id);
 
-    /* Two-stage escape hatch ([DEC-REPOINT-ESCAPE-HATCH-IS-TWO-STAGE]). */
+    /* Two-stage escape hatch. */
     uint32_t hold = measure_hatch_hold();
     HatchAction act = binding_hatch_action(hold, CXC_ESCAPE_HATCH_SHORT_MS,
                                            CXC_ESCAPE_HATCH_LONG_MS);

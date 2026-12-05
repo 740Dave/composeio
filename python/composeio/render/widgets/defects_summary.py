@@ -20,8 +20,7 @@ RECURRENCE) · the recurrence rate · the fix-resistant leaders (symptom + attem
 count + status) — the "5 attempts all touched X" pattern a blind re-dig misses.
 
 A dashboard-category widget: ``region_affinity {dashboard}`` + a dashboard-sized
-``min_size`` steer it onto the composable Dashboard grid (the fit-aware placement,
-[DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D1).
+``min_size`` steer it onto the composable Dashboard grid (the fit-aware placement).
 
 Damage discipline ([CXC-R-DAMAGE]): every bus update calls
 ``self.request_redraw()`` ONLY, and only on a REAL content change — an always-

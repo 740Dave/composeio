@@ -37,7 +37,7 @@ from composeio.maker.svg_resources import (  # noqa: E402
 
 # The semantic palettes MOVED to a dedicated file (David 2026-07-31) — the themes
 # sit directly under a layer with NO `semantic_color_palettes` wrapper.  This is
-# the canonical palette source now ([DEC-COLONIAL-OS-SVG-IS-SOURCE-OF-TRUTH]).
+# the canonical palette source now.
 # Public tree: a NEUTRAL fixture with the same dedicated-file layout (four themes directly under a layer,
 # no wrapper group). The project artwork and its ratified palette are checked in the project repo.
 SEMANTIC_COLORS_SVG = os.path.join(

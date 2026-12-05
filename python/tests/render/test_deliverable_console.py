@@ -1,6 +1,5 @@
 """
-Tests for the Deliverables render slice ([DEC-DELIVERABLE-HISTORY-WIDGET],
-the FULL remaining previs surface):
+Tests for the Deliverables render slice (the FULL remaining previs surface):
 
   A. DeliverableAlertWidget — the deliverable/new live-alert banner
      (shows on a monitor alert payload, Open publishes
@@ -28,7 +27,7 @@ REPO_ROOT = os.path.abspath(os.path.join(PY_ROOT, os.pardir))
 if PY_ROOT not in sys.path:
     sys.path.insert(0, PY_ROOT)
 
-# [DEC-CONSOLE-CHAT-ID-PARAM] the chat topics DERIVE from the scene's one
+# the chat topics DERIVE from the scene's one
 # chat_id line — see console_scene_ids for why hardcoding them is wrong.
 from tests.render.console_scene_ids import chat_ns
 from composeio.render.skia_backend import SkiaCanvas
@@ -538,7 +537,7 @@ def test_scene_declares_alert_and_tab_namespaces():
     assert "deliverable/modified" in subbed
     assert "_app/console/tab" in subbed
     # FROZEN WIRING: moving collaboration INSIDE the tab changed no binding
-    # [DEC-CONSOLE-CHAT-ID-PARAM] the chat leg derives from the scene's ONE
+    # the chat leg derives from the scene's ONE
     # chat_id line; the host-pinned telemetry legs stay literal (they do NOT follow it).
     for frozen in ("thread/architect/narration", chat_ns("out"),
                    chat_ns("in"), "self/architect/context_pct",
@@ -559,9 +558,9 @@ def test_scene_tab_tree_hosts_both_surfaces():
     tabs = [w for w in comp.root.iter_widgets()
             if isinstance(w, ConsoleTabWidget)]
     assert len(tabs) == 1
-    # [DEC-CANVAS-TAB-RETIRED, David 2026-07-24] the Canvas tab was REMOVED —
+    # David 2026-07-24: the Canvas tab was REMOVED —
     # "basically replaced by doc-viewer".  Collaboration + Artifacts remain
-    # pages 0-1; Projects ([DEC-PROJECT-STRUCTURE]) + Configuration
+    # pages 0-1; Projects + Configuration
     # ([CXC-IC-META]) slide up.  [CXC-ICP-S5-DASHBOARD] inserts a Dashboard tab.
     assert tabs[0].labels == ["Collaboration", "Artifacts",
                               "Projects", "Dashboard", "Configuration"]
@@ -597,7 +596,7 @@ def test_scene_headless_render_both_tabs(tmp_path):
 
 
 def test_banner_overlays_the_thread_and_stays_clickable():
-    """[DEC-BANNER-OVERLAY-NOT-SLOT] the banner holds no column space, and
+    """The banner holds no column space, and
     Open/Dismiss still hit-test.
 
     This asserts the thing that actually broke: the reverted zero-height
@@ -620,7 +619,7 @@ def test_banner_overlays_the_thread_and_stays_clickable():
         # The banner overlays the STAGE (the fleet row), not one pane's thread: it is
         # console-self, about the shared ledger, so it cannot belong to a pane
         # ([CXC-FC-SPLIT-RULE]).  It still overlays rather than reserving a slot —
-        # [DEC-BANNER-OVERLAY-NOT-SLOT], David on glass: "reserving a 46px by 908px wide
+        # David on glass: "reserving a 46px by 908px wide
         # space for an occasionally appearing banner doesn't seem like a good use of
         # screen real-estate".
         assert tr.y <= br.y and tr.y + tr.h >= br.y + br.h
@@ -643,7 +642,7 @@ def test_banner_overlays_the_thread_and_stays_clickable():
 
 
 # =============================================================================
-# [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the consolidated rail — three cards
+# the consolidated rail — three cards
 # + the header avatar replace six rail cards; the picker publishes
 # self/model/select; the frozen thread/composer/tab/banner wiring is intact.
 # =============================================================================
@@ -694,7 +693,7 @@ def test_scene_frozen_wiring_intact_after_consolidation():
                    "self/architect/effort", "self/architect/output_tokens", "self/deliverables",
                    "self/architect/avatar/expression"):
         # thread/architect/diagram dropped with the retired Canvas tab
-        # ([DEC-CANVAS-TAB-RETIRED], 2026-07-24) — its only consumer is gone.
+        # (2026-07-24) — its only consumer is gone.
         assert frozen in subbed, frozen
     # the three consolidation namespaces are declared
     declared = [n.get("name") for n in comp.namespaces]
@@ -801,7 +800,7 @@ def test_intelligence_card_usage_formatter():
 
 
 def test_intelligence_card_memory_gauge_renders_and_colors_by_status():
-    # [DEC-MEMORY-BLOAT-MONITOR] the automemory bar seated above the % readout:
+    # the automemory bar seated above the % readout:
     # it ingests self/memory, draws the pct, and warms by status.
     from composeio.render.widgets import IntelligenceCardWidget
     w = IntelligenceCardWidget("ic")

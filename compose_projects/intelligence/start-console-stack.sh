@@ -3,7 +3,7 @@
 # STACK: the console GUI + the always-on Launch Bar ribbon + its app_launcher daemon
 # ([SPEC:CXC-LAUNCHBAR] [CXC-LB-AUTOSTART]).
 #
-# WHY THIS EXISTS (DEFECT-LAUNCH-BAR-RIBBON-NOT-RUNNING, David 2026-08-04):
+# WHY THIS EXISTS (David 2026-08-04):
 #   The contract "the Launch Bar autostarts WITH the console" (David 2026-07-29) lived ONLY as
 #   prose in the bounce-console skill runbook — never in a spec invariant, never in a code launch
 #   path. So EVERY launch path that did not manually re-run the skill's ribbon block (the console
@@ -21,8 +21,8 @@
 # surface_absent; until 2026-11-26 this was a pgrep guard), so this is safe to run on every bounce
 # and safe for a KeepAlive-less LaunchAgent RunAtLoad.
 #
-# ⛔ THE (former) pgrep GUARD WAS A FAST PATH, NOT THE GUARANTEE ([CXC-IC-SURFACE-SINGLETON],
-# DEFECT-TWO-CONSOLES-SPAWNED-THEN-KILLED, David 2026-08-15). This comment used to end "Re-running
+# ⛔ THE (former) pgrep GUARD WAS A FAST PATH, NOT THE GUARANTEE
+# ([CXC-IC-SURFACE-SINGLETON], David 2026-08-15). This comment used to end "Re-running
 # it never doubles a live surface." It could not promise that, and the promise is what let the
 # duplicate-console defect live:
 #   (1) ADVISORY. The guard binds THIS script and nothing else. console_supervisor's start() is
@@ -36,7 +36,7 @@
 # ([CXC-IC-SURFACE-SINGLETON]): a second console yields whatever this script decides.
 #
 # SESSION PIN (best-effort): the console's three transcript-dependent in-process sources
-# ([DEC-INPROCESS-SOURCES]) only start when the console can resolve WHICH transcript is this
+# only start when the console can resolve WHICH transcript is this
 # session's; we derive the pin from CLAUDE_CODE_SESSION_ID (never `ls -t`-guess,
 # [CXC-IC-SELF-IDENTITY]). At LOGIN there is no Claude session yet, so the pin is absent and the
 # console renders its UX with telemetry dark until a session attaches (via transport.sh) — that is
@@ -78,7 +78,7 @@ echo "console stack -> bus $MQTT  repo=$REPO_ROOT  logs=$LOG_DIR"
 # member_probe --scene <scene> | --role <role> — ask the member's OWN host lock whether it is up.
 # Exit 0 = held (stdout: holder pid), 1 = free, anything else = could not probe.
 #
-# WHY A LOCK, NOT THE PROCESS TABLE (DEFECT-CONSOLE-STACK-CONSOLE-RIBBON-APP-A37C0E, 2026-11-26).
+# WHY A LOCK, NOT THE PROCESS TABLE (2026-11-26).
 # The guards used to infer membership from command-line text (`pgrep -f <token>`), and text
 # failed in both directions. (1) A shell that merely MENTIONED a member counted as one: a
 # caller's `zsh -c "… pgrep -f intelligence.tools.app_launcher"` made the bringup print "=
@@ -134,7 +134,7 @@ member_status() { local out; out="$(member_probe "$@" 2>/dev/null)" && echo "${o
 # stdin from /dev/null and output to <log>. It returns only AFTER the member has left this
 # script's process group.
 #
-# WHY (DEFECT-CONSOLE-STACK-CONSOLE-RIBBON-APP-A37C0E, 2026-11-26): this script used `nohup cmd
+# WHY (2026-11-26): this script used `nohup cmd
 # &`, and the LaunchAgent comment called that "detached". It is not. nohup ignores SIGHUP and
 # nothing else, so every member stayed in THIS script's process group. The LaunchAgent runs this
 # script as a one-shot job, and when a launchd job exits, launchd SIGTERMs whatever is left in its

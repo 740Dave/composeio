@@ -1,5 +1,5 @@
 """
-Tests for the in-app DOC-BROWSER overlay ([DEC-INAPP-MARKDOWN-VIEWER]): a
+Tests for the in-app DOC-BROWSER overlay: a
 modal popup with a LEFT doc list + a RIGHT read-only markdown viewer, opened by
 a doc-path publish on the OPEN seam.
 

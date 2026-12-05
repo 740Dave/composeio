@@ -1,4 +1,4 @@
-"""`_bus/time` is a 1 Hz TIME SIGNAL — [DEC-BUS-TIME-IS-A-REAL-1HZ-SIGNAL].
+"""`_bus/time` is a 1 Hz TIME SIGNAL.
 
 WHAT IT WAS.  `_publish_bus_time` had exactly one caller repo-wide — `Bus.start()`
 — so it fired ONCE, publishing `int(time.time())` and never again.  Nothing

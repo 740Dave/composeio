@@ -144,8 +144,7 @@ class AssetChangeNotifier:
             # Explicit GLOBAL scope + json engine. GLOBAL so the event leaves the process
             # onto MQTT; json so the free-form hash dict is accepted (a strict engine
             # would reject it — the engine-mismatch SIGABRT hazard). Explicit rather than
-            # AUTO to avoid the local-if-self-subscribed heuristic
-            # ([DEC-COMPOSER-SEND-GLOBAL-SCOPE]).
+            # AUTO to avoid the local-if-self-subscribed heuristic.
             bus.register_namespace(namespace, engine_config="json", scope=Scope.GLOBAL)
         except Exception as exc:  # noqa: BLE001 — environment, never fatal to storage
             logger.error(

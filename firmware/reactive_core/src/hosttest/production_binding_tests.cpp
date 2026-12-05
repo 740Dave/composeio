@@ -1,8 +1,7 @@
 /*
  * production_binding_tests.cpp — the D9 STRUCTURAL GUARD, proven on the host.
  * [SPEC:CXC-FPHAL] [DEC-R503-MOCK-STRUCTURAL-GUARD] (David 2026-08-24)
- * [CXC-FPHAL-MATCH-USES-ENROLL-SENSOR]  closes
- * DEFECT-ARMED-ROSTER-LOADED-R503-DEVICE-78C389.
+ * [CXC-FPHAL-MATCH-USES-ENROLL-SENSOR]
  *
  * Compiled ONLY in env:native_prod_binding, which DELIBERATELY does NOT define
  * FP_ALLOW_MOCK and does NOT link mock_r503_hal.cpp — the exact production
