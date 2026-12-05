@@ -589,8 +589,8 @@ def test_NEG_a_weakened_job_lets_a_file_of_the_change_in(world, fault):
 
 # ---- by hand and in the commit hook ----------------------------------------------------------------------------------------------
 
-def by_hand(world, *mode, python=sys.executable, **env):
-    world.git("update-ref", "refs/remotes/origin/main", world.main)
+def by_hand(world, *mode, python=sys.executable, main=None, **env):
+    world.git("update-ref", "refs/remotes/origin/main", main or world.main)
     return world.run("bash", "scripts/function-limits.sh", *mode, env={"PYTHON": str(python), **env})
 
 
@@ -706,3 +706,105 @@ def test_the_commit_hook_runs_it(world):
         assert r.returncode == want and ("BLOCKED by the limits" in r.stderr) is bool(want), r.stdout + r.stderr
         assert want or OK in r.stdout, r.stdout
     world.change(None, {})
+
+
+# ---- a revert: what stood on main before may come back in one step --------------------------------------------------------------
+
+LESS = json.dumps({**{m: {} for m in MEASURES}, "arguments": {"old.py::g": 7}})  # main's baseline once f is under the limits
+LANDED = {  # name: the files of a change that lands on main and is then reverted
+    "a split": {"old.py": old(f=10), BASELINE: LESS},
+    "a function renamed": {"old.py": "\n\n".join([ifs(10, "walk"), args(7), "def small():\n    return 1\n"]), BASELINE: LESS},
+    "a file renamed": {"old.py": None, "moved.py": old(), BASELINE: baseline("moved.py")},
+    "a split, and a new file": {"old.py": old(f=10), BASELINE: LESS, "extra.py": "def x():\n    return 1\n"},
+}
+
+
+def reverted(world, landed):
+    """-> (main with LANDED[landed] on it, `git revert` of that commit), which is checked out."""
+    main = world.change(world.main, LANDED[landed])
+    world.git("revert", "--no-edit", main)
+    return main, world.git("rev-parse", "HEAD")
+
+
+def judged(world, head, main, says):
+    """The job's step on both events and the script by hand: each says SAYS. -> the logs."""
+    logs = []
+    for event in ({}, {"EVENT": "merge_group", "BASE_SHA": main}):
+        r = world.step(head, main=main, **event)
+        assert_says(r, says)
+        logs.append(r.stdout + r.stderr)
+    r = by_hand(world, main=main)
+    assert says in r.stdout + r.stderr and (r.returncode == 0) is (says == OK), r
+    return logs
+
+
+@needs_ruff
+@pytest.mark.parametrize("landed", ["a split", "a function renamed", "a file renamed"])
+def test_a_revert_passes_in_one_step(world, landed):
+    main, head = reverted(world, landed)
+    for log in judged(world, head, main, OK)[:2]:
+        if landed != "a file renamed":  # a file that git sees renamed back takes its entries along, as any rename does
+            assert f"complexity_ratchet: old.py::f is back, byte for byte as it stood at {world.before[:12]}\n" in log, log
+            assert f"function_limits_baseline: old.py::f came back with its entries, as it stood at {world.before[:12]}\n" in log, log
+            assert f"none added or raised since {main[:12]}, but 1 by a revert)" in log, log
+    world.change(None, {})
+
+
+@needs_ruff
+def test_a_revert_without_its_baseline_lines_is_repaired_by_update(world):
+    main, _ = reverted(world, "a split")
+    head = world.change(None, {BASELINE: LESS})
+    for log in judged(world, head, main, "old.py::f: complexity 13, limit 10: its exact text stood here at"):
+        assert "so it may return at 13; the baseline has none: run `update`" in log, log
+    r = by_hand(world, "update", main=main)
+    assert r.returncode == 0 and f"old.py::f is back, byte for byte as it stood at {world.before[:12]}" in r.stdout, r
+    assert json.loads((world.repo / BASELINE).read_text()) == json.loads(baseline())
+    judged(world, world.change(None, {}), main, OK)
+
+
+CHANGED_SINCE = old().replace("    return 1\n\n\ndef g", "    return 2\n\n\ndef g")  # f differs from every text it had, g as it was
+assert CHANGED_SINCE.count("return 2") == 1
+NOT_EXCUSED = {  # name: (what is reverted or None for a change of main, the files after it, what the step and the script say)
+    "a function changed since it stood on main": ("a split", {"old.py": CHANGED_SINCE}, "old.py::f: complexity 13, limit 10: NEW function"),
+    "a new function over a limit in a file with history": (None, {"old.py": old() + "\n\n" + ifs(11, "n")}, "old.py::n: complexity 11, limit 10: NEW"),
+    "a revert and an entry more": ("a split", {BASELINE: baseline(complexity={"not/there.py::n": 40})}, "not/there.py::n: complexity 40 was ADDED"),
+    "a revert and an entry higher than it was": ("a split", {BASELINE: baseline(complexity={"old.py::f": 14})}, "may return at 13; the baseline has 14"),
+    "a revert and an entry for the file it took away": ("a split, and a new file", {BASELINE: baseline(complexity={"extra.py::x": 40})},
+                                                        "extra.py::x: complexity 40 was ADDED"),
+}
+
+
+@needs_ruff
+@pytest.mark.parametrize("case", NOT_EXCUSED)
+def test_what_a_revert_does_not_excuse(world, case):
+    landed, files, says = NOT_EXCUSED[case]
+    main, _ = reverted(world, landed) if landed else (world.main, world.change(world.main, {}))
+    judged(world, world.change(None, files), main, says)
+    world.change(None, {})
+
+
+def only_down(world, main, head):
+    (world.root / "mains.json").write_text(world.git("show", f"{main}:{BASELINE}"), encoding="utf-8")
+    return world.run(sys.executable, "-E", "-B", REPO / ONLY_DOWN, "--root", world.repo, "--base", main, "--head", head,
+                     "--baseline", world.root / "mains.json", "--tree-baseline", world.repo / BASELINE)
+
+
+def test_the_baseline_check_lets_back_what_the_tool_lets_back(world):
+    """Both sides of the one rule, without ruff: the entries of a function that returns as it stood, and none of one changed since."""
+    main, head = reverted(world, "a split")
+    r = only_down(world, main, head)
+    assert r.returncode == 0 and f"old.py::f came back with its entries, as it stood at {world.before[:12]}" in r.stdout, r
+    head = world.change(None, {"old.py": CHANGED_SINCE})
+    r = only_down(world, main, head)
+    assert r.returncode == 1 and "old.py::f: complexity 13 was ADDED" in r.stderr and "came back" not in r.stdout, r
+    world.change(None, {})
+
+
+@needs_ruff
+def test_the_script_refuses_a_shallow_clone(world, tmp_path):
+    """A revert passes by main's history, so a clone without it could refuse what the job lets through."""
+    world.git("update-ref", "refs/heads/short", world.change(world.main, {}))
+    world.git("clone", "-q", "--depth", "1", "--branch", "short", f"file://{world.repo}", tmp_path / "short")
+    for mode, code, stream in (("check", 2, "stderr"), ("update", 2, "stderr"), ("staged", 0, "stdout")):
+        r = world.run("bash", "scripts/function-limits.sh", mode, cwd=tmp_path / "short", env={"PYTHON": sys.executable})
+        assert r.returncode == code and "this clone is shallow: run git fetch --unshallow" in getattr(r, stream), (mode, r)

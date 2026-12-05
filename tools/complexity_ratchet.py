@@ -2,7 +2,7 @@
 """Five limits for every new and changed function, with a baseline of the old ones that can only go down.
 
     complexity_ratchet.py check  ...            default; see --help for the arguments
-    complexity_ratchet.py update ...            lower-only: drops fixed entries, lowers reduced ones, REFUSES to add or raise
+    complexity_ratchet.py update ...            drops fixed entries, lowers reduced ones, REFUSES to add or raise (but see A REVERT)
     complexity_ratchet.py update ... --force    an explicit, reviewed act: re-record everything as it is now
     complexity_ratchet.py report ...            print counts
 
@@ -24,6 +24,12 @@ WHAT A CHANGE IS: the parsed source of the two versions differs (decorators, sig
 layout and comments are no change. A nested function is part of what encloses it, as in ruff's numbers, so its change is a change of both; a
 class is no function, so a changed method leaves its siblings alone.
 
+A REVERT stays one step: a function that the change adds or changes passes when its exact text, from its first decorator to its end, stood
+in the same file under the same name at an earlier commit of the base's own line: --base and its first parents, where a merge commit counts
+with its result and not with the commits that it brought. The check names the function and the commit. The old number has to be back in the
+baseline, and no other: `update` with --base writes it. History is read only for a function that would be refused; a shallow clone is then
+a refusal.
+
 NESTING is reported by ruff at the outermost block. A block outside any function that nests a function too deep is named `file::<module>`.
 
 EXCEPTIONS, only for code shaped like a table (a parser, a state machine, a dispatch table): a JSON list of
@@ -38,10 +44,12 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime as dt
+import functools
 import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterator
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
@@ -137,6 +145,7 @@ def commit(root: Path, which: str, given: str) -> str:
     return proc.stdout.strip()
 
 
+@functools.cache  # functions of one file look at the same old versions
 def git(root: Path, *args: str) -> str:
     proc = subprocess.run(["git", *args], cwd=root, capture_output=True)
     if proc.returncode != 0:
@@ -158,6 +167,13 @@ def outside(text: str) -> str:
         return ast.dump(Strip().visit(ast.parse(text)))
     except SyntaxError:
         return ""
+
+
+def source(text: str, node: ast.AST) -> bytes:
+    """The exact text of the function NODE of TEXT, from the line of its first decorator to its end."""
+    first = min(part.lineno for part in (node, *node.decorator_list))
+    *lines, last = text.encode().splitlines(keepends=True)[first - 1 : node.end_lineno]
+    return b"".join([*lines, last[: node.end_col_offset]])
 
 
 def argument_count(node: ast.AST) -> int:
@@ -183,6 +199,7 @@ class Changes:
             for path in git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"):
                 self.before.setdefault(path, None)
         self.parsed: dict[str, tuple[dict, dict]] = {}
+        self.returned: dict[str, str | None] = {}  # {function: the commit where its text stood, None when there is none}
 
     def versions(self, file: str) -> tuple[dict[str, ast.AST], dict[str, ast.AST]]:
         if file not in self.parsed:
@@ -222,6 +239,39 @@ class Changes:
             return "NEW or CHANGED function: what you add or touch meets the limit; split it in this change"
         was = argument_count(before[qualname])
         return f"GAINED an argument, from {was}: a function over the limit may not; take one away" if argument_count(node) > was else None
+
+    def stood(self, name: str, key: str) -> str | None:
+        """The latest commit on the base's own line with the exact text of KEY, a function that this change may not leave as it is."""
+        if not self.fault(name, key):
+            return None
+        if key not in self.returned:
+            self.returned[key] = self.find(key)
+        return self.returned[key]
+
+    def find(self, key: str) -> str | None:
+        file, _, qualname = key.partition("::")
+        text = (self.root / file).read_bytes().decode("utf-8", errors="replace")
+        node = functions(text).get(qualname)
+        if node is None:
+            return None
+        if git(self.root, "rev-parse", "--is-shallow-repository").strip() != "false":
+            sys.exit(
+                f"complexity_ratchet: FAIL: {key} is over a limit, and whether its text stood there before can't be read: "
+                "this is a shallow clone; fetch all of its history"
+            )
+        wanted, same_name = source(text, node), qualname.partition("#")[0]
+        for commit_id, old in self.earlier(file):
+            if wanted in old.encode():
+                named = [n for q, n in functions(old).items() if q.partition("#")[0] == same_name]
+                if wanted in [source(old, n) for n in named]:
+                    return commit_id
+        return None
+
+    def earlier(self, file: str) -> Iterator[tuple[str, str]]:
+        """(commit, text) of FILE at every commit of the base's own line that changed it, the latest first."""
+        for commit_id in git(self.root, "rev-list", "--first-parent", "--full-history", self.base, "--", f":(literal){file}").split():
+            if git(self.root, "ls-tree", commit_id, "--", file):  # else this commit removed it
+                yield commit_id, git(self.root, "show", f"{commit_id}:./{file}")
 
 
 # ---- exceptions ------------------------------------------------------------------------------------------------------------
@@ -269,16 +319,31 @@ def baseline_fault(recorded: int | None, n: int) -> str | None:
     return f"INCREASED {recorded} -> {n}: bring it back" if n > recorded else None
 
 
+def return_fault(recorded: int | None, n: int, commit_id: str) -> str | None:
+    if recorded == n:
+        return None
+    return f"its exact text stood here at {commit_id[:12]}, so it may return at {n}; the baseline has {recorded or 'none'}: run `update`"
+
+
+def print_returned(changes: Changes | None) -> None:
+    for key, commit_id in (changes.returned if changes else {}).items():
+        if commit_id:
+            print(f"complexity_ratchet: {key} is back, byte for byte as it stood at {commit_id[:12]}")
+
+
 def check(over: Numbers, limits: dict[str, int], args: argparse.Namespace, changes: Changes | None, problems: list[str]) -> int:
     if not args.baseline.exists():
         print(f"complexity_ratchet: FAIL: baseline {args.baseline} is missing", file=sys.stderr)
         return 2
-    baseline = read_baseline(args.baseline, changes, args.tree_baseline)
+    baseline, own = read_baseline(args.baseline, changes, args.tree_baseline), rs.load_json(args.tree_baseline or args.baseline, {})
     for name, key, n in ((name, key, n) for name, numbers in over.items() for key, n in sorted(numbers.items())):
         fault = baseline_fault(baseline.get(name, {}).get(key), n) if name in args.baseline_measures else None
         fault = fault or (changes.fault(name, key) if changes else None)
+        if fault and changes and (commit_id := changes.stood(name, key)):
+            fault = return_fault(own.get(name, {}).get(key) if name in args.baseline_measures else n, n, commit_id)
         if fault:
             problems.append(f"{key}: {name} {n}, limit {limits[name]}: {fault}")
+    print_returned(changes)
     if problems:
         print(f"complexity_ratchet: FAIL: {len(problems)} problem(s):", *problems, sep="\n  ", file=sys.stderr)
         return 1
@@ -291,10 +356,12 @@ def update(over: Numbers, args: argparse.Namespace, changes: Changes | None) -> 
     over = {name: numbers for name, numbers in over.items() if name in args.baseline_measures}
     if args.baseline.exists() and not args.force:
         old = read_baseline(args.baseline, changes)
-        worse = [f"{key} ({name} {n})" for name in over for key, n in over[name].items() if n > old.get(name, {}).get(key, 0)]
+        higher = [(name, key, n) for name in over for key, n in over[name].items() if n > old.get(name, {}).get(key, 0)]
+        worse = [f"{key} ({name} {n})" for name, key, n in higher if not (changes and changes.stood(name, key))]
         if worse:
             print(f"complexity_ratchet: refusing to update: would add/raise {', '.join(sorted(worse)[:10])} (use --force)", file=sys.stderr)
             return 1
+    print_returned(changes)
     rs.dump_json(args.baseline, over)
     print(f"complexity_ratchet: recorded {counts(over)} -> {args.baseline}")
     return 0
