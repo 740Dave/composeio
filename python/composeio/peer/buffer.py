@@ -11,7 +11,7 @@ while the cross-seam session is down are RECORDED in capture order (the
   * a critical write buffered during the outage retains its ``cid`` so the
     origin's end-to-end ack survives the outage and resolves as ack-or-fault.
 
-Bounded like the MQTT pre-connect queue ([DEC-CONSOLE-MQTT-STARTUP-RACE]) so an
+Bounded like the MQTT pre-connect queue so an
 unreachable master cannot grow it without limit — the OLDEST non-critical frame
 is dropped first; critical frames are never dropped by the cap.
 """

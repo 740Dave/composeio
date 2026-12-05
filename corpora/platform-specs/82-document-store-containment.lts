@@ -1,5 +1,5 @@
 ---
-scope: "document_store (:8421) — the binary-blob write path only. NOT a full service conversion: [SPEC:CXC-BUSSTORE] (73-bus-storage.lts) already carries the pattern this node applies — a request-supplied path segment that becomes a filesystem path must resolve strictly inside its storage root, one primitive, every call site, no route exempt. That invariant was ratified for bus_storage after DEFECT-BUSSTORE-* found it missing from six of seven handlers. This node states the same invariant for document_store's binary blob store, which had the identical shape and the identical hole: DEFECT-DOCUMENT-STORE-WRITE-PATH-PUT-D8CCDE found `_blob_path` building `os.path.join(db_dir, 'blobs', collection, doc_id)` with no containment at all, so a PUT with a `../`-laden `doc_id` wrote outside `blobs/` before any DB gate ran."
+scope: "document_store (:8421) — the binary-blob write path only. NOT a full service conversion: [SPEC:CXC-BUSSTORE] (73-bus-storage.lts) already carries the pattern this node applies — a request-supplied path segment that becomes a filesystem path must resolve strictly inside its storage root, one primitive, every call site, no route exempt. That invariant was ratified for bus_storage after a review found it missing from six of seven handlers. This node states the same invariant for document_store's binary blob store, which had the identical shape and the identical hole: a later review found `_blob_path` building `os.path.join(db_dir, 'blobs', collection, doc_id)` with no containment at all, so a PUT with a `../`-laden `doc_id` wrote outside `blobs/` before any DB gate ran."
 audience: "factlattice-gap-analyzer, ruling this CURRENT against services/document_store/server.py once landed; the architect reviewing the fix; any future implementer of a document_store-shaped service (request-supplied id -> filesystem path) who should find this node before reinventing the primitive uncontained."
 boundary: "IN: the containment invariant for document_store's binary blob store (`_blob_path` / `put_binary` / `get_binary` / `delete_binary`) and the three HTTP routes that reach it. OUT: document_store's JSON document path (`_store.put`/`get`/`delete`), which is SQLite-keyed with no filesystem component and needs no guard; the JSON query surface; a full pass-1 conversion of the rest of the service, which this defect fix did not touch and does not claim to describe."
 not-this: "NOT a security review of document_store as a whole. NOT a claim that document_store is otherwise safe to expose beyond a trusted LAN — see [CXC-BUSSTORE-PRE-AUTH] for the sibling service's unresolved authentication question, which applies here with equal force and is equally unanswered for document_store."
@@ -13,8 +13,8 @@ created: 2026-08-20
 
 # document_store — binary write-path containment [SPEC:CXC-DOCSTORE]
 
-> This is a NARROW node, scoped to one invariant, written alongside the code that satisfies it
-> (`DEFECT-DOCUMENT-STORE-WRITE-PATH-PUT-D8CCDE`). It is not a conversion of `spec/`-side prose —
+> This is a NARROW node, scoped to one invariant, written alongside the code that satisfies it.
+> It is not a conversion of `spec/`-side prose —
 > document_store has none describing this surface — and it does not attempt to specify the rest of
 > the service. It exists so this specific behavior is never again code-only: [CXC-BUSSTORE-CONTAINMENT]
 > already proved that a containment guard living in exactly one handler is a guard the other handlers

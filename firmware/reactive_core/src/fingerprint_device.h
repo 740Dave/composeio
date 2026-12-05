@@ -111,7 +111,7 @@ struct TemplatePush {
  * template_set_failed — come from the reference device.py and are AUTHORITATIVE
  * and UNCHANGED; this helper is ONLY the inbound topic the firmware receives.
  *
- * [DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18]. `RosterPublisher.
+ * `RosterPublisher.
  * push_to_devices()` (the Python service) ALWAYS replaces each entry's raw
  * template bytes with a `fingerprint://<opaque-id>` STRING reference before
  * publishing — the JSON bus substrate cannot carry raw bytes (DP-CIO-18),
@@ -185,7 +185,7 @@ public:
     const std::map<Slot, BridgeEntry>& bridge() const { return nvs_->bridge; }
     void set_hardware_present(bool present) { hardware_present_ = present; }
 
-    /* --- CHANGE-1 live-rebind + fail-loud (DEFECT-ARMED-ROSTER-LOADED-...-78C389) ---
+    /* --- CHANGE-1 live-rebind + fail-loud ---
      * The firmware binds this device to a HAL ONCE at construction. When the
      * real sensor answers only AFTER boot, the firmware repoints the HAL here
      * instead of leaving the match path stranded on the mock. */

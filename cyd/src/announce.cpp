@@ -103,7 +103,7 @@ static uint32_t s_last_health = 0;
  * ⚠ THE ONE PLACE TO CHANGE WHEN WORKSTREAM F LANDS.  See the ⚠ block in
  * announce_pack.h for why a u32 cannot ride as a NUMBER today: the framed
  * substrates have no int32/float32 discriminator
- * (DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9) and float32's 24-bit
+ * and float32's 24-bit
  * mantissa silently mangles a CRC-32.  A build fingerprint that is silently
  * mangled is worse than no fingerprint at all — it would report a DIFFERENT
  * build, which is exactly the question the reflash campaign asks it. */

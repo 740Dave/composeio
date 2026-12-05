@@ -35,7 +35,7 @@ they are class constants, never config-derived [CXC-MCP-TOOL-DECLARATION]):
 
 CONFIG BYTES OVER A JSON BUS. Compiled config is BINARY; the bus carries JSON.
 So every payload crosses the bus base64-encoded, and the field names SAY so
-([DEC-MCP-SURFACES-NAMED-FOR-INTELLIGENCE-2026-08-25]) — an Intelligence must
+— an Intelligence must
 never have to guess an encoding.
 """
 from __future__ import annotations
@@ -203,8 +203,8 @@ class _ConfigStore:
 
 
 # --------------------------------------------------------------------------- #
-# MCP tool argument models — NAMED FOR AN INTELLIGENCE
-# ([DEC-MCP-SURFACES-NAMED-FOR-INTELLIGENCE-2026-08-25]). Verbose over terse:
+# MCP tool argument models — NAMED FOR AN INTELLIGENCE.
+# Verbose over terse:
 # every field name states WHAT it is and, where it matters, its ENCODING.
 # --------------------------------------------------------------------------- #
 class StoreConfigForNamespaceArgs(BaseModel):

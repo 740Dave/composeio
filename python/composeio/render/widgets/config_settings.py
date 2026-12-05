@@ -28,8 +28,8 @@ software drives off these values, so they are steppers/indicators, not prose):
     delta indicator comparing SET vs CURRENT so the human can see whether a
     cadence edit actually took effect.  This readback namespace is
     READ-ONLY — the widget SUBSCRIBES it and never writes it.
-  * **Notification escalation filter** ([DEC-NOTIFICATION-ESCALATION-FILTER],
-    ``meta``) — the CAN-acceptance-filter / firewall ruleset that decides
+  * **Notification escalation filter** (``meta``) — the CAN-acceptance-filter / firewall
+    ruleset that decides
     which bus messages escalate into MY context.  DEFAULT-DENY: nothing pages
     me unless a rule escalates it.  The rules are bus-native STATE on
     ``rules_ns`` (``intelligence/architect/notify/rules``); this is the

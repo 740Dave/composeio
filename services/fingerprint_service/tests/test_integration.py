@@ -48,8 +48,8 @@ from fingerprint_service.store import SupersetStore
 
 
 # ---------------------------------------------------------------------------
-# An in-memory stand-in for the dedicated template store
-# ([DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18]): no HTTP, no real
+# An in-memory stand-in for the dedicated template store:
+# no HTTP, no real
 # `fingerprint_template_store` process, just the same (uri, bytes) -> uri /
 # uri -> bytes seam `composeio.resolve.put_bytes`/`resolve_bytes` present —
 # the reference/integration suite stays network-free. The real HTTP round
@@ -96,7 +96,7 @@ class DeviceHarness:
         )
         self.pushes_received = 0
         self.enroll_commands: list[dict] = []
-        # [DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F]: the DEVICE-side
+        # the DEVICE-side
         # PUT seam for the enroll readback — the mirror of
         # ``template_resolver`` above, which is the DEVICE-side GET seam for
         # a roster push. None leaves the real dedicated store in place; a
@@ -140,7 +140,7 @@ class DeviceHarness:
         while not session.complete:
             session.capture()
         template = self.hal.read_template(session.slot)
-        # [DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F]: upload to the
+        # upload to the
         # dedicated template store and publish the REFERENCE, never inline
         # bytes. A lazy import mirrors FingerprintDevice._resolve_template's
         # own default — a caller that always injects a fake never pays for it.
@@ -232,7 +232,7 @@ def _run_push_ack_reconcile():
     # the device ran its REAL receipt and acked
     assert svc.publisher.ack("dev-1") == "loaded"
 
-    # [DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18]: the message that
+    # the message that
     # actually went out over the bus carries `fingerprint://` REFERENCES, never
     # raw template bytes — and is genuinely JSON-serialisable (`to_json()`
     # would raise `UnserialisableValue` on the old shape).
@@ -421,8 +421,8 @@ def test_enroll_orchestration_keys_by_logical_identity():
     # [CXC-FPSVC-ENROLL-ORCHESTRATION], [CXC-FPSVC-SCEN-ENROLL-KEYS-BY-LOGICAL]
     bus = ComposeIOBus()
     tstore = _FakeTemplateStore()
-    # tstore.put is the DEVICE's upload seam for the enroll readback
-    # ([DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F]); tstore.get is the
+    # tstore.put is the DEVICE's upload seam for the enroll readback;
+    # tstore.get is the
     # SERVICE's resolve seam for the SAME reference. template_store_put here
     # is the PUSH direction's seam (unrelated to this test, but the service
     # always needs one); template_resolver is the readback direction's.
@@ -442,8 +442,7 @@ def test_enroll_orchestration_keys_by_logical_identity():
     svc.enroller.enroll("dev-station", "pz", 2)
 
     # the superset gained two templates keyed by (person, ordinal) — and the
-    # SUPERSET holds raw bytes, never a reference ([DEFECT-ENROLL-PY-ENROLL-
-    # COMPLETE-READBACK-A4128F]: the reference is a wire-only concern).
+    # SUPERSET holds raw bytes, never a reference (the reference is a wire-only concern).
     assert svc.store.ordinals_for("pz") == [1, 2]
     assert ("pz", 1) in svc.store.templates and ("pz", 2) in svc.store.templates
     for rec in svc.store.templates_for("pz"):

@@ -168,8 +168,8 @@ def test_broker_down_at_start_then_up_connects_without_a_restart(broker_down):
     _pump()                               # the SAME process, no restart
     assert t.is_connected is True
 
-    # The design QUEUES pre-connect sends ([DEC-CONSOLE-MQTT-STARTUP-RACE],
-    # bounded at PENDING_MAX): the message sent while down reaches the broker.
+    # The design QUEUES pre-connect sends (bounded at PENDING_MAX): the message sent while
+    # down reaches the broker.
     assert [(tp, p["val"]) for tp, p in broker_down.received] == [
         ("composeio/global/self/status", "sent-while-down")]
     # and the subscription made while down is live on the first session

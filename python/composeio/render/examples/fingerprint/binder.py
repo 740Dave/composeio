@@ -40,9 +40,8 @@ from fingerprint_service.service import FingerprintService
 from composeio.peripherals.fingerprint.device import FingerprintDevice
 from composeio.peripherals.fingerprint.mock import MockFingerprintHAL
 
-# The template-store PUT seam ([DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-
-# A4128F] — the DEVICE->SERVICE mirror of [DEFECT-ROSTERPUBLISHER-PUSH-TO-
-# DEVICES-RAISES-69DC18]). Matches ``composeio.resolve.put_bytes`` exactly, so
+# The template-store PUT seam (DEVICE->SERVICE, the mirror of
+# the roster push). Matches ``composeio.resolve.put_bytes`` exactly, so
 # a live dedicated store is a drop-in and a test fake is trivial to inject.
 from composeio.resolve import put_bytes as _default_template_store_put
 
@@ -82,7 +81,7 @@ class _ReferenceDeviceHarness:
             hal=self.hal, bus=bus, device_id=device_id,
             gated_capability=gated_capability)
         self.pushes_received = 0
-        # [DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F]: the captured
+        # The captured
         # readback template is uploaded to the dedicated template store under
         # a fresh opaque id and published as a `fingerprint://` REFERENCE,
         # never inline bytes — unconditional, DP-CIO-6. None (the default)
@@ -115,8 +114,8 @@ class _ReferenceDeviceHarness:
             session.capture()
         template = self.hal.read_template(session.slot)
         # Upload the captured bytes to the dedicated template store and put
-        # the REFERENCE on the wire — never the raw bytes
-        # ([DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F]). The opaque id
+        # the REFERENCE on the wire — never the raw bytes.
+        # The opaque id
         # is a fresh uuid minted here, naming nothing about person/ordinal
         # ([DD-FPID-TEMPLATE-REF-IS-SERVICE-PRIVATE]).
         opaque_id = _uuid.uuid4().hex
@@ -143,8 +142,8 @@ class FingerprintCastingBinder:
         self.bus = bus
         self.module = module
         self.device_id = device_id
-        # template_resolver is the SERVICE's GET seam ([DEFECT-ENROLL-PY-
-        # ENROLL-COMPLETE-READBACK-A4128F]); template_store_put (below) is the
+        # template_resolver is the SERVICE's GET seam;
+        # template_store_put (below) is the
         # reference DEVICE's PUT seam — a test injects the SAME in-memory fake
         # store to both so an enroll round-trips without a live HTTP server.
         self.svc = FingerprintService(template_resolver=template_resolver)

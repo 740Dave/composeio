@@ -26,7 +26,7 @@
  * VerifyPassword ACK came back on UART1 GPIO4(tx)/GPIO5(rx) @ 57600 8N1 —
  * EF 01 FF FF FF FF 07 00 03 00 00 0A (confirmation 0x00).  The pin choice
  * below is that observation, not a ratified decision; the ratified decision
- * ([DEC-R503-AND-FOUR-TM1637-ON-ONE-ESP32-S3]) fixes only that the R503
+ * (the R503 and four TM1637 on one ESP32-S3) fixes only that the R503
  * costs TX + RX + WAKEUP = 3 GPIO on the S3 SuperMini's EDGE HEADER, and
  * that WAKEUP/3.3VT must tie to 3V3 (it tracks 3.3VT, not VCC, so a 5 V
  * 3.3VT overdrives the GPIO — [CXC-R503-WAKEUP-TRACKS-3V3T]).

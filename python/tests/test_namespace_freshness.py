@@ -1,6 +1,6 @@
 """The freshness contract a namespace DECLARES — [D4], YAML-expressible.
 
-[DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML] ratified that each
+It was ratified that each
 namespace declares an expected refresh interval and that the declaration must be
 EXPRESSIBLE IN YAML.  Nothing declared one: `Namespace` carried no such field, so
 `MQTTTransport._refresh_intervals` — the seam built for it — was permanently

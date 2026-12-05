@@ -133,7 +133,7 @@ def test_console_cards_declare_shadow_overflow():
     app = RenderApp.from_file(SCENE, windowed=False)
     app.start()
     try:
-        # [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the six rail cards consolidated
+        # the six rail cards consolidated
         # into three (Intelligence / Account / Artifacts) + the header avatar;
         # each still declares the ambient-shadow overflow.
         for wid in ("presence", "intelligence_panel", "account_panel",

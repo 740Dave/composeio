@@ -52,10 +52,10 @@ from .markdown_viewer import MarkdownViewerWidget
 # id-scoped data-namespace defaults; the scene points these at self/<id>/*.
 DEFAULT_AGENTS_NS = "self/architect/agents"
 DEFAULT_SKILLS_NS = "self/architect/skills"
-# Local Memory ([DEC-LOCAL-MEMORY-CONFIG-SECTION]) — a THIRD mode on this same
+# Local Memory — a THIRD mode on this same
 # nested master/detail machinery.  NB the plural `memories`: `self/<id>/memory`
-# is ALREADY owned by the automemory-footprint gauge ([DEC-MEMORY-BLOAT-MONITOR],
-# a {pct,status,...} dict the intelligence_card ingests), so the LIST projection
+# is ALREADY owned by the automemory-footprint gauge (a {pct,status,...} dict the
+# intelligence_card ingests), so the LIST projection
 # rides `self/<id>/memories` to avoid clobbering that gauge.
 DEFAULT_MEMORY_NS = "self/architect/memories"
 # per-item selection-namespace defaults (Intelligence-drivable seam).
@@ -206,7 +206,7 @@ class AgentsSkillsWidget(Container):
         for it in value:
             if isinstance(it, dict):
                 # `hook` is the memory publisher's field for the one-line index
-                # gloss ([DEC-LOCAL-MEMORY-CONFIG-SECTION]); it maps onto the same
+                # gloss; it maps onto the same
                 # `description` slot agents/skills use, so the detail/rows render
                 # identically with no memory-specific branch here.
                 desc = it.get("description")

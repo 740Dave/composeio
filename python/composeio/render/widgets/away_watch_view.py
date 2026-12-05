@@ -20,8 +20,8 @@ Part II §1/§2):
     (``compose_projects/intelligence/tools/away_watch_publisher``, which owns the runtime spawn);
     the widget NEVER spawns a process (the deliverable_card row-tap → opener split).
   * **tapping an artifact sub-row publishes ``open_namespace``** (default
-    ``_app/doc/open``) = the artifact's ``path`` — restored ([DEC-DOCVIEWER-WINDOW],
-    David 2026-07-22).  The redesign collapsed the card to a pure roster and moved
+    ``_app/doc/open``) = the artifact's ``path`` — restored (David 2026-07-22).  The
+    redesign collapsed the card to a pure roster and moved
     artifacts "into the window", but the standalone Night Watch window renders from
     static defaults and cannot host a reactive tappable artifact list, so the
     night's artifacts (build log, DRADIS doc) became unreachable.  This restores a
@@ -71,7 +71,7 @@ def _is_scene(target: Any) -> bool:
 PAD_X = 14.0               # header/body horizontal padding (matches Artifacts)
 ROW_PAD_X = 8.0           # row-container horizontal padding (matches Artifacts)
 ROW_H = 44.0              # label line + compact stat line (two-line condensed row)
-ART_ROW_H = 18.0          # a per-artifact open sub-row ([DEC-DOCVIEWER-WINDOW])
+ART_ROW_H = 18.0          # a per-artifact open sub-row
 ART_INDENT = 24.0         # artifact sub-rows indent under their watch row
 ROWS_TOP_GAP = 4.0        # gap below the header rule
 _SCROLL_STEP = 40.0

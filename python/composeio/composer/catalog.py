@@ -68,7 +68,7 @@ _CATALOG: list[CatalogEntry] = [
                  size=(160, 90), defaults={"fill_color": "#28283C",
                                            "corner_radius": 6},
                  id_prefix="rect"),
-    # [DEC-PROJECT-STRUCTURE]/composer-dradis-gap-analysis.md gap #5: circle + led
+    # composer-dradis-gap-analysis.md gap #5: circle + led
     # are fully implemented render-engine primitives (used by the DRADIS demos) but
     # were unreachable from the drag-drop palette — reachable only via hand-edited
     # YAML. Added so a human can compose with them directly.

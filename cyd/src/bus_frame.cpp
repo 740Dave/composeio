@@ -135,7 +135,7 @@ BusValueKind bus_value_decode(const uint8_t* v, size_t n,
     if (n == 1 && v[0] == kBusValueTagUnknown) return BusValueKind::Unknown;
 
     /* TAGGED WIDTHS FIRST, and they are EXACT — [BP-VALUE-CODEC].  This is
-     * the branch that closes DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9:
+     * the branch that keeps int32 and float32 apart:
      * before the tag existed, these five bytes were four bytes that this
      * decoder read as a float and the CAN bridge read as an int. */
     if (n == 5 && (v[0] == kBusValueTagInt32 || v[0] == kBusValueTagFloat32)) {

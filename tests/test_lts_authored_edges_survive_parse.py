@@ -1,4 +1,4 @@
-"""Enforcing test for DEFECT-DOMAIN-RELATIONSHIP-VERBS-DISCARDED-SILENTLY.
+"""Enforcing test: no domain relationship verb is discarded silently.
 
 THE INVARIANT UNDER TEST
 ------------------------

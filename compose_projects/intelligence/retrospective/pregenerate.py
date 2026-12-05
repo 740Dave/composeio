@@ -34,7 +34,7 @@ Covered here (raw evidence only, from the SQLite tables `inject.py` populated):
 
 Left for the judgment pass (genuinely NOT deterministic; NOT built here — do not add them):
   1. Decisions — the rulings/commitments + their WHY. Reference implementation: the
-     decision-archivist agent (dusk-aide mode), per [DEC-AUTO-CROSSING-ARCHIVIST]. Unchanged by this
+     decision-archivist agent (dusk-aide mode). Unchanged by this
      task.
   3. Corrections' AXIS-CLUSTERING + feedback-memory/role-def-gap routing (the interpretive half of
      capture-type 3 — "what blind spot does this reveal" is a judgment call).

@@ -21,7 +21,7 @@ per-project structure detail (RIGHT).
     validator reports it, then the raw ``missing[]`` gap list.  The
     decision-LTS is a FIRST-CLASS signal: when present, an **Open ▸** chip
     publishes ``open_namespace`` (the in-app doc-browser overlay opens it
-    READ-ONLY — reuse-by-reference, [DEC-INAPP-MARKDOWN-VIEWER]); when
+    READ-ONLY — reuse-by-reference); when
     absent, it is flagged, never a dead link.
 
 DATA-DRIVEN off ONE namespace: ``self/projects`` — the ``project_validator``

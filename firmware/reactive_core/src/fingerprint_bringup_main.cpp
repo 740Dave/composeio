@@ -58,8 +58,8 @@
 
 #ifdef TM1637_PANEL
 /* ⛔ ADDITIVE, INERT WITHOUT THE FLAG.  The combined S3 build (env:
- * fingerprint_tm1637_s3) adds a 4x TM1637 tube panel as a SEPARATE subsystem
- * ([DEC-R503-AND-FOUR-TM1637-ON-ONE-ESP32-S3]).  Every hook below is
+ * fingerprint_tm1637_s3) adds a 4x TM1637 tube panel as a SEPARATE subsystem.
+ * Every hook below is
  * #ifdef TM1637_PANEL, so env:fingerprint_s3 compiles the identical R503 path
  * with none of this present — the guardrail that keeps a tube fault away from
  * finger validation. */
@@ -100,8 +100,8 @@
 #endif
 /* CONFIG, not a hardcoded connection — the dedicated fingerprint template
  * store (services/fingerprint_template_store/, GET /api/v1/templates/<id>,
- * NEVER bus_storage's :8420 — a SEPARATE service on a SEPARATE port per
- * [DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18]). Mirrors
+ * NEVER bus_storage's :8420 — a SEPARATE service on a SEPARATE port).
+ * Mirrors
  * python/composeio/resolve.py's COMPOSEIO_TEMPLATE_STORE_URL default
  * exactly: LIVE at buildhost.local:8423 (verified 2026-08-19). Override with
  * PLATFORMIO_BUILD_FLAGS='-DTEMPLATE_STORE_URL=\"http://host:port\"' — no
@@ -307,7 +307,7 @@ static bool http_resolve_template(const std::string& ref, TemplateBytes& out,
 /* =========================================================================
  * ⛔ HAL BINDING — STRUCTURALLY GUARDED.  [DEC-R503-MOCK-STRUCTURAL-GUARD] (D9)
  * [CXC-FPHAL-MOCK-ROLE] [CXC-FPHAL-MATCH-USES-ENROLL-SENSOR]
- * closes DEFECT-ARMED-ROSTER-LOADED-R503-DEVICE-78C389.
+ * A real device never runs on the mock sensor.
  * -------------------------------------------------------------------------
  * g_null is the INOPERABLE default a PRODUCTION build (fingerprint_tm1637_s3,
  * no FP_ALLOW_MOCK) binds when no real R503 is confirmed live: match() can
@@ -472,8 +472,8 @@ static std::string genOpaqueId() {
 }
 
 /* PUT raw template bytes to the dedicated template store; return the
- * fingerprint:// ref, or "" on failure.  ⛔ raw bytes NEVER go on the bus
- * ([DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F]); the store holds them and
+ * fingerprint:// ref, or "" on failure.  ⛔ raw bytes NEVER go on the bus;
+ * the store holds them and
  * the ref crosses the wire.  Same store URL config the resolver uses. */
 static std::string uploadTemplate(const TemplateBytes& t) {
     std::string opaque = genOpaqueId();
@@ -692,7 +692,7 @@ static bool mqttConnectOnce() {
  *   57600 8N1
  * ⛔ R503 3.3VT (WAKEUP supply) MUST tie to 3V3, never 5 V — WAKEUP is a CMOS
  * output that TRACKS 3.3VT, so a 5 V 3.3VT drives ~5 V into a GPIO
- * ([CXC-R503-WAKEUP-TRACKS-3V3T], [DEC-R503-AND-FOUR-TM1637-ON-ONE-ESP32-S3]).
+ * ([CXC-R503-WAKEUP-TRACKS-3V3T]).
  *
  * ⛔ MACHINE-GREEN != GLASS-GREEN.  `pio run` succeeding and 218 host checks
  * passing prove the FRAMING is right.  Only `r503 synctest` on the physical
@@ -833,7 +833,7 @@ static void r503_print_failure(const char* what, const FingerprintHALFailure& e)
 }
 
 /* CHANGE-1(b)/(c) — promote the bus path to the REAL R503 and LIVE-REBIND the
- * running device (DEFECT-ARMED-ROSTER-LOADED-R503-DEVICE-78C389). Called from
+ * running device. Called from
  * r503_ensure_open()'s success path so it fires from the FIRST successful open
  * AND from 'r503 ping'/'r503 match' — not only from boot promotion. Idempotent:
  * once g_device_hal is the real HAL there is nothing to do. Safe before g_dev
@@ -1951,8 +1951,7 @@ void setup() {
     /* CHANGE-1(a) FAIL-LOUD + D9 STRUCTURAL GUARD — who is confirmed-live?
      * Only the REAL R503 is EVER confirmed-live.  The inoperable NULL HAL
      * (production default) never is, so a sensorless production board announces
-     * fingerprint_inoperable, never armed/loaded ([DEC-R503-MOCK-STRUCTURAL-GUARD],
-     * DEFECT-ARMED-ROSTER-LOADED-R503-DEVICE-78C389).
+     * fingerprint_inoperable, never armed/loaded ([DEC-R503-MOCK-STRUCTURAL-GUARD]).
      * Under FP_ALLOW_MOCK the ORIGINAL D8 rule is preserved exactly: the
      * offline demo legitimately runs confirmed on the mock, while an ONLINE
      * board still stranded on the mock is marked NOT confirmed (fail-loud). */

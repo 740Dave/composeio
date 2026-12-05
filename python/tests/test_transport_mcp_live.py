@@ -302,8 +302,8 @@ def test_live_two_sessions_are_independent_peers(live):
 
 # ========================================================================== #
 # `command` direction — a MUTATING QUERY ROUND-TRIP whose single correlated
-# reply carries its authoritative outcome ([DEC-MCP-COMMAND-DIRECTION-2026-08-25],
-# [CXC-MCP-TOOL-DECLARATION]). `test_transport_mcp.py` proves this LOGIC with
+# reply carries its authoritative outcome ([CXC-MCP-TOOL-DECLARATION]).
+# `test_transport_mcp.py` proves this LOGIC with
 # no SDK session; this section is what makes ITS OWN command-direction
 # disclosure true over a REAL MCP client -> REAL connector -> REAL bus path —
 # first-bringup's job, run by `composeio-first-bringup` 2026-08-26 as Step 0

@@ -76,8 +76,7 @@ def _repo_root() -> str:
     derived the registry's home from WHERE THIS CODE LIVES. Inside a linked
     worktree that is the worktree's copy of this file, so the "repo" defect graph
     resolved to the WORKTREE's copy — and two defects filed by dispatched subagents
-    (DEFECT-UART-FRAME-MESSAGE-TYPE-DOES-D62D7F,
-    DEFECT-DOMAIN-RELATIONSHIP-VERBS-DISCARDED-SILENTLY-D542D5) landed on a graph
+    landed on a graph
     that was live nowhere. Both agents honestly reported "filed".
 
     `git rev-parse --git-common-dir` un-does the worktree from the inside (see

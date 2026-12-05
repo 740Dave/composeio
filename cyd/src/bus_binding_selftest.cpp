@@ -301,8 +301,7 @@ static void test_bounce(void) {
      * that tier, or the button".  A CONFIRMED change to a different target
      * clears that tier's deny latch UNCONDITIONALLY, so a transiently-bad
      * target is retryable later WITHOUT physical access.  (This asserts the
-     * SPEC, not the build's stickier deviation, which persisted the latch here
-     * — the [DEC-GLASS-FINDS-WHAT-TESTS-CERTIFY] trap.) */
+     * SPEC, not the build's stickier deviation, which persisted the latch here.) */
     binding_confirm(&r);
     CHECK(r.deny == 0, "a confirmed change to a DIFFERENT target CLEARS the "
                        "tier's deny latch (spec bounce-clear)");

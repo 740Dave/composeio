@@ -32,7 +32,7 @@ REPO_ROOT = os.path.abspath(os.path.join(PY_ROOT, os.pardir))
 if PY_ROOT not in sys.path:
     sys.path.insert(0, PY_ROOT)
 
-# [DEC-CONSOLE-CHAT-ID-PARAM] the chat topics DERIVE from the scene's one
+# the chat topics DERIVE from the scene's one
 # chat_id line — see console_scene_ids for why hardcoding them is wrong.
 from composeio.render.engine.damage import AA_MARGIN, DamageRegion
 from composeio.render.engine.runtime import RenderApp

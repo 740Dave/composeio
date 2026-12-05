@@ -26,7 +26,7 @@ crosses — here, `conftest.py`, which pytest loads however it is invoked.
      just be coordinated and notified in advance."
 
 He is right, and it is not a caveat — it is the project's own
-`[PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-GREEN]`: for any visual output human eyes
+principle, machine-green is not glass-green: for any visual output human eyes
 are LOAD-BEARING, and a fully green machine tier can sit on a dead board.  A
 policy of "always headless" would quietly delete the only check that catches a
 byte-swapped panel or an illegible wiring diagram.  So the answer is not

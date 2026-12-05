@@ -165,7 +165,7 @@ def scan_decision_tokens(path: Optional[str] = None) -> Dict[str, Optional[str]]
     """`{node_id: decided-in-session}` for every node in the decision corpus,
     tokens VERBATIM (None for a node that carries no token).
 
-    REUSE, do not reimplement ([DEC-ONE-FACTLATTICE-PARSER]): the scan is
+    REUSE, do not reimplement: the scan is
     `composeio.decision_ops.core.query()` over the corpus dir, which is itself
     `factlattice.parse()`. This module owns no `.lts` grammar.
 

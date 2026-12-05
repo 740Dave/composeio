@@ -10,9 +10,9 @@ engine accepting only 'off'/'on'. So the very first real publish blew up:
     -> ValueError: Invalid value '0.203' for binary engine. Valid: ['off','on']
 
 That one line is why 17 of the console's 18 data sources bypassed the bus API and
-hand-rolled raw paho ([DEC-BUS-ENVELOPE-RAW-PAHO], 2026-07-19) — the root of the
+hand-rolled raw paho (2026-07-19) — the root of the
 20-connections-from-one-process vestige. The workaround long outlived the reason:
-the sources became in-process THREADS in 2026-07-22's [DEC-INPROCESS-SOURCES],
+the sources became in-process THREADS on 2026-07-22,
 but the per-source client pattern stayed and got copy-pasted to 17 sites.
 
 WHY `json` AND NOT AN INFERRED ENGINE — the load-bearing design note. Inferring

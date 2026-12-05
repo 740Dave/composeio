@@ -13,7 +13,7 @@ THE DIVIDEND.  The heartbeat already carries `instance` — the session uuid, wh
 that agent's transcript (`compose_projects/intelligence/channel/channel.mjs:243-245` publishes
 `{ts, id, pid, start, instance, delivery, unacked}`).  So a HOSTED CHILD and an INDEPENDENTLY
 LAUNCHED PEER become THE SAME CODE PATH: the console does not need to have spawned something in
-order to instrument it, which is what actually closes [INSIGHT-SELF-IS-NOT-YET-A-PEER].
+order to instrument it, which is what actually makes the self a peer.
 
 ⚠ MEASURED, NOT ASSUMED (2026-08-12, on the live broker at mqtt-broker.local:1883):
 

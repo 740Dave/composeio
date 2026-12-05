@@ -559,7 +559,7 @@ block.
 **For `fingerprint_storage`: yes, heavily, and it will not be enough.** `[DD-FPID-STORAGE-IS-A-NEW-SERVICE]`
 names `bus_storage` as the exemplar; `[CXC-FPID-EMIT-OR-NOT-NEEDS-NO-MECHANISM]` resolves emit-or-not by
 deferring entirely to `[plt.cux:CXC-HALD-DECLARE]`'s namespace map; `[CXC-FPID-EMIT-SCOPE-MEMBRANE]` defers
-to `[plt.cux:DX-INTERNAL-BUS-UPLINK]` and `[plt.cux:DEC-INTERNAL-BUS-SELECTIVE-UPLINK]`;
+to `[plt.cux:DX-INTERNAL-BUS-UPLINK]` and the internal bus with a selective uplink;
 `[CXC-FPID-TEMPLATES-MAY-RIDE-THE-BUS]` defers chunking to "the existing chunked config path". Four external
 mechanisms, all load-bearing, none restated. **And even with all four read, the roster protocol still does
 not exist** — see §3 target 3.
@@ -633,7 +633,7 @@ Why this should propagate: a rule with no tell is enforced by the reviewer remem
 remembering is not a quarantine."* A rule with a tell is a **grep predicate**, which means it survives
 `/compact`, survives a builder who never read the spec, and — critically for this project — gives
 `factlattice-gap-analyzer` something it can return REFUTED on. This is
-`[PRINCIPLE-DETERMINISTIC-CODE-MODELS-FOR-JUDGMENT]` operationalised at the sentence level, and the specs
+"deterministic code, models for judgment" operationalised at the sentence level, and the specs
 even name that connection themselves (`72:791`). **Every ⛔ MUST in every ComposePlatform spec should carry
 a tell or admit it cannot be checked.**
 

@@ -143,7 +143,6 @@ def test_single_definition_site():
 
 
 # ── D1 placement schema: min_size + optional region_affinity ────────────────
-# ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D1)
 
 def test_descriptor_placement_defaults_fit_anywhere():
     """A descriptor that declares no placement floor keeps ``min_size=(0,0)``
@@ -158,7 +157,7 @@ def test_descriptor_placement_defaults_fit_anywhere():
 
 def test_descriptor_min_size_and_affinity_round_trip():
     """min_size is coerced to an int pair; region_affinity to a frozenset —
-    both readable back exactly ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D1)."""
+    both readable back exactly."""
     d = wr.WidgetDescriptor(
         type="q", cls=PlaceholderWidget, display_name="Q",
         min_size=(480.0, 340), region_affinity={"hero", "dashboard"})
@@ -188,7 +187,7 @@ def test_fits_region_is_min_size_AND_affinity():
 def test_shipped_placement_populated_for_catalog():
     """The shipped collaboration + dashboard descriptors carry a realistic
     min_size, and the area-hungry ones a curating region_affinity that steers
-    them off the 332px rail ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D1)."""
+    them off the 332px rail."""
     # a compact rail-fitting collaboration card fits the rail
     summ = wr.get_descriptor("decisions_summary")
     assert summ.min_size[0] <= 332 and summ.region_affinity == frozenset({"rail"})

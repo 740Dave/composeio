@@ -227,7 +227,7 @@ class TextInputWidget(MultiLineEditMixin, Widget):
         # This IS the prompt/message input; MultiLineEditMixin gives it a real
         # cursor + drag-select (select_anchor), so the I-beam is honored today.
         self.text_selectable = True
-        # File-drop target (5b, [DEC-THREAD-MARKDOWN-HEADERS] companion): a drop
+        # File-drop target (5b): a drop
         # onto this field inserts the file path at the cursor (David: "drop into
         # the message prompt text area as well").  The runtime routes a drop to
         # the widget under the pointer that opts in here; a drop elsewhere keeps

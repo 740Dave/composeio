@@ -60,7 +60,7 @@ def test_negative_default_loaded_is_false_biometric_is_opt_in():
 
 
 # --------------------------------------------------------------------------- #
-# STANDUP + ANNOUNCE ([DEC-PHASE0-COMPOSESERVER-PUBLISHES-DERIVED-ANNOUNCE])
+# STANDUP + ANNOUNCE
 # --------------------------------------------------------------------------- #
 def test_standup_loads_and_announces_derived_surface():
     p = FingerprintManagerPlugin({"devices": [DEV]})
@@ -105,8 +105,8 @@ def test_negative_unfollowed_device_not_in_surface():
 # --------------------------------------------------------------------------- #
 # PUBLISHES ITS DEVICE-ADDRESSED SURFACE ([CXC-CS-DYNAMIC-SURFACE] — the plugin
 # is the SOLE AUTHORITY over its PUBLISHED surface too, not just subscribed).
-# REGRESSION GUARD for DEFECT-FINGERPRINTMANAGERPLUGIN-ANNOUNCE-REGISTRY-UNDER-
-# DECLARES-CE8672: current_publishes() was never overridden, so the derived
+# REGRESSION GUARD for an under-declared announce: current_publishes() was never
+# overridden, so the derived
 # announce/registry reported `publishes: []` while the plugin actually
 # originates the roster push + enroll commands. The old announce test asserted
 # mcp_tools but never publishes, so this was invisible to the green suite.

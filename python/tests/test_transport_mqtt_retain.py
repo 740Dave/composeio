@@ -15,7 +15,7 @@ TWO THINGS ARE UNDER TEST AND THEY ARE NOT SEPARABLE.
    of its own, and a receiver's age counter starts at RECEIPT — so a
    three-day-old retained value looks brand new at exactly the moment a
    subscriber is least able to detect it. Implemented naively, retain
-   re-creates the precise lie [DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML]
+   re-creates the precise lie that the freshness contract
    was ratified to prevent. MQTT 5's Message Expiry Interval is the mechanism:
    the BROKER decrements it, so age is measured in broker-relative elapsed
    time and NO SHARED CLOCK IS NEEDED — which is the same property D4 chose
@@ -25,8 +25,6 @@ TWO THINGS ARE UNDER TEST AND THEY ARE NOT SEPARABLE.
    an MQTT 5 CONNECT succeeds, and a retained publish sent with
    MessageExpiryInterval=120 was delivered to a late subscriber 9s later
    carrying 111. The broker decrements. See `test_age_is_published_minus_remaining`.
-
-Ref: [DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT]
 """
 
 from __future__ import annotations

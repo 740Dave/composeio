@@ -16,7 +16,7 @@ listing — it is a flat opaque-id -> bytes map, and that narrower shape is
 itself part of keeping this store legibly biometric-only.
 
 [SPEC:CXC-FPSVC], the closing half of
-[DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18]: the roster push used to
+the roster push fix: the roster push used to
 carry raw template `bytes` inline, which a JSON bus transport cannot serialise
 (DP-CIO-18). The fix carries a `fingerprint://` REFERENCE on the wire instead;
 this module is the store that reference resolves against.

@@ -10,7 +10,7 @@ fit for the band renderer).  A *promotion + redesign* of the shipped
     layout, edges and hit-zones; a node is a DATACLASS drawn by a pure
     ``NodePresenter``, never a mounted child widget — [CXC-DT] feasibility §2).
     That single-arranged-rect / internal-zone-picking shape is what the damage +
-    hit-test model rewards ([DEC-BANNER-OVERLAY-NOT-SLOT]: a node is clickable
+    hit-test model rewards (a node is clickable
     only because its zone derives from the SAME layout pass that drew it).
   * LEFT  — a Query pane (search + filter chips + lifecycle radios + session
     chips w/ a Custom overlay + importance + dusk-gift linkage + match/layout

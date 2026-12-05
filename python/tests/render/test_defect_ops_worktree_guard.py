@@ -12,9 +12,8 @@ THE DEFECT (2026-08-08, measured TWICE in one session):
 
 derived the registry's home from the MODULE'S OWN FILE LOCATION. Inside a linked
 worktree that is the worktree's COPY of the module, so `<repo>/defects/defect-graph.lts`
-resolved to the WORKTREE's copy. Two defects filed by dispatched subagents —
-DEFECT-UART-FRAME-MESSAGE-TYPE-DOES-D62D7F and
-DEFECT-DOMAIN-RELATIONSHIP-VERBS-DISCARDED-SILENTLY-D542D5 — landed on a graph that
+resolved to the WORKTREE's copy. Two defects filed by dispatched subagents
+landed on a graph that
 was live on NO branch. Both agents honestly reported "filed"; both had to be
 excavated from unlanded commits and re-filed by hand. Main's graph was 747 lines,
 one worktree's 653.

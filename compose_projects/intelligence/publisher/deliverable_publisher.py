@@ -6,7 +6,7 @@
 The mechanical/semantic split continues here: the sweep (perceive) maintains the
 ledger; the Intelligence (enrich) fills the semantics; THIS daemon just projects
 the current ledger state to the bus for the widget. It publishes a compact
-payload matching the LOCKED compact-card UX ([DEC-DELIVERABLE-HISTORY-WIDGET]):
+payload matching the LOCKED compact-card UX:
 
   self/deliverables = {
     "stats": {"needs_enrich": N, "new_session": N, "tracked": N},
@@ -116,7 +116,7 @@ def compute_payload(ledger_text: str, session: Optional[str],
             "modified": modified,
             "unseen": bool(unseen),
         })
-    # FULL list for the Artifacts view ([DEC-DELIVERABLE-HISTORY-WIDGET]): every tracked
+    # FULL list for the Artifacts view: every tracked
     # node with the fields the filter/sort list renders, incl. the first-256-chars summary
     # (David's one firm requirement) and the pending-enrichment state.
     def _row(n):

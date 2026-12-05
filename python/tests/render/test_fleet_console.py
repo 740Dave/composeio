@@ -13,8 +13,7 @@ slicer or transport table was introduced along the way.
 
 ⚠ MACHINE-GREEN IS NOT GLASS-GREEN.  FC-C1 and FC-C13 have HUMAN legs that no assertion
 here can discharge: a test asserting a string is present cannot see that it is illegible,
-truncated, or attached to the wrong pane.  Those legs are David's and they are mandatory
-([PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-GREEN]).
+truncated, or attached to the wrong pane.  Those legs are David's and they are mandatory.
 """
 from __future__ import annotations
 
@@ -366,8 +365,8 @@ def test_FC_C10_the_roster_is_handed_every_declared_pair():
 def test_FC_C10_an_independently_launched_peer_appears_in_the_roster():
     """The dividend: the console need not have SPAWNED something in order to instrument
     it, because the heartbeat carries the session uuid.  Hosted children and independent
-    peers become the same code path — which is what actually closes
-    [INSIGHT-SELF-IS-NOT-YET-A-PEER]."""
+    peers become the same code path — which is what actually makes
+    the self a peer."""
     import fleet_roster                                            # type: ignore
     r = fleet_roster.RosterComputation(hosted_ids=["architect-hosted"],
                                        role_resolver=lambda i: "unknown")

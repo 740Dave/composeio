@@ -36,8 +36,8 @@ transport**. Consequently:
 - A `ts` on a message that crossed a CAN or UART hop is the **RECEIVER's** clock at decode time,
   not the publisher's clock at publish time. It measures arrival, not origin
 - ⛔ **`ts` MUST NOT be used to compute age, latency or freshness.** Receiver-side age measured
-  from arrival, against a refresh contract declared in the device's YAML, is the ratified mechanism
-  (`DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML`). Subtracting a `ts` that a bridge
+  from arrival, against a refresh contract declared in the device's YAML, is the ratified mechanism.
+  Subtracting a `ts` that a bridge
   stamped on its own arrival yields a number that is always near zero and always looks healthy —
   an instrument that can only report health, which is the failure mode this whole rule exists to
   prevent. ✅ **Now BUILT on the Python tier** (2026-08-15): see `[SPEC:CXC-FRESHNESS]`
@@ -403,7 +403,7 @@ constants.
 #### 1.6.1 Retirement: Code 9 (`log_entry`) [BP-TYPE-CODES-RETIRE-9]
 
 **PERMANENT TOMBSTONE — retire, do not reuse.** Ratified
-`DEC-LOG-ENTRY-MAY-COLLAPSE-INTO-EVENT-PLUS-RETENTION-2026-08-25`: the `log_entry` message type
+2026-08-25: the `log_entry` message type
 was found redundant with `event` — delivery was already identical to an event
 (`namespace.py publish_log()` notified the same `_event_subscribers` an `event` publish notifies,
 tagging the value with `event_type: "log_entry"`); the only real delta was a bounded retention
@@ -595,7 +595,7 @@ granularity** — and it is called from exactly one place: `Bus.start()`, suppre
    cannot reach
 
 **The ratified alternative.** Freshness is **receiver-side age against a YAML-declared refresh
-contract** (`DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML`): each receiver measures how long
+contract**: each receiver measures how long
 since IT last heard a value and compares that against the interval the publisher declared. This needs
 no synchronized clock and no timestamp on the wire, which is why it works on the 8-byte substrate.
 
@@ -702,8 +702,8 @@ Resolution is performed at publish time by the bus runtime on the publishing dev
 > reaching the wire entirely**, silently, at the moment the first local subscriber appears.
 >
 > This is a **silent reachability bug**, not a design choice: nothing errors, nothing logs, and the
-> symptom is a remote panel that simply never updates. It was ratified for repair as
-> `DEC-SCOPE-AUTO-RESOLVE-IS-A-UNION-NOT-FIRST-MATCH` — **fix the code to union**, do not amend
+> symptom is a remote panel that simply never updates. The ratified repair is to
+> **fix the code to union**; do not amend
 > this section. A binding written today MUST implement the union; [BP-C3] is a conformance
 > requirement and the reference implementation is currently non-conformant against it.
 
@@ -949,9 +949,9 @@ The scope in the topic is the resolved scope (never `auto`). The bus runtime res
 > subscriber the last value with no indication whether it is one second or three days old, and the
 > receiver's age counter starts at RECEIPT, so a stale retained value looks perfectly fresh at the
 > exact moment a subscriber is least able to detect it. **Retain MUST therefore be specified INSIDE
-> the freshness contract** (`DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML`), not shipped as a
+> the freshness contract**, not shipped as a
 > standalone MQTT fix — implemented naively it re-creates precisely the lie that contract exists to
-> prevent. Ratified as `DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT`. Preferred mechanism: MQTT
+> prevent. This is ratified. Preferred mechanism: MQTT
 > 5's Message Expiry Interval, which the broker decrements so a retained value arrives carrying its
 > own remaining staleness — **but first verify the paho/mosquitto path actually negotiates MQTT 5
 > rather than 3.1.1**, rather than assuming it.
@@ -1216,7 +1216,7 @@ dialect wherever it is wired. The reference implementation is
 | `bytes` | verbatim, no prefix — the frame's own length delimits it (config chunks) |
 
 **THE VALUE IS SELF-DESCRIBING. This is a REQUIREMENT, not an optimisation.**
-`DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9`: until 2026-08-13, int32 and float32 both
+Until 2026-08-13, int32 and float32 both
 encoded to four bytes with no discriminator, so every decoder had to guess. The canonical
 decoder guessed float (`1000` → 1.4e-42, `-5` → `nan`); `can_mqtt_bridge` guessed int
 (`42.0` → 1109917696). **Negative integers were wrong under both**, so converging the two
@@ -1729,8 +1729,8 @@ FactLattice graph. Three internal self-contradictions closed ([BP-CAN-ID-DIVERGE
 [BP-CAN-PRIORITY] vs [BP-WIRE-PRIORITY], §12.3 vs [BP-TYPE-CODES]); v1 CAN worked examples rebased
 onto v2; §7 reconciled against `services/bus_storage/server.py`; and every section describing an
 unbuilt mechanism now says so at the top rather than reading as shipped behaviour.
-**Corrected**: 2026-08-26 — wire code 9 (`log_entry`) retired as a PERMANENT TOMBSTONE per
-`DEC-LOG-ENTRY-MAY-COLLAPSE-INTO-EVENT-PLUS-RETENTION-2026-08-25` ([BP-TYPE-CODES-RETIRE-9], new
+**Corrected**: 2026-08-26 — wire code 9 (`log_entry`) retired as a PERMANENT TOMBSTONE, as
+ratified 2026-08-25 ([BP-TYPE-CODES-RETIRE-9], new
 §1.6.1): one read-only decode window (9 → `EVENT(event_type=log_entry)`), then dropped; the live
 allocated set is `{0..8}`; the next new type takes 10, never 9. §1.1, §1.4, [BP-CAN-ID],
 [BP-WIRE-PRIORITY], [BP-C2] and §12.3 updated to match; §1.6's table row retained, annotated

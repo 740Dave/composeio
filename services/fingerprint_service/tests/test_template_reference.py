@@ -1,5 +1,5 @@
-"""Closes [DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18] (SERVICE->
-DEVICE) and its mirror, [DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F]
+"""Closes the roster push defect (SERVICE->
+DEVICE) and its mirror, the enroll readback defect
 (DEVICE->SERVICE).
 
 The reproduction: a REAL BINARY (non-ASCII) fingerprint template used to blow
@@ -238,7 +238,7 @@ def test_binary_template_push_over_json_mqtt_transport_succeeds():
 
 
 def test_binary_template_enroll_readback_over_json_mqtt_transport_succeeds():
-    """Closes [DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F] — the
+    """Closes the enroll readback defect — the
     DEVICE->SERVICE mirror of the push-direction defect above.
 
     The reproduction: ``enroll.py``'s ``EnrollOrchestrator.on_enroll_complete``

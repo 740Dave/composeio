@@ -314,8 +314,7 @@ class AvatarWidget(Widget):
         No name, no `SELF/AVATAR` namespace label, no state/registered line,
         no card chrome — the face + one word is the whole presence signal.
         (Earlier it drew face + word HORIZONTALLY at ~44px; this is the
-        vertical header treatment David's reference calls for —
-        [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION].)"""
+        vertical header treatment David's reference calls for.)"""
         canvas.save()
 
         # the expression word block (sans, tracked uppercase, near-white ink)

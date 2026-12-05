@@ -58,7 +58,7 @@ uint8_t bus_crc8(const uint8_t* data, size_t len);
 /* ---- value encoders (mirror transport_uart.encode_value by TYPE) ---- */
 
 /* THE VALUE TYPE TAG — [BP-VALUE-CODEC], closed 2026-08-13.
- * DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9: int32 and float32 both
+ * Before it, int32 and float32 both
  * encoded to FOUR BYTES WITH NO DISCRIMINATOR, so every decoder had to
  * guess.  This codec and transport_uart guessed float (1000 came back as
  * 1.4e-42, -5 as nan); can_mqtt_bridge guessed int (42.0 came back as
@@ -77,7 +77,7 @@ uint8_t bus_crc8(const uint8_t* data, size_t len);
 static constexpr uint8_t kBusValueTagInt32 = 0xFE;
 static constexpr uint8_t kBusValueTagFloat32 = 0xFF;
 
-/* `unknown` — [DEC-UNKNOWN-IS-A-TYPE-TAG-NOT-A-RESERVED-VALUE],
+/* `unknown` — a type tag, not a reserved value:
  * [CXC-FRESH-WIRE].  A ZERO-LENGTH payload, so the whole encoded value is
  * this one byte.  Never a reserved number like -1 or 255: no reserved value
  * is safe in a dynamically-typed value domain.

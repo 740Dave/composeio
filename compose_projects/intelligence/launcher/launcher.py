@@ -596,7 +596,7 @@ class Launcher:
         # lock ([CXC-IC-SINGLETON]). A superseded predecessor is reaped at run()
         # start; if one lingers a beat, the shared client-id also makes the broker
         # drop it. Unique per <id> so distinct intelligences never collide.
-        # MQTT 5, EXPLICITLY — see [DEC-IMPLEMENT-MQTT-RETAIN-WITH-AN-AGE-CONTRACT].
+        # MQTT 5, EXPLICITLY, for the age contract on retained values.
         # paho's default is MQTTv311 and an omitted `protocol=` is invisible at
         # the call site.
         #

@@ -574,7 +574,7 @@ def test_real_paho_acquire_against_a_closed_port_returns_and_retries(monkeypatch
 
 
 # --------------------------------------------------------------------------- #
-# 3. An outage is LOUD (DEC-HOP-OLD-BROKER-OFFLINE-ON-PURPOSE-2026-11-27): the
+# 3. An outage is LOUD: the
 #    old broker was taken offline on purpose so anything not repointed fails
 #    loudly, so a quiet retry would hide exactly that misconfiguration.
 # --------------------------------------------------------------------------- #

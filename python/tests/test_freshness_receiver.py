@@ -1,8 +1,8 @@
 """The RECEIVER half of the freshness contract — [SPEC:CXC-FRESHNESS].
 
-[DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML] ratified a receiver-side
+One decision ratified a receiver-side
 age counter on a MONOTONIC clock, expiring LAZILY ON READ.
-[DEC-UNKNOWN-IS-A-TYPE-TAG-NOT-A-RESERVED-VALUE] ratified the state it expires
+Another ratified the state it expires
 INTO: `unknown`, wire tag 0xFD, which is the SAME receiver state a publisher
 reaches by sending an explicit 0xFD.
 

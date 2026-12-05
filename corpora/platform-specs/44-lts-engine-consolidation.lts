@@ -29,7 +29,7 @@ created: 2026-07-23
 - part-of: [SPEC:LTS-ENGINE-CONSOLIDATION]
 
 ### [LEC-ANALYTICS] Analytics layer — deterministic folds over the found set
-- definition: the Tier-1/2 aggregation (count/sum/avg/min/max/distinct; group-by + numeric aggregate; 2-D cross-tab; top-k; degree/top-by-degree/count-by-edge-type/orphans) — a deterministic, no-LLM FOLD over `find`'s node set + the freshness-gated adjacency. MOVED IN from `composeio/magma_agg` ([DEC-MAGMA-AGGREGATION-AND-SCALING] realized), where it was a wrapper; inside lts-engine it becomes a native layer.
+- definition: the Tier-1/2 aggregation (count/sum/avg/min/max/distinct; group-by + numeric aggregate; 2-D cross-tab; top-k; degree/top-by-degree/count-by-edge-type/orphans) — a deterministic, no-LLM FOLD over `find`'s node set + the freshness-gated adjacency. MOVED IN from `composeio/magma_agg` (the aggregation decision realized), where it was a wrapper; inside lts-engine it becomes a native layer.
 - invariants: COMPLETENESS (every matching node folded, past the token budget) + the FRESHNESS gate ([INV-MAGMA-FRESH], a stale corpus yields a loud marker never a wrong number) + determinism + honesty (numeric ops skip non-numeric, report skipped).
 - lifecycle-position: built
 - source: `composeio/magma_agg` @ branch feature/magma-analytics-tier12 (the Tier-1/2 version, NOT main's count/group_by-only)
@@ -56,7 +56,7 @@ created: 2026-07-23
 ## 2. Engine properties
 
 ### [LEC-FRESHNESS] Incremental freshness — minimize on-query validation
-- definition: freshness is MAINTAINED, not recomputed per query. Today the engine re-hashes the whole corpus on EVERY call (O(corpus-bytes) I/O tax — the #1 perf finding, [DEC-MAGMA-AGGREGATION-AND-SCALING]). The kernel must maintain freshness incrementally so a query does ~O(0) validation.
+- definition: freshness is MAINTAINED, not recomputed per query. Today the engine re-hashes the whole corpus on EVERY call (O(corpus-bytes) I/O tax — the #1 perf finding). The kernel must maintain freshness incrementally so a query does ~O(0) validation.
 - design: content-hash leaves (KEEP the mtime-immune correctness oracle — never trust mtime for correctness), an incrementally-updated root, filesystem-watch for change detection on the long-running MCP stdio server, a one-shot full re-hash on startup/reconnect to seat the root, and a periodic full re-verify as the missed-event backstop. Deployment shape IS long-running (the MCP server persists per session), which is what makes event-driven correct.
 - lifecycle-position: built
 - as-built: branch `phase-2-freshness` @ 24eb210. Measured 900 -> 0 per-query file-hashes (O(0) holds), ~91x on the query path, and an edit re-hashes 1 leaf of 300 rather than the corpus. Adjacency + degree caches ride the freshness root.
@@ -151,7 +151,7 @@ created: 2026-07-23
 
 ### [LEC-AGENTIC-PROFILES] Author two generic agentic domain profiles
 - definition: `domain-profiles/agentic_decisions.lts` (DEC conventions / lifecycle-position / decided-in-session / relationship verbs supersedes|relates-to|depends-on|part-of / importance / re-derive-via) + `domain-profiles/agentic_artifacts.lts` (artifact conventions / content-hash+freshness / enrichment / provenance / ledger relationships) — COMPLETE, GENERIC, well-formed, matching the `external-company-intelligence.lts` exemplar.
-- why: these two domains ARE the bootstrap — the decision-graph is an agentic_decisions corpus, the deliverable-ledger an agentic_artifacts corpus. Publishing clean generic PROFILES for them makes lts-engine a real foundation AND lets the engine query+lint the bootstrap corpora against a defined domain ([DEC-INSTANCE-KEYED-HOMES] bootstrap goal).
+- why: these two domains ARE the bootstrap — the decision-graph is an agentic_decisions corpus, the deliverable-ledger an agentic_artifacts corpus. Publishing clean generic PROFILES for them makes lts-engine a real foundation AND lets the engine query+lint the bootstrap corpora against a defined domain (a bootstrap goal).
 - constraint: GENERIC only — no real DEC ids, no ComposeIO/Haven/private vocab. The a/b/c bar (sensible/useful/generic). Real content stays private ([LEC-SPLIT]).
 - lifecycle-position: raised
 - part-of: [SPEC:LTS-ENGINE-CONSOLIDATION]

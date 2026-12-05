@@ -58,7 +58,7 @@ _PUBLISHER_DIR = os.path.join(_INTEL, "publisher")
 _TOOLS_DIR = os.path.join(_INTEL, "tools")
 
 # The console scene — the ONE file that names which Intelligence the chat surface is
-# bound to (its document-level `variables: {chat_id: ...}`, [DEC-CONSOLE-CHAT-ID-PARAM]).
+# bound to (its document-level `variables: {chat_id: ...}`).
 CONSOLE_SCENE = os.path.join(_THIS, "console.compose.yaml")
 
 # The ledger location comes from the ONE source of truth (bootstrap_paths), so the
@@ -106,7 +106,7 @@ def _ensure_importable() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# WHICH INTELLIGENCE THE CHAT SURFACE TALKS TO ([DEC-CONSOLE-CHAT-ID-PARAM])
+# WHICH INTELLIGENCE THE CHAT SURFACE TALKS TO
 # --------------------------------------------------------------------------- #
 def scene_instances(scene_path: str = CONSOLE_SCENE) -> List[dict]:
     """The console scene's DECLARED `instances:` list — `[{id, role}, ...]`
@@ -221,15 +221,14 @@ def resolve_session_jsonl(explicit: Optional[str] = None,
          is globally UNIQUE, so `<projects>/*/<id>.jsonl` globs to THIS session's own
          transcript regardless of the project-dir slug. This makes every launch path
          (manual bounce, /bounce-console, the launcher) pinned-BY-CONSTRUCTION, not
-         reliant on a per-launch env-export a bounce can forget
-         ([DEC-TRANSCRIPT-SOURCES-BREAK-AT-HANDOVER-SEAM]).
+         reliant on a per-launch env-export a bounce can forget.
       3. an UNAMBIGUOUS single .jsonl in the shared project dir (no pin, only one
          session present) is used.
       4. otherwise REFUSE LOUDLY (return None + shout). We do NOT `ls -t` newest-wins:
          that guess is exactly the cross-instance leak this refactor exists to kill
          (two sessions coexist in the shared home project dir, so newest ping-pongs to
          whichever wrote last). The console shows NO self/thread rather than a
-         SIBLING's ([INSIGHT-TRUST-IS-A-CONSTRUCTED-PROPERTY]: loud refusal over
+         SIBLING's (loud refusal over
          plausible wrong).
 
     Returns None when nothing usable can be determined (transcript-based sources are
@@ -324,7 +323,7 @@ class DataSourceSupervisor:
     honour a stop signal join cleanly, proving the join path).
 
     RECLAIM-ON-RELEASE at the SOURCE CLASS ([SPEC:CXC-IC-SINGLETON] IC-C27,
-    generalized 2026-08-05 after DEFECT-IN-PROCESS-SINGLETON-SOURCE-YIELDS): every
+    generalized 2026-08-05 after an in-process source yielded for good): every
     in-process source acquires a host-level `flock` singleton at the top of its
     `run()` and, if another instance holds it (a `/bounce-console` where this fresh
     console boots WHILE the dying old console's thread still owns the flock), YIELDS
@@ -705,7 +704,7 @@ def build_console_sources(
     # `composeio.decision_ops.send_hookup_for_human_review`. Registered IN THE
     # SAME CHANGE as the endpoint on purpose: an intent nobody subscribes is an
     # intent published into the void, and built-tested-never-registered is a
-    # known class here ([DEC-BUILT-TESTED-NEVER-REGISTERED-IS-A-CLASS]).
+    # known class here.
     # Session-independent (reads the bus + repo scenes, not the transcript).
     sources.append(_src("hookup_viewer_launcher", hookup_viewer_launcher.main,
                         ["--mqtt", mqtt_url]))
@@ -741,7 +740,7 @@ def build_console_sources(
     sources.append(_src("agents_skills_publisher", agents_skills_publisher.main,
                         ["--claude-dir", os.path.join(repo_root, ".claude"),
                          "--id", intelligence_id, "--mqtt", mqtt_url]))
-    # memory_publisher — [DEC-LOCAL-MEMORY-CONFIG-SECTION] projects the instance's
+    # memory_publisher projects the instance's
     # automemory index to self/<id>/memories for the Configuration pane's "Local
     # Memory" master-detail section. The memory dir is INSTANCE-SCOPED: it is the
     # `memory/` sibling of THIS console's pinned session transcript's project dir
@@ -754,17 +753,17 @@ def build_console_sources(
     sources.append(_src("memory_publisher", memory_publisher.main,
                         ["--memory-dir", memory_dir,
                          "--id", intelligence_id, "--mqtt", mqtt_url]))
-    # meta_publisher — [DEC-BUILT-TESTED-NEVER-REGISTERED-IS-A-CLASS] (David
+    # meta_publisher — built and tested, but never registered until now (David
     # 2026-08-08).  Projects the meta-object to `self/meta`, the ONLY publisher of
     # the namespace the Configuration tab's `bootstrap_manifest` widget subscribes
     # (parser.py registers it against self/meta).  It was built, tested, and never
     # registered, so that widget has been rendering console.compose.yaml's
     # hardcoded `initial:` seed (ok:true on every dusk-gift) — static values that
-    # LOOK live, the Problem-6 shape of [DEC-REHOST-LEAVES-LONGRUNNING-CONSOLE-STALE].
+    # LOOK live, the shape of a long-running console that a re-host leaves stale.
     # Session-independent (reads the meta-object file, not the transcript).
     sources.append(_src("meta_publisher", meta_publisher.main,
                         ["--meta", _meta_path, "--mqtt", mqtt_url]))
-    # daemon_watch — [DEC-BUILT-TESTED-NEVER-REGISTERED-IS-A-CLASS] (David
+    # daemon_watch — built and tested, but never registered until now (David
     # 2026-08-08).  The HEARTBEAT/CANARY liveness watcher (DSD D5) that exists to
     # surface silently-dead or silently-DUPLICATED daemons.  It too was built,
     # tested (test_start_console_stack.py asserts it watches app_launcher), and
@@ -787,7 +786,7 @@ def build_console_sources(
     #   * `intelligence_launcher` -> episodic=True. It runs ONLY while a session is
     #     hosted under the harness, so "down" is its resting state.
     #   * `decision_ops_mcp` -> per_session=True. One stdio MCP child per Claude
-    #     session ([DEC-2026-07-24-STALENESS-FIX-AND-RECONCILE-STRATEGY]), so the 3-4
+    #     session, so the 3-4
     #     live processes mean 3-4 sessions, not a fork. An absolute count cannot tell
     #     those apart; the honest fix is a session-count-aware check, and until then
     #     the module does not claim a signal it does not have.
@@ -826,7 +825,7 @@ def start_console_data_layer(
     SESSION. The session TRANSCRIPT is resolved via resolve_session_jsonl (pinned,
     never ls -t unless nothing was pinned).
 
-    `chat_id` ([DEC-CONSOLE-CHAT-ID-PARAM]) is the Intelligence the CHAT surface is
+    `chat_id` is the Intelligence the CHAT surface is
     bound to — passed by the render runtime off the LIVE scene's resolved
     `variables.chat_id`, else $CHAT_ID, else read from the console scene directly
     (`scene_chat_id`), else the host `intelligence_id`.  It steers `channel_bridge`
@@ -938,7 +937,7 @@ def _selftest() -> int:
     # pre-commit collection order that stray thread wrote into
     # `test_sources_run_blocks.py`'s monkeypatched stderr and reddened the gate for
     # every committer. A supervisor that is start()ed MUST be stop()ed — the
-    # supervisor's own contract ([DEC-INPROCESS-SOURCES]).
+    # supervisor's own contract.
     ok = {}
     sib_stop = threading.Event()
 
@@ -1071,8 +1070,8 @@ def _selftest() -> int:
     # meta_publisher + daemon_watch).
     # [SPEC:CXC-GRAPH-VIEWER] [CXC-GV-EMITTER-RETIRED] dropped decisions_publisher
     # (the retired pushed feed) — the source-count assertion drops by one (19 -> 18).
-    # [DEC-BUILT-TESTED-NEVER-REGISTERED-IS-A-CLASS] wired meta_publisher +
-    # daemon_watch, both built-and-tested but never registered (18 -> 20).
+    # Then came meta_publisher +
+    # daemon_watch, both built and tested but never registered before (18 -> 20).
     src_all = [s.name for s in build_console_sources(
         session_jsonl="/tmp/x.jsonl", intelligence_id="architect",
         mqtt_url="mqtt://x:1883", ledger="l.lts", session="2026-07-22")]

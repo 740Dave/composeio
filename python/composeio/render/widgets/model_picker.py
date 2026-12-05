@@ -1,6 +1,6 @@
 """
 ComposeUX ModelPickerWidget — the model/effort picker modal
-([DEC-INTELLIGENCE-WIDGET-CONSOLIDATION], previs ``.picker``).
+(previs ``.picker``).
 
 Reuses ``DialogWidget`` by reference (R3): the full-surface scrim, the
 centered panel, modal hit-capture, and the ``visible`` gate all come from the
@@ -44,7 +44,7 @@ PAD = 16.0
 
 
 class ModelPickerWidget(DialogWidget):
-    """Model/effort picker modal ([DEC-INTELLIGENCE-WIDGET-CONSOLIDATION])."""
+    """Model/effort picker modal."""
 
     def __init__(self, widget_id: str, *,
                  namespace: str = DEFAULT_OPEN_NAMESPACE,

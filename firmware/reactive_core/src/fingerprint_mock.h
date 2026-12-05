@@ -29,7 +29,7 @@ struct CallRecord {
 /* =========================================================================
  * ⛔ USE-ENVELOPE — RATIFIED, LOAD-BEARING.  READ BEFORE BINDING THIS CLASS.
  * [CXC-FPHAL-MOCK-ROLE] [DEC-R503-MOCK-STRUCTURAL-GUARD] (D9, David 2026-08-24)
- * [CXC-FPHAL-MATCH-USES-ENROLL-SENSOR] DEFECT-ARMED-ROSTER-LOADED-R503-DEVICE-78C389
+ * [CXC-FPHAL-MATCH-USES-ENROLL-SENSOR]
  * =========================================================================
  * MockFingerprintHAL is a FUNCTIONAL HAL: it stores templates, allocates
  * slots, and — critically — can RETURN A GRANTED MATCH (script_match()).

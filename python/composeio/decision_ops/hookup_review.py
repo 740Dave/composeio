@@ -118,7 +118,7 @@ FIVE RULINGS THIS FILE MAKES, each with its reason:
      outside it — ``label_wire`` is reported as a NOTE precisely because a
      hard bar there would be unreachable and would get relaxed until it meant
      nothing.  A PASS here is a precondition for asking David, never a
-     substitute: ``[PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-GREEN]``.
+     substitute: machine-green is not glass-green.
 
   4b. ⛔ A CONDUCTOR UNDER A PART BODY (David, 2026-08-16) — ruling 4's gate
      went green and the SECOND delivery came back too: 117 crossings all
@@ -752,7 +752,7 @@ def send_hookup_for_human_review(
         # means no two things are printed on each other; it does NOT mean the
         # drawing can be read. `label_wire` (a NOTE) says how many labels share
         # space with a conductor, so a human can see the density the gate
-        # cannot judge — `[PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-GREEN]`.
+        # cannot judge: machine-green is not glass-green.
         # ⛔ `body_wire: 0` is a FACT ON THE INTENT, not an absence: the class
         # that survived two machine-green deliveries (a conductor drawn beneath
         # an opaque part body) was proved to be empty, and an absent key is

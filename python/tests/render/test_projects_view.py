@@ -1,5 +1,5 @@
 """
-Tests for the Projects-tab surface ([DEC-PROJECT-STRUCTURE]; the previs
+Tests for the Projects-tab surface (the previs
 ``docs/intelligence-console/previs/config-and-projects-full.html`` #prj page):
 the roster GROUPED BY FAMILY with the 3-state git indicator + the
 missing-decision / structure-gap flags, and the select->swap structure detail.

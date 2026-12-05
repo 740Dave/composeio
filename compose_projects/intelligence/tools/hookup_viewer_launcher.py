@@ -64,7 +64,7 @@ from composeio.namespace import Scope                         # noqa: E402
 
 INTENT_NS = "_app/hookup/open"
 SRC = "hookup-viewer-launcher"     # FROZEN wire field ([CXC-SOB-CONTRACT-FROZEN])
-# [DEC-LAUNCH-PLACEMENT] the console publishes its screen bbox here.
+# the console publishes its screen bbox here.
 # [CXC-FC-S4-BBOX] DERIVED, never a literal: the console's bbox topic is built from its
 # scene's `app: id:`, so a launcher that hardcodes the old literal subscribes a topic
 # NOBODY publishes to — a silent placement regression that is worse than a loud one.

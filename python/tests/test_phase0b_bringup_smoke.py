@@ -94,7 +94,7 @@ def test_2_heartbeat_and_liveness_oracle_then_teardown_survives_a_driven_clock()
     assert len(hb_msgs) == 1, "expected the PROMPT heartbeat on start()"
     node, interval = hb_msgs[0].value["node"], hb_msgs[0].value["interval_s"]
 
-    # D2 ([DEC-PHASE1-DSD-CALLS-SETTLED]): a bus's OWN id resolves alive from
+    # D2: a bus's OWN id resolves alive from
     # "am I running" — the liveness plugin being live — NOT from a beat it
     # emitted. So `node` (this bus's own id) is alive WITHOUT any note, and the
     # receiver is deliberately NOT what answers for it.

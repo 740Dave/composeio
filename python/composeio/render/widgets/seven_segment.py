@@ -5,8 +5,8 @@ A publishable, project-neutral widget (peer of the carousel / radio-button-
 group / segmented-tab-row): the WIDGET owns the segment-lighting LOGIC — the
 value->segments truth table, the multi-glyph layout, the colon handling, the
 bus bindings, and the clock substrate — while the SEGMENT SHAPES come from a
-project SVG whose seven segment groups are named the standard a..g
-([DEC-SVG-COMPOSITION-SOURCE-OF-TRUTH]).  No project artwork or IP lives here;
+project SVG whose seven segment groups are named the standard a..g.
+No project artwork or IP lives here;
 a game "seven_segment.svg" is merely one styling instance handed in via ``src``.
 
 Own-every-pixel ([CXC-R-DP-1]): each glyph is drawn by rendering the SVG's
@@ -16,7 +16,7 @@ any SVG — crisp on every backend), recoloring each segment LIT or DIM per the
 truth table.  There is no hardcoded segment geometry: the shapes, and their
 relative placement, are read from the SVG.
 
-Decomposition ([DEC-SEVEN-SEG-STRING]): this is a STRING display, not a tree
+Decomposition: this is a STRING display, not a tree
 of single-digit child widgets.  ``value`` is a string ("12:34:56", "8",
 "1234"); the widget lays out one glyph cell per character and draws each in its
 own ``draw()`` — the same one-widget-draws-N-cells idiom as the tab-row /

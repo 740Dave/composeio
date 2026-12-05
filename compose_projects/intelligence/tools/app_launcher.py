@@ -77,7 +77,7 @@ INTENT_SUFFIX = "/open"
 # narrower glob"). `target_from_topic` reads the last three segments, so it
 # works on the namespace unchanged.
 INTENT_PATTERN = "_app/*"
-# [DEC-LAUNCH-PLACEMENT] the console publishes its screen bbox here.
+# the console publishes its screen bbox here.
 # [CXC-FC-S4-BBOX] DERIVED, not a literal. This was `"_app/console/bbox"` here AND in four
 # sibling launchers — five spellings of one topic. The producer now derives its topic from
 # the running app's id, so a consumer that kept the literal would subscribe a topic nobody

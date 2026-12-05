@@ -56,8 +56,8 @@ import spawned_windows  # sibling: the shared window-lifecycle tracker (de-fork)
 # data table: app_launcher.TARGET_TABLE.  This launcher READS that row instead of
 # keeping a second copy of the scene path.  The two launchers already diverged
 # once — app_launcher kept routing the ribbon at the OLD decisions_tab scene after
-# this one was repointed, so the fix "landed" and changed nothing on the glass
-# (DEFECT-FORK-DIVERGENCE-RECURRING-CLASS-A-62CF12 recurrence).  Reading the row
+# this one was repointed, so the fix "landed" and changed nothing on the glass (fork
+# divergence again).  Reading the row
 # by reference makes that specific divergence structurally impossible.
 import app_launcher  # sibling: owns TARGET_TABLE, the one routing table
 
@@ -76,7 +76,7 @@ GRAPH_OPEN_NS = INTENT_NS
 # The runtime's scene-initial seam ({namespace: value} JSON, applied before the
 # first frame) — reused by reference, mirroring away_watch_publisher.
 SCENE_INITIAL_ENV = "COMPOSEIO_SCENE_INITIAL"
-# [DEC-LAUNCH-PLACEMENT] the console publishes its screen bbox here; the viewer
+# the console publishes its screen bbox here; the viewer
 # opens top-aligned, LAUNCH_MARGIN px right of the console's right edge.
 # [CXC-FC-S4-BBOX] DERIVED, not a literal. This was `"_app/console/bbox"` here AND in four
 # sibling launchers — five spellings of one topic. The producer now derives its topic from
@@ -182,7 +182,7 @@ def parse_bbox(payload: Any) -> Optional[Dict[str, int]]:
 
 def launch_origin(bbox: Optional[Dict[str, int]],
                   margin: int = LAUNCH_MARGIN) -> tuple:
-    """The (x, y) origin for the viewer ([DEC-LAUNCH-PLACEMENT]): top-aligned to
+    """The (x, y) origin for the viewer: top-aligned to
     the console, *margin* px right of its right edge; DEFAULT_ORIGIN with none."""
     if not bbox:
         return DEFAULT_ORIGIN
@@ -347,8 +347,7 @@ def run(mqtt_url: str, geometry_store: Optional[str] = None,
 
     launcher = DecisionsViewerLauncher(geometry_store=geometry_store)
     b = source_bus.acquire_bus(mqtt_url, label=LABEL, bus=bus)
-    # Declared despite being subscribe-only — see doc_viewer_launcher for why
-    # ([DEC-COMPOSER-SEND-GLOBAL-SCOPE]).
+    # Declared despite being subscribe-only — see doc_viewer_launcher for why.
     for _ns in (INTENT_NS, BBOX_NS):
         source_bus.declare(b, _ns, scope=Scope.GLOBAL, source=SRC,
                            label="app intent")

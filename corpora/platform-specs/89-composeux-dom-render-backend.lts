@@ -1,10 +1,10 @@
 ---
 title: "ComposeUX HTML/DOM render backend — native DOM form/control/layout realization, browser control->publish over WS, CanvasKit graphics deferred for web (mobile deferred entirely), pending verification"
 id: "SPEC:CXC-DOM"
-scope: "The browser-side realization of the Canvas/`.compose.yaml` contract as native DOM elements — a new `Canvas` ABC subclass mapping drawing primitives to DOM elements, a per-widget-class native-element realization for interactive controls (leveraging HTML's free accessibility/keyboard/i18n rather than redrawing controls on a raster canvas), the control->publish contract re-realized in the browser, the NEW form-buffered-atomic-submit publish mode and FORM primitive, server-side config validation reused from the ComposeServer plugin loader, and two-way value binding. Per [DEC-COMPOSEUX-DOM-BACKEND-DESIGN-2026-08-25]. This is a BUILD spec: every claim below is a MUST/SHOULD predicate with a `verify-machine`/`verify-human` acceptance tier, mirroring [SPEC:CXC-CS-LOADER] and [SPEC:CXC-WS]'s build-spec convention."
+scope: "The browser-side realization of the Canvas/`.compose.yaml` contract as native DOM elements — a new `Canvas` ABC subclass mapping drawing primitives to DOM elements, a per-widget-class native-element realization for interactive controls (leveraging HTML's free accessibility/keyboard/i18n rather than redrawing controls on a raster canvas), the control->publish contract re-realized in the browser, the NEW form-buffered-atomic-submit publish mode and FORM primitive, server-side config validation reused from the ComposeServer plugin loader, and two-way value binding. Per the DOM-backend design session of 2026-08-25. This is a BUILD spec: every claim below is a MUST/SHOULD predicate with a `verify-machine`/`verify-human` acceptance tier, mirroring [SPEC:CXC-CS-LOADER] and [SPEC:CXC-WS]'s build-spec convention."
 audience: "David (architect) — for ratify of every non-`decided` claim below, and specifically the `[DD-DOM-*]` open forks; composeio-expert and the composeux-render-engineer, who build the pair (WS transport already specified at [SPEC:CXC-WS]; this spec's DOM Canvas subclass, control renderer registry, form primitive, and JS runtime) directly against [CXC-DOM-CANVAS-SUBCLASS]/[CXC-DOM-CONTROL-REGISTRY]/[CXC-DOM-FORM-PRIMITIVE]; the audit that diffs this document against the design session and against the landed backend once built."
 boundary: "IN: the DOM `Canvas` ABC subclass (primitives -> DOM elements, the fallback realization path for layout/chrome); the per-widget-class native-element realization for interactive controls (bypassing the raster draw path entirely, [CXC-DOM-REALIZATION-SPLIT]); the control->publish re-realization for every existing control widget type; the two publish modes (live-publish, form-buffered-atomic-submit); the NEW form primitive; server-side validation reuse over the WS wire ([CXC-CSL-CONFIG-VALIDATION]); two-way value binding; the v1 control-field vocabulary (text/number/checkbox/select/textarea/date-time/read-only-table/read-only-tree); the JS runtime that parses a scene, builds the DOM tree, binds, patches on bus events, and publishes on control events, conformance-matched to the Python binding-expression evaluator. OUT (referenced, not specified — their own units): CanvasKit rich-graphics backend (gauges/viz/colonial UX), deferred per [CXC-DOM-SCOPE-SPLIT]; the config-UI pydantic-schema-to-form generator, a CONSUMER of this spec's control vocabulary, not part of it ([CXC-DOM-CONFIG-UI-CONSUMER]); the WS connector transport itself, already fully specified at [SPEC:CXC-WS] and only cited here as this backend's wire; editable nested-collection controls (recursive/nested forms), deferred to [DD-DOM-EDITABLE-COLLECTIONS] with the ratified raw-mode DSL fallback ([CXC-CS-RULE-CONFIG-UX]) covering the gap meanwhile."
-not-this: "Not a design capture — every requirement below carries a MUST/SHOULD predicate, a testable acceptance criterion, and a `verify-machine`/`verify-human` tier per [CXC-DOM-ACCEPTANCE], mirroring [SPEC:CXC-CS-LOADER] and [SPEC:CXC-WS]'s build-spec convention rather than [SPEC:CXC-COMPOSEBUS-KERNEL]'s design-capture convention. Not an assertion that every claim is David's verbatim word — each node carries an explicit `provenance:` property per [DX-INTERPRETATION-IS-AN-INFERENCE], THREE-WAY per [DEC-DOM-AUDIT-RESOLVED-2026-08-25]: Fork A's scope-split ruling, [CXC-DOM-REALIZATION-SPLIT]'s per-widget-class ruling, [CXC-DOM-SERVER-VALIDATION]'s server-side-validation ruling, and [DD-DOM-EDITABLE-COLLECTIONS]'s deferral are tagged `david-ruling`; the CanvasKit-for-web/mobile-deferred-entirely selection inside the scope split is ALSO `david-ruling` (David's 2026-08-25 ruling resolving the original design session's open question), with the RN-Skia-as-per-widget-escape-hatch framing tagged `architect-recommendation`; the remaining five Fork B calls (control-publish reuse, two publish modes, the form primitive, two-way binding, the config-UI-is-a-consumer framing) plus the v1 control vocabulary are tagged `david-ratified-by-concurrence` — David's blanket \"I concur, proceed\" (line 26423), not a verbatim enumeration of each; the CYD-precedent reuse/reimplement mechanics of Fork C, and every implementation detail this spec had to invent to be implementable (the DOM Canvas subclass's element map, the style/transform-stack model, the control renderer registry shape), remain tagged `architect-synthesis`. Not a claim that this has been built or run — every POST-integration evidence property at [CXC-DOM-EVIDENCE] is the `EMPTY` sentinel per [DX-SPEC-CARRIES-ITS-EVIDENCE] until a real build fills it in. Not a respecification of [CXC-R-DRAW-CONTRACT], [SPEC:CXC-WS], [CXC-CSL-CONFIG-VALIDATION], or [CXC-CS-RULE-CONFIG-UX] — this document cites and reuses them; where it narrows or extends one, the node says so explicitly rather than silently restating a weaker version."
+not-this: "Not a design capture — every requirement below carries a MUST/SHOULD predicate, a testable acceptance criterion, and a `verify-machine`/`verify-human` tier per [CXC-DOM-ACCEPTANCE], mirroring [SPEC:CXC-CS-LOADER] and [SPEC:CXC-WS]'s build-spec convention rather than [SPEC:CXC-COMPOSEBUS-KERNEL]'s design-capture convention. Not an assertion that every claim is David's verbatim word — each node carries an explicit `provenance:` property per [DX-INTERPRETATION-IS-AN-INFERENCE], THREE-WAY per the resolved DOM audit of 2026-08-25: Fork A's scope-split ruling, [CXC-DOM-REALIZATION-SPLIT]'s per-widget-class ruling, [CXC-DOM-SERVER-VALIDATION]'s server-side-validation ruling, and [DD-DOM-EDITABLE-COLLECTIONS]'s deferral are tagged `david-ruling`; the CanvasKit-for-web/mobile-deferred-entirely selection inside the scope split is ALSO `david-ruling` (David's 2026-08-25 ruling resolving the original design session's open question), with the RN-Skia-as-per-widget-escape-hatch framing tagged `architect-recommendation`; the remaining five Fork B calls (control-publish reuse, two publish modes, the form primitive, two-way binding, the config-UI-is-a-consumer framing) plus the v1 control vocabulary are tagged `david-ratified-by-concurrence` — David's blanket \"I concur, proceed\" (line 26423), not a verbatim enumeration of each; the CYD-precedent reuse/reimplement mechanics of Fork C, and every implementation detail this spec had to invent to be implementable (the DOM Canvas subclass's element map, the style/transform-stack model, the control renderer registry shape), remain tagged `architect-synthesis`. Not a claim that this has been built or run — every POST-integration evidence property at [CXC-DOM-EVIDENCE] is the `EMPTY` sentinel per [DX-SPEC-CARRIES-ITS-EVIDENCE] until a real build fills it in. Not a respecification of [CXC-R-DRAW-CONTRACT], [SPEC:CXC-WS], [CXC-CSL-CONFIG-VALIDATION], or [CXC-CS-RULE-CONFIG-UX] — this document cites and reuses them; where it narrows or extends one, the node says so explicitly rather than silently restating a weaker version."
 depends-on: [88-composebus-ws-endpoint.lts, 87-composeserver-plugin-loader.lts, 85-composeserver-plugin-contract.lts, 12-composeux-render-engine.lts, 16-composeux-bindings-behaviors.lts]
 domain: plt.cux
 confidentiality: public
@@ -73,8 +73,7 @@ updated: 2026-08-25
   Skia backend already uses, so pixel behavior can stay close to the reference tier — scoped to the WEB
   path only, and explicitly DEFERRED, not designed by this spec. MOBILE rich-graphics realization is
   DEFERRED ENTIRELY: no RN-Skia (or any other mobile graphics backend) commitment exists at this time.
-- canvaskit-verification-caveat: (david-ruling, 2026-08-25, restored per the DOM-backend audit's Q1,
-  [DEC-DOM-AUDIT-RESOLVED-2026-08-25]) CanvasKit is the CHOSEN, NOT YET VERIFIED, deferred web graphics
+- canvaskit-verification-caveat: (david-ruling, 2026-08-25, restored per the DOM-backend audit's Q1) CanvasKit is the CHOSEN, NOT YET VERIFIED, deferred web graphics
   backend — pending the render-engineer's live-doc verification of current RN-Skia-web maturity and
   CanvasKit build options before the deferred unit is actually built. This spec MUST NOT be read as
   claiming that verification has happened; the deferred unit remains unbuilt and unverified.
@@ -103,17 +102,18 @@ updated: 2026-08-25
   control is reachable by Tab, announces its label and current value, and can be operated without a
   mouse — the concrete proof that "leverage HTML" bought what it was chosen for.
 - status: proposed
-- provenance: david-ruling — THREE-WAY calibrated per [DEC-DOM-AUDIT-RESOLVED-2026-08-25] (the audit
+- provenance: david-ruling — THREE-WAY calibrated per the resolved DOM audit of 2026-08-25 (the audit
   that found this node's original single `david-ruling` tag over-attributed the CanvasKit flavor choice
   to David's verbatim word — see `docs/composeserver/AUDIT-dom-backend.md` finding INVENTED-1). (1)
   david-ruling — the DOM-vs-canvas SCOPE SPLIT itself, the node's primary assertion: Fork A of
-  [DEC-COMPOSEUX-DOM-BACKEND-DESIGN-2026-08-25], "v1 DOM backend renders the form/control/layout subset
+  the DOM-backend design session of 2026-08-25, "v1 DOM backend renders the
+  form/control/layout subset
   as NATIVE DOM elements (leverage HTML — free accessibility/keyboard/i18n; do NOT redraw controls in
   canvas)... rich graphics... = a SEPARATE canvas-in-browser backend, DEFERRED," ratified by David's
   "Good resolution for A" (line 26396). The `why-not-redraw-controls` framing restates David's own
   Flutter-scale-trap reasoning as recorded in the
   ratified decision. (2) david-ruling — the CANVASKIT SELECTION for the deferred WEB path, mobile
-  deferred entirely: David's own 2026-08-25 ruling ([DEC-DOM-AUDIT-RESOLVED-2026-08-25], resolving the
+  deferred entirely: David's own 2026-08-25 ruling (resolving the
   audit's Q1). In the ORIGINAL 2026-08-24 design session David only ASKED "RN-Skia or CanvasKit?" (line
   26374) and this node wrongly presented the architect's recommended answer as David's own word; David
   has now RULED it directly, restoring the architect's original "pending live-doc verification" caveat
@@ -307,7 +307,7 @@ updated: 2026-08-25
   actually reaches a live peer over the real WS connector, not merely that a JS function was called
   ([CXC-WS-ACCEPTANCE]'s WS-V2/WS-V8 already cover the connector's own half of this path).
 - status: proposed
-- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 per [DEC-DOM-AUDIT-RESOLVED-2026-08-25]
+- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 after the DOM audit
   (audit finding ALTERED-2). This is the architect's Fork B proposal (line 26404): "the control->publish
   CONTRACT is REUSED (exists natively: emit_button/text_input/radio publish via
   RenderContext.publish()); the DOM backend RE-REALIZES it (a `<button>` click -> the same `emits:`
@@ -348,7 +348,7 @@ updated: 2026-08-25
 - verify-human: none required beyond [CXC-DOM-ACCEPTANCE]'s form-submission glass gate, which already
   exercises the buffered path end-to-end.
 - status: proposed
-- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 per [DEC-DOM-AUDIT-RESOLVED-2026-08-25]
+- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 after the DOM audit
   (audit finding ALTERED-2). This is the architect's Fork B proposal (line 26404): "TWO publish modes,
   selected by form-container membership: live-publish (dashboard control, publishes on change — exists
   today) and form-buffered-atomic-submit (config editing — NEW)." David never spoke to this mechanic
@@ -396,7 +396,7 @@ updated: 2026-08-25
   inline) — the end-to-end proof that "validated config, applied atomically" is what actually happens,
   not merely what a unit test asserts.
 - status: proposed
-- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 per [DEC-DOM-AUDIT-RESOLVED-2026-08-25]
+- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 after the DOM audit
   (audit finding ALTERED-2). This is the architect's Fork B proposal (line 26404): "The FORM primitive
   (NEW): a container that buffers child controls' values locally, validates on submit, publishes the
   validated config atomically — generalizes text_input's existing commit-buffer model to multiple
@@ -502,7 +502,7 @@ updated: 2026-08-25
   form open with a field bound to the same namespace mid-edit — confirms the live tab updates instantly
   while the editing tab's in-progress value is undisturbed until submit or cancel.
 - status: proposed
-- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 per [DEC-DOM-AUDIT-RESOLVED-2026-08-25]
+- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 after the DOM audit
   (audit finding ALTERED-2). This is the architect's Fork B proposal (line 26404): "Two-way value
   binding: each control subscribes->displays the current value (AttrBinding) AND writes on event (to
   the form buffer, or straight to the bus for a live control)." David never spoke to this mechanic
@@ -547,11 +547,11 @@ updated: 2026-08-25
   that a genuinely nested-collection field correctly falls back to raw-mode rather than rendering a
   broken partial editor.
 - status: proposed
-- q2-confirmed-2026-08-25: David confirmed ([DEC-DOM-AUDIT-RESOLVED-2026-08-25], resolving the audit's
+- q2-confirmed-2026-08-25: David confirmed (resolving the audit's
   Q2) that READ-ONLY table (not just tree) is the correct v1 line — an editable table falls to the
   ratified raw-mode DSL fallback ([DD-DOM-EDITABLE-COLLECTIONS]) exactly as an editable tree already
   does.
-- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 per [DEC-DOM-AUDIT-RESOLVED-2026-08-25]
+- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 after the DOM audit
   (audit finding ALTERED-1). The eight-item vocabulary (text, number, checkbox, select (enum/Literal),
   textarea, date/time (native <input type=...>), read-only table, read-only tree) and the read-only/
   editable split are the ARCHITECT'S proposed construction (line 26419), which David RATIFIED BY
@@ -581,7 +581,7 @@ updated: 2026-08-25
   ANY form (an operator hand-authoring a scene with specific fields), not only schema-generated ones —
   the narrow-waist discipline applied to authoring surfaces, not just runtime backends.
 - status: proposed
-- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 per [DEC-DOM-AUDIT-RESOLVED-2026-08-25]
+- provenance: david-ratified-by-concurrence — re-tagged 2026-08-25 after the DOM audit
   (audit finding ALTERED-2). This is the architect's Fork B proposal (line 26404): "The config-UI
   (pydantic-schema -> form) is a CONSUMER of this spec, a separate unit — this spec defines the control
   layer + form primitive; the config-UI generator maps a plugin's pydantic schema to a form of these
@@ -864,7 +864,7 @@ updated: 2026-08-25
   rendering can handle responsively (measured, not guessed), this deferral needs revisiting.
 - status: deferred
 - status-detail: deferred — noted for later, not a v1 blocker
-- provenance: architect-synthesis — re-tagged 2026-08-25 per [DEC-DOM-AUDIT-RESOLVED-2026-08-25] (audit
+- provenance: architect-synthesis — re-tagged 2026-08-25 after the DOM audit (audit
   finding INVENTED-2). The virtualization/windowing caveat is the architect's own parenthetical (line
   26419: "at thousands of nodes you'd eventually want virtualization/windowing... a later optimization,
   not a v1 blocker"), not David's word. David's only statement about tree was "Tree in particular can be
@@ -991,8 +991,8 @@ validation-path gap the gap-analyzer flagged as finding P1. This SUPERSEDES the 
 [CXC-DOM-SERVER-VALIDATION] "audited clean and are UNCHANGED" — it is changed by this revision, in
 substance (import-the-shared-function) not in its original MUST/MUST NOT requirements, which remain
 david-ruling and untouched. Previously version 0.2 — 2026-08-25, revised per the independent provenance audit
-(`docs/composeserver/AUDIT-dom-backend.md`) and David's resulting rulings
-([DEC-DOM-AUDIT-RESOLVED-2026-08-25]). Q1 (was CanvasKit ratified, or still pending?): David ruled
+(`docs/composeserver/AUDIT-dom-backend.md`) and David's resulting rulings.
+Q1 (was CanvasKit ratified, or still pending?): David ruled
 CanvasKit for the deferred WEB rich-graphics path, MOBILE DEFERRED ENTIRELY, and restored the
 architect's original "pending render-engineer live-doc verification" caveat this spec had dropped
 ([CXC-DOM-SCOPE-SPLIT]). Q2 (read-only or editable v1 table?): David confirmed READ-ONLY table (not
@@ -1009,7 +1009,7 @@ architect's own parenthetical); [CXC-DOM-CONTROL-SET-V1] and the five Fork-B mec
 implying six separate David rulings. [CXC-DOM-SERVER-VALIDATION] (the one Fork-B node with genuine
 ([CXC-DOM-REUSE-REIMPLEMENT-RUNTIME], honestly `architect-synthesis` throughout) audited clean and are
 UNCHANGED. v0.1 was the initial build spec, authored from the composeio-hardware-architect's design
-session with David (2026-08-24/25, [DEC-COMPOSEUX-DOM-BACKEND-DESIGN-2026-08-25]): the DOM-vs-CanvasKit
+session with David (2026-08-24/25): the DOM-vs-CanvasKit
 scope split with hybrid composition (Fork A); the control->publish reuse, two publish modes, NEW form
 primitive, server-side validation reuse, two-way binding, and the v1 control vocabulary (Fork B); the
 reuse-the-contract/reimplement-the-runtime split with conformance-gated JS DSL evaluation (Fork C, CYD

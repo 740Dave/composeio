@@ -5,7 +5,7 @@ Deterministic: MOCK flocks (real temp lock files + real fcntl holders), MOCK pid
 (scripted probe results), MOCK clock (epoch floats passed to the tracker). No
 broker, no network, no touch of the real defect-graph.lts.
 
-Acceptance mapping (DSD D5, [DEC-CAROUSEL-PLATFORM-CALLS-SETTLED]):
+Acceptance mapping (DSD D5):
   * a daemon whose flock goes stale > 30s -> canary raised .......... test_stale_flock_raises_canary
   * a fresh flock -> no canary ..................................... test_fresh_flock_no_canary
   * two live pids for one id -> duplicate alert .................... test_duplicate_flagged

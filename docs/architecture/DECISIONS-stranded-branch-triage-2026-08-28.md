@@ -52,8 +52,8 @@ Full per-branch evidence below. Fill the **Your call** slot on each of the 15, o
 
 # Stranded-branch triage — land / abandon / which-variant-wins
 
-> **What this consolidates.** The repo is FROZEN mid-cutover to the worktrunk land model
-> (`[DEC-WORKTRUNK-LAND-MODEL-2026-08-26]`). A parallel sweep is landing the 6 "bucket A"
+> **What this consolidates.** The repo is FROZEN mid-cutover to the worktrunk land model.
+> A parallel sweep is landing the 6 "bucket A"
 > ready branches and the mechanical `wt-agent-*` branches (bucket F) are being pruned by
 > git-expert. **This doc is the residue you actually have to judge**: buckets **B** (older
 > feature work), **C** (docs/defect), **D** (fork-divergence), **E** (obsolete cutover) —
@@ -451,7 +451,7 @@ already ruled that `session_handover/` per-machine records don't belong in git.
 - `session_handover/composeio_hardware_architect/session_number_2/LANDING-PLAN.md` is **absent on
   main** — deliberately, per the not-in-git rule.
 - It self-describes as *"the CURRENT landing plan superseding the 03:37 audit's"* — an Aug-13
-  plan now superseded twice over by `[DEC-WORKTRUNK-LAND-MODEL-2026-08-26]`.
+  plan now superseded twice over by the Worktrunk land model of 2026-08-26.
 - The same not-in-git pattern is on record: `perf/hosyond-dirty-rows`'s `153b050`/`ebbdb5b`
   untracked exactly these session artifacts by your ruling.
 
@@ -771,7 +771,7 @@ ruling explicitly retired — so its analysis is now about a superseded model, a
 churny runtime-written files you don't want re-landed.
 
 **Evidence.**
-- `[DEC-WORKTRUNK-LAND-MODEL-2026-08-26]` (high-importance, verified against wt 0.74.0)
+- the Worktrunk land model of 2026-08-26 (high-importance, verified against wt 0.74.0)
   **supersedes cherry-pick landing and the equivalence heuristics** — the exact subject this
   audit measured. The branch even contains `1ec71e4` "WITHDRAW the git-model DSD — it ratified an
   incomplete model."
@@ -800,7 +800,7 @@ changelist can hold spec value (the mechanics, the antipatterns) worth salvaging
 is dropped, which is exactly the exception you flagged.
 
 **Evidence.**
-- Same supersession as #23: `[DEC-WORKTRUNK-LAND-MODEL-2026-08-26]` reversed the earlier
+- Same supersession as #23: the Worktrunk land model of 2026-08-26 reversed the earlier
   "cut over later" and retired the cherry-pick model this spec describes.
 - Self-labeled `[PLACEMENT UNRATIFIED]`; sits on the same shared stack whose fixes are on main.
 - The worktrunk-expert has since re-verified the model against wt 0.74.0, so the *authoritative*
@@ -813,7 +813,7 @@ is dropped, which is exactly the exception you flagged.
 | LAND as-is | Rejected — lands an unratified spec for a retired approach. |
 
 **My recommendation.** **ABANDON after a salvage pass** — have the worktrunk-expert skim it for
-any mechanic/antipattern not already in `[DEC-WORKTRUNK-LAND-MODEL-2026-08-26]` or the live
+any mechanic/antipattern not already in the Worktrunk land model of 2026-08-26 or the live
 worktrunk spec, fold that in, then drop the branch.
 
 **Your call: David 2026-09-02: **ABANDON** — superseded by today's worktrunk land model.**

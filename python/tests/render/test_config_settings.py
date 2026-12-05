@@ -5,7 +5,7 @@ dangerous-mode LOCKED indicator).
 
 Slice acceptance: real STEPPERS drive the deterministic settings (an edit
 publishes the value bus-native); the escalation filter is a DEFAULT-DENY
-CAN/firewall ruleset ([DEC-NOTIFICATION-ESCALATION-FILTER]) whose action pills
+CAN/firewall ruleset whose action pills
 cycle escalate -> glass-only -> drop and republish the ruleset; dangerous-mode
 is a LOCKED indicator with NO hit target (D10 — not user-flippable).
 """

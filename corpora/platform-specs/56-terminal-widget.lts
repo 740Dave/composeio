@@ -1278,7 +1278,8 @@ created: 2026-08-10
 - constraint: **(the measured stakes)** a full-scene raster of the 1280x1300 Intelligence Console is
   **~52 ms/frame** (`engine/damage.py`). A terminal streams bytes continuously. A widget that marks full
   damage per chunk would hold the console at ~19 fps forever and make every keystroke laggy —
-  [DEC-DAMAGE-FANIN-SCOPE] exists because unscoped bus fan-in damage did exactly that, and David caught
+  the damage fan-in scope rule exists because unscoped bus fan-in damage did exactly that,
+  and David caught
   it on feel while the machine tests were green.
 - requirement: **(the intake path, and it is the ONE correct shape)** the PTY read happens on a
   reader
@@ -1318,10 +1319,11 @@ created: 2026-08-10
   asserting the per-tick cap and that no `add_full` occurs; timing tests for the first, third and fourth
   bars above.
 - verify-human: David types into the widget while a long response streams and confirms it feels snappy —
-  the same two-tier verdict that closed [DEC-DAMAGE-FANIN-SCOPE], where a green 0.1 ms machine test hid a
+  the same two-tier verdict that closed the damage fan-in scope rule, where a green 0.1 ms
+  machine test hid a
   glass-only regression.
 - uses: [CXC-R-DAMAGE]
-- relates-to: [DEC-DAMAGE-FANIN-SCOPE]
+- relates-to: the damage fan-in scope rule
 - part-of: [SPEC:CXC-TERM]
 
 ### [CXC-TERM-DEGRADE] A half-working terminal is WORSE than Terminal.app — every gap must be VISIBLE
@@ -1427,7 +1429,7 @@ created: 2026-08-10
 | TERM-C6 | An out-of-scope mode is refused HONESTLY, not rendered badly | WHEN the child runs a mode V1 does not target THEN the degraded banner appears | the `?1049h` test ([CXC-TERM-SCOPE]); a test asserting the widget refuses to spawn with `TARGET_MODE` unset rather than guessing | David sets the target to fullscreen and sees a banner, not a mess |
 | TERM-C7 | The session transcript is still written | WHEN a widget-hosted session runs THEN its `.jsonl` exists and the console data layer reads THAT one | a test asserts `COMPOSEIO_SESSION_JSONL` is exported before fork and that `resolve_session_jsonl` returns it | David's context gauge tracks the widget-hosted session |
 | TERM-C8 | Bus keystrokes and keyboard keystrokes are indistinguishable to the child | WHEN both paths deliver the same text THEN the child receives identical bytes | byte-identical assertion across both paths + the single-write-site grep guard ([CXC-TERM-CONVERGE]) | David asks the Intelligence to inject text and sees it appear as if he typed it |
-| TERM-C9 | Typing stays responsive under streaming output | WHEN output streams at >= 50 KiB/s THEN the four bars in [CXC-TERM-DAMAGE] hold | the four timing/damage tests | **David types during a long streaming response and it feels snappy** — the [DEC-DAMAGE-FANIN-SCOPE] verdict, which a green machine test previously failed to catch |
+| TERM-C9 | Typing stays responsive under streaming output | WHEN output streams at >= 50 KiB/s THEN the four bars in [CXC-TERM-DAMAGE] hold | the four timing/damage tests | **David types during a long streaming response and it feels snappy** — the damage fan-in scope rule verdict, which a green machine test previously failed to catch |
 | TERM-C10 | Tab reaches the child; every other widget is unchanged | WHEN Tab is pressed in the terminal THEN `\t` is sent and focus does not move; in any other widget focus still moves | the focus tests ([CXC-TERM-INPUT]) | David uses Tab in-widget and Tab-navigates the rest of the console |
 | TERM-C11 | One PTY implementation in the tree | WHEN the guard tests run THEN `pty.fork(` and the select pump appear exactly once | the grep guard + the launcher selftest green post-extraction ([CXC-TERM-PTYCORE]) | — |
 | TERM-C12 | Nothing regresses | WHEN the slice lands THEN every existing capture is byte-identical and no test regresses | the render capture-diff green; `pytest intelligence/` + the render suite green with no unexplained drop in collected count | David bounces the console and sees no visual change where no terminal is placed |
@@ -1631,7 +1633,7 @@ created: 2026-08-10
   dashboard cell ([CXC-ICP-FOUND-B] S5) — composable and user-placeable, but a dashboard cell is
   typically too small for 80 columns; (d) its OWN window, launched by `app_launcher` as a second
   ComposeApp — closest to today's mental model, keeps the console uncluttered, and is trivially placeable
-  beside the console ([DEC-LAUNCH-PLACEMENT] already publishes the console's bbox for exactly this).
+  beside the console (the launch placement already publishes the console's bbox for exactly this).
 - rationale: (a) is recommended because a tab costs no existing pixels, is reachable in one click,
   survives a console resize, and does not force a decision about the chat thread. (d) is the honest
   runner-up and should be re-considered if David wants the session visible ALONGSIDE the console rather
@@ -1827,8 +1829,6 @@ created: 2026-08-10
 - [CXC-TERM-WIDGET] USES [CXC-IC-SELF-IDENTITY]
 - [CXC-TERM-DIALOGS] UPHOLDS [CXC-ICL-CONSTRAINT-PTY]
 - [CXC-TERM-DAMAGE] USES [CXC-R-DAMAGE]
-- [CXC-TERM-DAMAGE] EXEMPLIFIES [DEC-DAMAGE-FANIN-SCOPE]
-- [CXC-TERM-DAMAGE] UPHOLDS [DEC-DAMAGE-FANIN-SCOPE]
 - [CXC-TERM-DEGRADE] DEPENDS_ON [CXC-TERM-SEQTABLE]
 - [CXC-TERM-BOUNDARIES] DEPENDS_ON [CXC-TERM-DEGRADE]
 - [CXC-TERM-ACCEPT] DEPENDS_ON [CXC-TERM-BOUNDARIES]
@@ -1971,14 +1971,13 @@ created: 2026-08-10
 - [CXC-TERM-BOOTSTRAP-ARGV] ENABLES [CXC-TERM-DIALOGS]
 - [CXC-TERM-BOOTSTRAP-DERIVED] DEPENDS_ON [SPEC:SESSION-BOOTSTRAP-READ]
 - [CXC-TERM-BOOTSTRAP-DERIVED] UPHOLDS [SBR-READ-VS-REASON]
-- [CXC-TERM-BOOTSTRAP-DERIVED] MITIGATES [INSIGHT-FORK-DIVERGENCE-IS-A-CLASS]
 
 ### [CXC-TERM-BOOTSTRAP-DERIVED] The bootstrap prompt DERIVES the wake ritual from its spec — it never restates it
 
 - constraint: `build_bootstrap_prompt` generates the text a cold-started instance receives. The wake
   procedure it must induce is ALREADY RATIFIED in [SPEC:SESSION-BOOTSTRAP-READ]. A generator that
   paraphrases those rules into a Python string is a SECOND IMPLEMENTATION of the ritual whose copy
-  drifts silently from the spec — [INSIGHT-FORK-DIVERGENCE-IS-A-CLASS], and the same mistake
+  drifts silently from the spec — the fork-divergence class of defect, and the same mistake
   [SBR-PATHS-SINGLE-SOURCE] already forbids in its path-literal form.
 - requirement: the prompt CITES the ritual — the spec id, [SBR-PROCESS-FLOW], and the binding rule
   nodes ([SBR-TRUST], [SBR-STRUCTURE], [SBR-READ-VS-REASON], [SBR-DEGRADE]) — and points at the
@@ -1988,7 +1987,7 @@ created: 2026-08-10
   `ptycore.py` is a MIRROR of [SBR-PROCESS-FLOW]'s step names, enforced by a test that PARSES the
   step names out of the corpus. Adding a step to the spec turns the build RED until the prompt
   covers it. Without that, "we updated the prompt" is a one-off and the next amendment diverges
-  silently ([INSIGHT-PARTIAL-SPEC-AMENDMENT-IS-A-FORK-GENERATOR]). This is the same mirror +
+  silently. This is the same mirror +
   enforcing-test shape `bootstrap_paths.py` uses ([SBR-PATHS-SINGLE-SOURCE] `enforced-by`).
 - requirement: **(the manifest agreement check — this part is NEW machinery, not a restatement)** the
   prompt's manifest sections are declared as DATA, and any manifest key that is neither consumed nor

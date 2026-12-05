@@ -80,7 +80,7 @@ from composeio.namespace import Scope                         # noqa: E402
 
 # ── SINGLETON guarantee ([SPEC:CXC-IC-SINGLETON], née IC-C15) ─────────────────
 # The defect: the relay has TWO launch paths (in-process on a console-owned
-# supervisor thread, [DEC-INPROCESS-SOURCES]; and the start-console-daemons.sh
+# supervisor thread; and the start-console-daemons.sh
 # headless fallback) and its MQTT client-id was PID-suffixed, so two instances
 # COEXISTED on the broker instead of colliding. Each unwrapped the composer's
 # /compose (David's message reached the Intelligence TWICE) AND echoed every raw
@@ -91,8 +91,8 @@ from composeio.namespace import Scope                         # noqa: E402
 # The fix makes singleton-ness STRUCTURAL: an exclusive host-level lock per <id>.
 # That flock now lives in ONE shared helper (``singleton.py``), reused BY
 # REFERENCE by every console daemon — never re-hand-rolled per daemon (a copy in
-# ~15 files is the fork-divergence [DEC-SUBAGENT-CHIP-FORK-DIVERGENCE] warns
-# against). ``run()`` keys it ``channel-bridge-<id>`` so the lock file is
+# ~15 files is fork divergence, as the subagent chip once had). ``run()`` keys it
+# ``channel-bridge-<id>`` so the lock file is
 # ``composeio-channel-bridge-<id>.lock`` — byte-for-byte the IC-C15 filename —
 # and also uses a stable, non-PID client-id (`channel-bridge-<id>`) as a
 # broker-level backstop.
@@ -238,7 +238,7 @@ def run(intelligence_id: str, mqtt_url: str, reclaim_poll_s: float = 5.0,
     # relay consumes it in the same process once it shares the console's bus.
     # Left at AUTO, `_resolve_scope` would see a local subscriber and resolve
     # LOCAL, and David's message would die in-process LOOKING SENT. That is
-    # [DEC-COMPOSER-SEND-GLOBAL-SCOPE] verbatim, on the human's channel.
+    # the composer-send scope defect again, on the human's channel.
     for _ns in list(raw_channels) + [compose_ns]:
         source_bus.declare(b, _ns, scope=Scope.GLOBAL,
                            source=f"channel-bridge-{intelligence_id}",

@@ -96,7 +96,7 @@ def _crc8(data: bytes) -> int:
 
 
 # --- the VALUE TYPE TAG  [BP-VALUE-CODEC] ---------------------------------- #
-# DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9, closed 2026-08-13.
+# Added 2026-08-13.
 #
 # int32 and float32 both encoded to FOUR BYTES WITH NO DISCRIMINATOR, so every
 # decoder had to guess. `transport_uart.decode_value` guessed float (1000 came
@@ -124,7 +124,7 @@ def _crc8(data: bytes) -> int:
 VALUE_TAG_INT32 = 0xFE
 VALUE_TAG_FLOAT32 = 0xFF
 
-# `unknown` — [DEC-UNKNOWN-IS-A-TYPE-TAG-NOT-A-RESERVED-VALUE]. A ZERO-LENGTH
+# `unknown` is a type tag, not a reserved value. A ZERO-LENGTH
 # payload, so the whole encoded value is this one byte.
 #
 # ⛔ AND THAT IS EXACTLY WHY IT NEEDED A CARVE-OUT THE OTHER TWO TAGS DID NOT.

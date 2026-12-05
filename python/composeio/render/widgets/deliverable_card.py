@@ -1,6 +1,6 @@
 """
 ComposeUX DeliverableCardWidget — the LOCKED compact "Deliverables" rail
-card ([DEC-DELIVERABLE-HISTORY-WIDGET]).
+card.
 
 The design is FROZEN to the previs
 ``docs/intelligence-console/previs/deliverable-compact.html`` (David:
@@ -102,12 +102,12 @@ class DeliverableCardWidget(Widget):
         # [CXC-R-DAMAGE] the card's ambient drop shadow paints past the rect.
         self.paint_overflow = ct.SHADOW_PAINT_OVERFLOW
         self.label = str(label)
-        # the jump-chip caption ([DEC-INTELLIGENCE-WIDGET-CONSOLIDATION]): the
+        # the jump-chip caption: the
         # Artifacts rail card reads "All ▸" (the card IS titled Artifacts, so
         # the chip names the destination breadth, not the tab); default keeps
         # the historical "Artifacts ▸".
         self.chip_label = str(chip_label or "Artifacts")
-        # the leading presence dot ([DEC-INTELLIGENCE-WIDGET-CONSOLIDATION]):
+        # the leading presence dot:
         # the consolidated Artifacts card header carries NO leading dot (the
         # other two consolidated cards don't either); default keeps it.
         self.header_dot = bool(header_dot)

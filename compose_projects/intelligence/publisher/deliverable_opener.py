@@ -2,7 +2,7 @@
 """deliverable_opener — the Open actuation for the console Deliverables card.
 
 The compact card's row-tap publishes `_app/deliverable/open = <path>` (a bus
-COMMAND, not a state — [DEC-DELIVERABLE-HISTORY-WIDGET]). This daemon is the
+COMMAND, not a state). This daemon is the
 actuator that closes the loop:
   1. STAMP the per-viewer opened-state (`~/.composeio/deliverable-opened.json`,
      path -> last-opened ISO) — which flips the card's `unseen` to seen on the
@@ -172,7 +172,7 @@ def run(mqtt_url: str, repo_root: str, opened_path: str, *,
     b = source_bus.acquire_bus(mqtt_url, label=SRC, bus=bus)
     # DECLARED even though this source only SUBSCRIBES: a namespace left at
     # AUTO with a local subscriber resolves to LOCAL, which is exactly
-    # [DEC-COMPOSER-SEND-GLOBAL-SCOPE] — the widget's publish would die
+    # the composer-send scope defect — the widget's publish would die
     # in-process LOOKING SENT once this daemon shares the console's bus.
     for _ns in (NS, REVEAL_NS):
         source_bus.declare(b, _ns, scope=Scope.GLOBAL, source=SRC,

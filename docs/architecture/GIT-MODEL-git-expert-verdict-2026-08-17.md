@@ -71,7 +71,7 @@ Deletion *does* happen — 38 branch names appear in the reflogs and no longer e
 ### The root cause is a contradiction between two ratified rulings.
 
 - `[PRINCIPLE-WORKTREE-ISOLATION]` — *"Every repo-mutating dispatch runs in an isolated worktree, **ALWAYS**."* Every worktree mints a branch.
-- `[DEC-COMPOSEIO-IS-TRUNK-BASED-EVERYTHING-LANDS-ON-MAIN]` — *"a branch is a **liability** here... a place where work is INVISIBLE WHILE LOOKING LANDED."*
+- the rule that everything lands on main — *"a branch is a **liability** here... a place where work is INVISIBLE WHILE LOOKING LANDED."*
 
 One policy mints a branch per dispatch. The other declares branches liabilities. **Neither owns the destruction.** Both are correct in isolation; together they are a leak with no drain. This is why it recurs within days regardless of how carefully anyone follows either ruling — following both *is* the leak.
 
@@ -112,7 +112,7 @@ Netting it out: **~6 branches hold genuinely distinct, non-superseded content, a
 
 ### Two things nobody is currently watching
 
-**The checkout is parked off main right now.** `HEAD` → `defect/font-family-fork-commp` @ `816f326`, not `main`. That is `[INSIGHT-REF-ONLY-FF-STRANDS-THE-CHECKOUT]` live at this moment.
+**The checkout is parked off main right now.** `HEAD` → `defect/font-family-fork-commp` @ `816f326`, not `main`. That is the insight that a ref-only fast-forward strands the checkout live at this moment.
 
 **`main` vs `origin/main` is not actually diverged.** It reads 2-ahead/20-behind, but `git cherry` marks both "ahead" commits `-`, and their patch-ids match `origin/main` commits exactly (`3584efad7d36`, `32f370ef3233`). Local `main` holds **zero unique content**. The divergence is pure ref-position noise from landing by cherry-pick without moving the local ref.
 
@@ -126,7 +126,7 @@ Netting it out: **~6 branches hold genuinely distinct, non-superseded content, a
 - `git fsck --connectivity-only`: **clean, exit 0**.
 - Dropbox "conflicted copy" files in repo or `.git`: **0**.
 
-No damage to date. But 1.28 GiB of packfiles syncing while up to 40 worktrees write concurrently is a live corruption vector, and the near-miss precedent exists in your own corpus (`core.bare = true` appearing spontaneously, `[INSIGHT-WORKTREE-IS-NOT-THE-ENVIRONMENT]` instance 6).
+No damage to date. But 1.28 GiB of packfiles syncing while up to 40 worktrees write concurrently is a live corruption vector, and the near-miss precedent exists in your own corpus (`core.bare = true` appearing spontaneously).
 
 ---
 
@@ -144,7 +144,7 @@ Four reasons dropping git makes this project measurably worse:
 
 3. **Dropbox is strictly worse for *this* workload.** With N agents writing concurrently, Dropbox has no atomic commit, no conflict detection, no provenance — it produces "conflicted copy" files. That is silent-plausible-wrong, the exact failure class this project spends its life fighting. You would be trading a loud, auditable mess for a quiet, unauditable one.
 
-4. **`[DEC-COMPOSEPLATFORM-MIT-OSS]`.** Publication requires git, and history cannot be reconstructed after the fact.
+4. **the decision to publish under the MIT licence.** Publication requires git, and history cannot be reconstructed after the fact.
 
 **Counter-argument I take seriously and reject:** "the coordination cost is days." Yes — but the measured cost is the *adjudication* of 44 CONFLICT verdicts, 22 of which needed none, plus manual campaign-mode cleanup. Both are automatable with proofs the project has already ratified. You have been paying a manual price for a mechanical problem.
 
@@ -196,7 +196,7 @@ Hard cap of 10 live branches. Reaper enforces; if it cannot reach budget, that i
 2. **Grant the reaper standing authority** to delete branches on the tree-test proof without per-branch approval. Without this the reaper is just another campaign that needs you.
 3. **Decide M7** (`.git` out of Dropbox sync; backup posture moves to `origin`).
 
-**The one genuinely expensive item, and it is yours to schedule:** the live checkout is parked on `defect/font-family-fork-commp`, and `[DEC-COMPOSEIO-IS-TRUNK-BASED...]` records ~11 long-running processes rooted in that tree (oldest PID 71731 since 28 July, driving the dual-throttle controller) reading scene YAML **at runtime**. Restoring `HEAD` to `main` rewrites files under live hardware. That is a coordinated cutover you time, not a checkout I run.
+**The one genuinely expensive item, and it is yours to schedule:** the live checkout is parked on `defect/font-family-fork-commp`, and the rule that everything lands on main records ~11 long-running processes rooted in that tree (oldest PID 71731 since 28 July, driving the dual-throttle controller) reading scene YAML **at runtime**. Restoring `HEAD` to `main` rewrites files under live hardware. That is a coordinated cutover you time, not a checkout I run.
 
 ---
 

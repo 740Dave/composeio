@@ -1,6 +1,6 @@
 # ComposePlatform — LTS conversion + reorg (additive, zero blast radius)
 
-**Instance:** ComposeIO-Architect #16 · **2026-07-22 away watch** · **[DEC-SPEC-LTS-CONVERSION]**
+**Instance:** ComposeIO-Architect #16 · **2026-07-22 away watch** · **the specs become LTS**
 **Approach approved by David:** build in a **brand-new `ComposePlatform/` directory, copy+convert from the
 current project dir. Nothing in the live tree moves — zero blast radius.** The live `ux_composer/specs/*`,
 `decisions/*`, and the running console are untouched; this new tree is the reviewable target-state, trivially
@@ -22,7 +22,7 @@ ComposePlatform (TLD)
               families/services (svc.*) ·  families/widgets (wid.*)
 platform/ (plt.*) = cross-cutting: foundation, design-excellence, principles, insights, glossary, conventions
 ```
-Each corpus dir holds `specs/ decisions/ artifacts/` ([DEC-SPEC-LTS-CONVERSION]: per-project separation, not
+Each corpus dir holds `specs/ decisions/ artifacts/` (per-project separation, not
 one flat pool). MAGMA reads each as a multi-root corpus, filtered by domain suffix (multi-corpus partition
 model, Haven D5 — my MAGMA-lite `store.py` already supports a List of roots + `corpus_id=project`).
 

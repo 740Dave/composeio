@@ -1,7 +1,6 @@
 # INVESTIGATION: the console stack exits silently within seconds of a LaunchAgent start
 
-Defect: DEFECT-CONSOLE-STACK-CONSOLE-RIBBON-APP-A37C0E in the registry (registered 2026-11-26;
-working name DEFECT-CONSOLE-STACK-REAPED-WITH-ITS-LAUNCHAGENT-JOB)
+Defect: the console stack was reaped with its LaunchAgent job (registered 2026-11-26)
 Branch: `defect/console-stack-reaped-by-launchd`, off public main 000e9b43, in the scratch clone
 Root-cause class: **under-spec**. Behind it is a false premise in a comment ("nohup & = detached"),
 plus an implementation oversight in the idempotency guard, which inferred membership from
@@ -26,9 +25,9 @@ grepped the graph directly. The graph is kept outside the repo, under the corpus
 (`COMPOSEIO_CORPORA_ROOT`, then `defects/defect-graph.lts`). That is why the public tree "lacks"
 it. Nearest kin:
 
-- DEFECT-LAUNCH-BAR-RIBBON-IS-NOT-2378F8 (2026-08-04). Its fix added this bringup and the
+- The launch-bar ribbon that was not running (2026-08-04). Its fix added this bringup and the
   LaunchAgent. It tested that the members are LAUNCHED, never that they SURVIVE.
-- DEFECT-TWO-COPIES-OF-THE-INTELLIGENCE-0CE4A6 (2026-08-15). It "exonerated" the LaunchAgent on
+- The two copies of the console (2026-08-15). It "exonerated" the LaunchAgent on
   `runs=1, last exit 0`. That instrument reports only the one-shot bash's exit, so it could
   never show that the job's children were killed.
 
@@ -67,8 +66,9 @@ reaps all three.
   that queue `SDL_QUIT`. Verified with a probe: after `SIGTERM` the process is still alive and
   `SDL_QUIT` is queued. `python/composeio/render/window.py:364` maps `SDL_QUIT` to "close", so
   `process_events()` returns False (`runtime.py:2263`). The loop ends and `main()` runs
-  `sources.stop()` in its `finally`, which accounts for the 4 s (see kin DEFECT-SOURCE-STOP-
-  DOES-NOT-JOIN-WITHIN-BUDGET-E7A1C4). It then returns, so the exit is 0 with no log line.
+  `sources.stop()` in its `finally`, which accounts for the 4 s (a kindred defect: a
+  source's stop does not join within its budget). It then returns, so the exit is 0 with no
+  log line.
 - **Surface singleton ([CXC-IC-SURFACE-SINGLETON]).** `runtime.py:2421` took the flock before the
   window opened. The kernel releases a flock when its process dies, so no stale lock is left
   behind and the next launch acquires it normally. The flock is innocent here. It only makes a
@@ -232,7 +232,7 @@ checks PASS. Full `python/tests/render`: 3228 passed, 30 skipped, 6 xfailed, 1 x
   LaunchAgent runs the bringup as a one-shot job, and launchd SIGTERMs the job's remaining process
   group when the job exits (launchd.plist(5) AbandonProcessGroup). A member left in that group is
   reaped about 1 s after "console stack up" and exits 0 with no traceback (SDL maps SIGTERM to
-  SDL_QUIT). DEFECT-CONSOLE-STACK-CONSOLE-RIBBON-APP-A37C0E, 2026-11-26.
+  SDL_QUIT). Seen 2026-11-26.
 - scenario:
   - when: the bringup is run as a process-group leader and that group is SIGTERMed right after
     any spawn, or after the bringup exits
@@ -241,7 +241,7 @@ checks PASS. Full `python/tests/render`: 3228 passed, 30 skipped, 6 xfailed, 1 x
   - when: a member is already running, however it was started, or only a shell mentions one
   - then: the first is reported "already up" and no duplicate surface opens or stays; the second
     does not suppress a launch
-- correction: "launchctl runs=1, last exit 0" (DEFECT-…-0CE4A6) measures the one-shot bash only;
+- correction: "launchctl runs=1, last exit 0" measures the one-shot bash only;
   it cannot exonerate the agent with respect to its children.
 ```
 

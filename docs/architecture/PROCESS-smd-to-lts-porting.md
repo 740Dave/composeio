@@ -122,7 +122,7 @@ substitute an estimate for a measurement.
 
 **Between 1 and 2 there is a status sentinel.** `factlattice-gap-analyzer` **refuses `.smd`** by charter
 — it reads `.lts` only. So the file must EXIST as `.lts` before it can be gap-analyzed, while
-`[DEC-MIGRATE-SPEC-01-GATED-ON-GAP-ANALYSIS]` says it must not be AUTHORITATIVE until gap-analysis
+The ratified ruling says it must not be AUTHORITATIVE until gap-analysis
 passes. The live precedent resolves this: `corpora/platform-specs/73-bus-storage.lts` carries
 
 ```
@@ -170,7 +170,7 @@ single `id_table` property blob on the root, so `GOAL-001`, `GOAL-002`, `GOAL-00
 **are not nodes**. The answer to "what is the purpose of this software" is not addressable.
 
 Three defects the port carries forward that the executor must fix in Step 1, all measured on the charter:
-- Five `[DP-*]` nodes minted with **empty titles** (`### [DP-NAMING]` with no title text). An identifier
+- Five `[DP-*]` nodes minted with **empty titles** (`### [DP-…]` with no title text). An identifier
   with no title carries a verdict into every citation and states nothing. Give each a title that names
   its conclusion, not its subject.
 - The goals/phases tables must be promoted to nodes (see 3.2).
@@ -230,7 +230,7 @@ line accounting, the ignorable-bucket disposition, every normalization applied, 
 **Dispatch:** `factlattice-gap-analyzer`. ⚠ **NOT `spec-gap-analyzer`** — that is the `.smd` sibling,
 scoped to another project, a different agent for a different corpus.
 
-**Ratified by David 2026-08-14, `[DEC-MIGRATE-SPEC-01-GATED-ON-GAP-ANALYSIS]`.** Quoted, because the
+**Ratified by David 2026-08-14.** Quoted, because the
 sharp half is the reason the gate exists at all:
 
 > *"DAVID'S GATE, which the architect did not propose: migrate it ONLY IF IT PASSES the … gap-analyzer
@@ -336,7 +336,8 @@ p90 = 800, p99 = 1,679.
 **B5 is the self-proving one.** The inventory is countable from the `.smd` *before* any porting happens,
 so the target number is known in advance and the executor cannot grade its own work. Count it first.
 
-**B6 has a design consequence, and it is `[PRINCIPLE-CHEAPEST-NODE-OWNS-BEHAVIOR]` applied to edges:**
+**B6 has a design consequence, and it is the principle that the cheapest node owns the
+behaviour applied to edges:**
 attach a harvested edge to the **most specific node that owns the topic**, never to the document root.
 Hanging all harvested edges off the root is the easy implementation and it manufactures exactly the hub
 B6 forbids — and it also destroys B2, because the only answer the root can give is "read everything."
@@ -500,7 +501,7 @@ produce. David's read is correct.
 **The edge I would author, in full:**
 
 ```
-source:    [ZT2-MCP]                       (in 40-zt2-mcp-other-component.lts)
+source:    <the MCP component>             (in 40-zt2-mcp-other-component.lts)
 verb:      implements                      (core, semantic layer — no profile registration needed)
 target:    [GOAL-001]                      (in 02-zt2-charter.lts)
 ```
@@ -520,7 +521,8 @@ MCP document's own words, in lines the port threw away.
 
 **A second edge, from the same reading:**
 ```
-source: [ZT2-MCP]  verb: resolves  target: [CH-007]   ("Usability" — problems: "CLI complexity, …")
+source: <the MCP component>  verb: resolves  target: [CH-007]   ("Usability" — problems:
+"CLI complexity, …")
 ```
 
 ⛔ **AND HERE IS THE SHARPEST THING IN THIS DOCUMENT.** After a naive port, **`GOAL-001` IS NOT A NODE.**
@@ -589,7 +591,7 @@ source file in the directory with no staging. **It is prohibited by this process
 
 ## 9. Forward-compatibility with LTS 1.1
 
-Per `[DEC-LTS-1-1-SCOPE-AMENDED-BY-DAVID]` (2026-08-16), 1.1 adds per-corpus **directory organization**,
+Per the amended scope of LTS 1.1 (2026-08-16), 1.1 adds per-corpus **directory organization**,
 `_category` subsection frontmatter, and per-corpus **prefix numbering**. Note the correction David
 accepted in that node: Era 0 detects and records with no ratification; **Era 1 ratifies; Era 2 is where
 documents are stamped and strict is flipped, per corpus.** Until Era 2 every corpus stays in legacy
@@ -611,7 +613,8 @@ mode. Three interactions with this process:
 
 ## 10. Recommended promotion to the graph (RECOMMENDATION ONLY — nothing authored)
 
-Per `[PRINCIPLE-STRUCTURE-SURVIVES-THE-BOUNDARY]`: **route the RULE to a surface wake enumerates,
+Per the principle that structure survives the boundary: **route the RULE to a surface wake
+enumerates,
 the RATIONALE to the graph.** This markdown is a runbook — an executor reads it start to finish once,
 per dispatch. That is the wrong home for anything another node needs to *cite*.
 
@@ -619,11 +622,11 @@ per dispatch. That is the wrong home for anything another node needs to *cite*.
 
 | proposed node | kind | why it must be structure, not prose |
 |---|---|---|
-| `[STRATEGY-PORT-IS-GATED-ON-GAP-ANALYSIS]` | STRATEGY | Generalizes `[DEC-MIGRATE-SPEC-01-GATED-ON-GAP-ANALYSIS]` from spec/01 to every file. It is a **ruling** and will be cited by every port; a ruling that lives only in a runbook is the loss class that put four of David's own decisions in no commit. |
-| `[STRATEGY-EDGE-ASSESSMENT-IS-A-BAND]` | STRATEGY | The B1–B6 band and the "falsifiable in both directions" framing. Other corpora will want to cite the band without inheriting the SMD runbook. |
+| a port is gated on a gap analysis | STRATEGY | Generalizes the ruling that gates the spec/01 migration on a gap analysis from spec/01 to every file. It is a **ruling** and will be cited by every port; a ruling that lives only in a runbook is the loss class that put four of David's own decisions in no commit. |
+| an edge assessment is a band | STRATEGY | The B1–B6 band and the "falsifiable in both directions" framing. Other corpora will want to cite the band without inheriting the SMD runbook. |
 | `[SPEC:FL-ROUTING-HARVEST]` | SPEC | The three harvest surfaces, the target-resolves-to-a-node rule, and the ruling that a topic label picks a target rather than minting a verb. This is a **reusable parser/authoring contract**, not a migration step — it applies to any prose corpus entering LTS. |
-| `[DEC-AMENDS-EARNS-A-VERB]` | DEC | The one profile change (§5.5). A profile verb registration must be a decision node with its rationale and its counter-case (why the other 163 labels did **not** earn one), or the next author re-derives the tail measurement. |
-| `[INSIGHT-A-CLEAN-PORT-CAN-BE-AN-EMPTY-GRAPH]` | INSIGHT | The §3.1 measurement — 0 errors, 96.1% coverage, and the entire interface contract in `ignorable`. This is a **transferable scar**, not a process step, and it belongs where a future instance meets it by relevance. |
+| "amends" earns a verb | DEC | The one profile change (§5.5). A profile verb registration must be a decision node with its rationale and its counter-case (why the other 163 labels did **not** earn one), or the next author re-derives the tail measurement. |
+| a clean port can be an empty graph | INSIGHT | The §3.1 measurement — 0 errors, 96.1% coverage, and the entire interface contract in `ignorable`. This is a **transferable scar**, not a process step, and it belongs where a future instance meets it by relevance. |
 
 **Stays here, in markdown:**
 - Everything procedural: dispatch order, per-step inputs, report-back shapes, the preconditions, the

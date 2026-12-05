@@ -46,8 +46,8 @@ WHY 32-BIT WORDS ARRIVE AS HEX STRINGS
 --------------------------------------
 The framed substrates (UART, CAN) have no u32 encoding — ``bus_frame.h`` offers
 1-byte, int32, float32 and a length-prefixed string, and int32/float32 are
-INDISTINGUISHABLE on the wire (``DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9``,
-deliberately unfixed; the fix is a wire bit landing in workstream F).  float32's
+INDISTINGUISHABLE on the wire (deliberately unfixed; the fix is a wire bit landing in
+workstream F).  float32's
 24-bit mantissa cannot hold a CRC-32, and MQTT's ``%g`` formatting was reducing
 integers to six significant digits.  So a 32-bit word rides as its 8 lowercase
 hex digits: exact on MQTT and UART, readable in a log, comparable by a machine.

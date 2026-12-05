@@ -41,7 +41,7 @@ from .derive import (CompositionManifest, Diagnostic, classify, derive,
 REQUIRED_LABELS = {
     # slot:radio@mode is the base's mode-selector; its routed bbox IS the radio
     # placement, so the legacy `radio-button-group-bounding-box` label it
-    # superseded ([DEC-CXC-COMP-SLOT-DELIMITER-AT]) is no longer required.
+    # superseded is no longer required.
     "base": ("slot:radio@mode",),
     "mode": (),
     "screen": (),

@@ -2,7 +2,7 @@
 """test_start_console_stack — the ENFORCING guard for the console-stack autostart linkage
 ([SPEC:CXC-LAUNCHBAR] [CXC-LB-AUTOSTART]).
 
-WHY (DEFECT-LAUNCH-BAR-RIBBON-NOT-RUNNING, David 2026-08-04): the "ribbon autostarts WITH the
+WHY (David 2026-08-04): the "ribbon autostarts WITH the
 console" contract lived only as prose in the bounce-console skill runbook, so a console launched by
 any path that skipped the runbook's ribbon block came up WITHOUT the ribbon. The cure is ONE
 canonical bringup (`compose_projects/intelligence/start-console-stack.sh`) that starts EVERY stack member. This test
@@ -65,7 +65,7 @@ def test_bringup_is_idempotent_per_member():
 
 
 # ── shared harness: everything runs against a PRIVATE lock dir ────────────────
-# Every member's liveness is now its host LOCK (DEFECT-CONSOLE-STACK-CONSOLE-RIBBON-APP-A37C0E),
+# Every member's liveness is now its host LOCK,
 # and every lock path honours $COMPOSEIO_LOCK_DIR. Each test points that at its own temp dir, so
 # the live stack on this host (whose locks sit in the system temp dir) can neither satisfy a
 # positive check nor fail a negative one.
@@ -345,7 +345,7 @@ def test_app_launcher_is_a_watched_daemon():
 
 
 # ── the REAL bringup, end to end, with stubbed members ───────────────────────
-# DEFECT-CONSOLE-STACK-CONSOLE-RIBBON-APP-A37C0E (2026-11-26). The LaunchAgent runs this bringup
+# The defect of 2026-11-26: the LaunchAgent runs this bringup
 # as a one-shot job (KeepAlive false). When a launchd job exits, launchd SIGTERMs every process
 # still in the job's PROCESS GROUP unless the plist sets AbandonProcessGroup (launchd.plist(5)).
 # `nohup cmd &` changes SIGHUP only, so all three surfaces were reaped about 1 s after "console

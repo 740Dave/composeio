@@ -1,8 +1,8 @@
 """The in-process console data layer is hosted ONLY by the CONSOLE scene, never
 by another `--transports` scene that happens to share the architect id.
 
-[CXC-IC-SELF-IDENTITY] [DEC-INPROCESS-SOURCES] — regression guard for
-DEFECT-LAUNCH-BAR-RIBBON-CO-HOSTS: the runtime gate that starts the session-owned
+[CXC-IC-SELF-IDENTITY] — regression guard for a
+launch-bar ribbon that co-hosted the data layer: the runtime gate that starts the session-owned
 publishers (`self_publisher`, `transcript_publisher`, the monitors + launchers)
 used to fire for ANY `--transports` launch as long as
 `compose_projects/intelligence/console/data_sources.py` existed on disk — it never consulted the
@@ -81,8 +81,7 @@ def test_ribbon_launch_never_starts_the_data_layer(monkeypatch):
 
 def test_console_scene_is_the_declared_host():
     """The console scene DOES declare the opt-in — the invariant cuts only the
-    ribbon, it never weakens the console's own non-droppable data layer
-    ([DEC-INPROCESS-SOURCES])."""
+    ribbon, it never weakens the console's own non-droppable data layer."""
     app = _StubApp(parse_compose_yaml(str(_CONSOLE)))
     assert runtime._scene_hosts_data_layer(app) is True
 

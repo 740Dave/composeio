@@ -38,7 +38,7 @@ created: 2026-08-10
 - consequence: this spec is the layer that makes [CAP-BUS-PATTERN-SUB]'s CAN path buildable. That capability
   is currently `maturity: partial` with the flag "the CAN hardware-mask path ([CXC-PS-CAN]) is spec'd-not-built";
   the missing piece was never the pattern language, it was the identifier ([CXC-NSID-ALLOCATE]).
-- documents: [DEC-SUBSTRATE-AGNOSTIC-SUBSCRIPTION-FILTERING]
+- documents: the substrate-agnostic subscription filtering
 - part-of: [SPEC:CXC-SUBFILTER]
 
 ### [CXC-SUB-NOT-NEW] The subscription model is ALREADY ComposeBus's semantics — this spec reuses it by reference
@@ -299,7 +299,7 @@ created: 2026-08-10
     `contact` allocated leaf 7
   - then: the device-tier identifier is `[1][1][7]` = `0x1107`, and a subscription to `bsg/dradis/*` is the
     single comparison `(ns & 0xFF00) == 0x1100`
-- documents: [DEC-NAMESPACE-ID-ALLOCATED-HIERARCHICAL]
+- documents: the hierarchically allocated namespace ids
 - part-of: [SPEC:CXC-SUBFILTER]
 
 ### [CXC-NSID-ALLOCATE] ALLOCATE, do not hash — this replaces `namespace_hash` for the device tier
@@ -334,7 +334,7 @@ created: 2026-08-10
   - then: the two namespaces are `0x1301` and `0x1302`, a subscription to `bsg/throttle/*` is
     `code = 0x1300` comparing the high 8 bits, and it admits exactly the throttle subtree and nothing else —
     the case that was unexpressible under CRC-16
-- documents: [DEC-NAMESPACE-ID-ALLOCATED-HIERARCHICAL]
+- documents: the hierarchically allocated namespace ids
 - see-also: [CXC-NSID-LOWERING], [BP-CAN-ID]
 - part-of: [SPEC:CXC-SUBFILTER]
 
@@ -389,7 +389,7 @@ created: 2026-08-10
 - fact: the ratified identifier layout [BP-CAN-ID] is **v2, `prio(3) | type(4) | ns_id(16) | src(4) | scope(2)`**, placing the namespace field at bits **21..6** of the 29-bit extended identifier. The dual-filter mode of the ESP32-C3 TWAI controller compares EXACTLY ID[28:13] and nothing else — measured ([CXC-SUB-MEASURED] M3), consistent with C3 TRM v1.4 section 31.4.6.2.
 - corrected-2026-08-14: ⛔ **THE CLAIM THIS NODE CARRIED UNTIL NOW — "the two windows coincide exactly", and a leaf "gets TWO exact accept patterns at ANY granularity" — IS FALSE UNDER v2.** It was true only under v1 (`[ns 16][type 4][src 9]`), where the namespace field WAS ID[28:13]. v2 ratified 2026-08-13 moved `ns_id` down to ID[21:6] for sound reasons, and nobody redid this arithmetic when it landed; two independently dispatched agents found it the following day. This node is the justification for the entire allocation scheme, so a stale version of it would be BUILT UPON.
 - consequence: the windows overlap by nine bits and no longer coincide. ID[28:13] covers `ns_id` bits **15..7** only — `root`(4) + `group`(4) + **the single top bit of `leaf`** — because ns bit 15 lands at ID 21 and the window floor at ID 13 lands at ns bit 7. ns bits 6..0 fall BELOW the comparable window entirely and cannot be pinned at any mask setting. **A dual-mode bank therefore cannot express an exact namespace.** Root-only and root+group remain exactly expressible; an exact leaf does not.
-- accepted-loss: ratified as `DEC-ACCEPT-LOSS-OF-DUAL-FILTER-EXACT-MATCH` (2026-08-14). **Keep v2's ordering and correct this spec.** Priority-at-top is worth more than dual-mode exact matching: under v1, arbitration priority was a pseudo-random function of the namespace NAME — `shields` lost arbitration to console bounding boxes, and renaming a signal silently re-ranked it. That is a live-control defect; this is a filtering convenience.
+- accepted-loss: ratified as the decision to accept the loss of dual-filter exact matching (2026-08-14). **Keep v2's ordering and correct this spec.** Priority-at-top is worth more than dual-mode exact matching: under v1, arbitration priority was a pseudo-random function of the namespace NAME — `shields` lost arbitration to console bounding boxes, and renaming a signal silently re-ranked it. That is a live-control defect; this is a filtering convenience.
 - cost-accepted-and-named: a leaf needing **two** exact namespaces in silicon cannot have it on an ESP32 and MUST filter the second in software, reporting `silicon` + `software` per entry ([CXC-SUB-REPORT]). This is a real capability loss, recorded rather than absorbed.
 - single-filter-is-unaffected: **single-filter mode still gives ONE exact 29-bit match**, and field position is irrelevant there because all 29 bits are per-bit maskable ([CXC-SUB-MEASURED] M5, measured). A leaf needing one exact namespace in hardware still gets it under v2. The loss is confined to dual mode.
 - general-lesson: a wire-layout change is a change whose blast radius must be MEASURED before a second change compounds it, and that measurement did not happen when v2 landed.
@@ -536,7 +536,7 @@ created: 2026-08-10
 ### [CXC-SUB-SCOPE] A child is INSIDE the host's locality — host + children are ONE bus participant with internal structure
 
 - ratified: David, 2026-08-10, resolving the `scope-through-a-relay` question left open in
-  [DEC-SUBSTRATE-AGNOSTIC-SUBSCRIPTION-FILTERING].
+  the substrate-agnostic subscription filtering.
 - definition: locality is the PARTICIPANT, not the process. A host and its UART children form one bus
   participant whose internal structure happens to span a wire.
 - requirement (the symmetry, and getting it wrong in either direction is a defect):
@@ -844,8 +844,6 @@ created: 2026-08-10
 ### Semantic
 
 - [SPEC:CXC-SUBFILTER] DEPENDS_ON [SPEC:CXC-PATSUB]
-- [SPEC:CXC-SUBFILTER] REALIZES [DEC-SUBSTRATE-AGNOSTIC-SUBSCRIPTION-FILTERING]
-- [SPEC:CXC-SUBFILTER] REALIZES [DEC-NAMESPACE-ID-ALLOCATED-HIERARCHICAL]
 - [CXC-SUB-NOT-NEW] DEPENDS_ON [CXC-PS-PRIMITIVE]
 - [CXC-SUB-NOT-NEW] RELATED_TO [CXC-FL-PATTERN]
 - [CXC-SUB-THESIS] RELATED_TO [CAP-BUS-PATTERN-SUB]
@@ -936,5 +934,5 @@ created: 2026-08-10
 
 **Version**: 0.1
 **Created**: 2026-08-10
-**Status**: Draft — NOT dispatch-ready. Lowers two ratified decisions ([DEC-SUBSTRATE-AGNOSTIC-SUBSCRIPTION-FILTERING], [DEC-NAMESPACE-ID-ALLOCATED-HIERARCHICAL], both David 2026-08-10) into an implementable contract. FOUR decision points are OPEN and are the architect's to close before dispatch: [DD-SUB-SLOT-NEGOTIATION], [DD-SUB-RELAY-ROLE], [DD-SUB-BOOT-VS-RUNTIME], [DD-SUB-PUBLISH-SLOTS]. One further item is resolved-by-arithmetic rather than ratified and should be confirmed at ratify: `ROOT_BITS = 4` ([CXC-NSID-LAYOUT]) — the decision node says "4-5b root" without noting that a 5-bit root cannot accommodate `[4b group][8b leaf]`. `remote` scope across a relay remains UNSPECIFIED by design ([CXC-SUB-SCOPE]). The 29-bit identifier layout is SETTLED — [BP-CAN-ID] v2, ratified 2026-08-13, [BP-CAN-ID-DIVERGENCE] closed — and [CXC-NSID-CAN-WINDOW] was CORRECTED 2026-08-14 against it: its "the two windows coincide exactly" claim was true only of v1 and is now false, the loss of dual-filter exact matching is accepted (`DEC-ACCEPT-LOSS-OF-DUAL-FILTER-EXACT-MATCH`), and single-filter mode remains exact. Hardware claims are MEASURED on one ESP32-C3 (2026-08-10, `stamp=c8c58d8b`, Track A loopback) and their limits are stated at [CXC-SUB-MEASURED].
+**Status**: Draft — NOT dispatch-ready. Lowers two ratified decisions (both David 2026-08-10) into an implementable contract. FOUR decision points are OPEN and are the architect's to close before dispatch: [DD-SUB-SLOT-NEGOTIATION], [DD-SUB-RELAY-ROLE], [DD-SUB-BOOT-VS-RUNTIME], [DD-SUB-PUBLISH-SLOTS]. One further item is resolved-by-arithmetic rather than ratified and should be confirmed at ratify: `ROOT_BITS = 4` ([CXC-NSID-LAYOUT]) — the decision node says "4-5b root" without noting that a 5-bit root cannot accommodate `[4b group][8b leaf]`. `remote` scope across a relay remains UNSPECIFIED by design ([CXC-SUB-SCOPE]). The 29-bit identifier layout is SETTLED — [BP-CAN-ID] v2, ratified 2026-08-13, [BP-CAN-ID-DIVERGENCE] closed — and [CXC-NSID-CAN-WINDOW] was CORRECTED 2026-08-14 against it: its "the two windows coincide exactly" claim was true only of v1 and is now false, the loss of dual-filter exact matching is accepted, and single-filter mode remains exact. Hardware claims are MEASURED on one ESP32-C3 (2026-08-10, `stamp=c8c58d8b`, Track A loopback) and their limits are stated at [CXC-SUB-MEASURED].
 **Intelligence**: composed by `factlattice-editor` from the composeux-architect's narrative brief; grounded against `bus.py`, `transport.py`, `transport_mqtt.py`, `transport_can.py`, `config.py`, `transport_contract.py`, the `button_matrix_4x4` board source, and `docs/research/CAN-ACCEPTANCE-FILTER-RESULTS.md`.

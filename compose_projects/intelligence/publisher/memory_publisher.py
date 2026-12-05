@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """memory_publisher — project the instance's LOCAL MEMORY (the automemory index +
 its entry files) onto the bus as `self/<id>/memories`, so the console's
-Configuration pane can render a "Local Memory" list -> read-only note detail
-([DEC-LOCAL-MEMORY-CONFIG-SECTION]).  It is a DELTA on `agents_skills_publisher`:
+Configuration pane can render a "Local Memory" list -> read-only note detail.
+It is a DELTA on `agents_skills_publisher`:
 same shape (state on the bus, behaviour in the widget), same file-load-for-body
 discipline (the small INDEX rides the bus, the large note BODIES do not — the
 detail widget loads each note's `.md` by `path`).
@@ -27,7 +27,7 @@ the ABSOLUTE path to the note `.md` (the memory dir is outside the repo, so no
 repo-relative form exists); the detail widget loads it read-only for the Note body.
 
 NB the PLURAL `memories`: `self/<id>/memory` is ALREADY owned by the automemory
-FOOTPRINT gauge ([DEC-MEMORY-BLOAT-MONITOR], a {pct,status,...} dict the
+FOOTPRINT gauge (a {pct,status,...} dict the
 intelligence_card ingests).  The LIST projection rides `self/<id>/memories` so the
 two never collide.
 

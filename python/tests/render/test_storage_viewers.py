@@ -322,8 +322,7 @@ def test_real_bus_adapter_seeds_roots_when_no_endpoint():
     assert [e.address for e in listing.entries] == \
         ["bus://assets/icons/x.svg", "bus://assets/fonts/y.ttf"]
     # The rows are a SUBSTITUTE and the listing must say so — this flag is what
-    # stops the widget rendering them as the store's contents
-    # (DEFECT-BUS-STORAGE-VIEWER-SHOWS-ONLY-F993A4).
+    # stops the widget rendering them as the store's contents.
     assert listing.degraded is True
     assert "curated" in listing.note and "listing API" in listing.note
     assert "redeploy" in listing.note
@@ -418,7 +417,7 @@ def test_real_bus_adapter_live_listing_is_not_degraded():
 
 
 # ---------------------------------------------------------------------------
-# DEFECT-BUS-STORAGE-VIEWER-SHOWS-ONLY-F993A4 — the DEGRADED listing must
+# The DEGRADED listing must
 # announce itself as loudly as an unreachable store.  A server that ANSWERS but
 # cannot be enumerated used to render its curated fallback rows as if they were
 # the store's contents, with a plain "4 items" status underneath.  That is the

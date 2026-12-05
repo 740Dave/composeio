@@ -132,7 +132,7 @@ class BootstrapManifestWidget(Widget):
         self.config_namespace = str(config_namespace
                                     or DEFAULT_CONFIG_NAMESPACE)
         # The threshold edit is a DIRECT WRITE to the meta-object file
-        # (David 2026-07-22, [DEC-HANDOVER-MEASURED] — supersedes D13's
+        # (David 2026-07-22 — supersedes D13's
         # bus-native path): when `meta_path` is set, a slider edit
         # read-modify-writes `lifecycle.compact_threshold`, preserving every
         # other key.  With NO meta_path the widget falls back to the
@@ -143,7 +143,7 @@ class BootstrapManifestWidget(Widget):
         # threshold cache: seeded from meta.lifecycle, overridden by a config
         # publish (authoritative-if-newer) or a local edit.  Default 0.93 —
         # the data-collection default: "start crossing at 93% · before the 95%
-        # pencils-down" ([DEC-HANDOVER-MEASURED]).
+        # pencils-down".
         self._threshold: float = 0.93
         self._config_seen: bool = False
         # hit geometry recorded by draw() (like deliverable_card._chip_rect):
@@ -643,7 +643,7 @@ class BootstrapManifestWidget(Widget):
 
     def _write_meta_threshold(self, value: float) -> bool:
         """DIRECT WRITE the compact-threshold into the meta-object file
-        ([DEC-HANDOVER-MEASURED]; supersedes D13).  Read-modify-write:
+        (supersedes D13).  Read-modify-write:
         load the JSON, set ONLY ``lifecycle.compact_threshold``, preserve
         every other key + the key order, and write atomically (temp file +
         replace) so a crash can never leave a truncated meta-object.  Returns
@@ -681,7 +681,7 @@ class BootstrapManifestWidget(Widget):
 
     def on_tap(self, x: float, y: float) -> None:
         # The threshold track — a tap sets the value and DIRECT-WRITES the
-        # meta-object file (David 2026-07-22, [DEC-HANDOVER-MEASURED];
+        # meta-object file (David 2026-07-22;
         # supersedes D13's bus-native path).  With no meta_path the widget
         # falls back to the bus publish (headless/test path).
         tr = self._thr_track

@@ -8,7 +8,7 @@ THE ONE SEAM.  Every spawn path derives an Intelligence's working directory from
 2026-08-12 — `IntelligenceHost.spawn` (which set cwd from a declared home) and
 `ptycore.PtyChild` under the Terminal Widget (which defaulted `cwd=None` -> the
 host's cwd -> THE REPO) — and the invariant lived in exactly one of them.  That is
-[INSIGHT-FORK-DIVERGENCE-IS-A-CLASS]: the fix was not forgotten, it was implemented
+fork divergence: the fix was not forgotten, it was implemented
 in one fork.  This module exists so there is one definition to call and a
 cross-implementation test to point at ([CXC-FC-DEFORK]).
 
@@ -26,8 +26,7 @@ Instance identity rides `INTELLIGENCE_ID` and the manifest — NEVER the cwd.
 ONE STORE, TWO ACCESS PATHS ([CXC-FC-STORE-ACCESS]).  A top-level Intelligence gets
 its store automatically because its cwd IS the role home.  A DISPATCHED SUBAGENT runs
 in an ephemeral `~/.cache/claude-worktrees/...` worktree, so cwd cannot be the
-mechanism for it — a prune would destroy the store
-([INSIGHT-WORKTREE-IS-NOT-THE-ENVIRONMENT] instance (4) applied to memory).  It
+mechanism for it — a prune would destroy the store.  It
 addresses `role_memory_dir(role)` BY PATH instead.  Same bytes, same location, one
 store; only the loading mechanism differs by caller.  Two stores would diverge
 invisibly because each caller only ever sees its own.
@@ -156,7 +155,7 @@ def project_dir_key(cwd: str) -> str:
     Kept here BESIDE the derivation it constrains; `ptycore.project_dir_key` is this
     function (re-exported), so the two cannot drift.  Distinct cwds -> distinct
     project keys -> transcripts + memory that never co-locate; a SHARED cwd collapses
-    N instances into one key ([INSIGHT-CWD-IS-THE-SCOPE-LEVER]).
+    N instances into one key.
     """
     return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(os.path.expanduser(cwd)))
 

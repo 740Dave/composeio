@@ -50,7 +50,7 @@
  * The plan calls `build` and `health` u32.  On the FRAMED substrates there is
  * no u32 encoding: bus_frame.h offers 1-byte, int32, float32 and a
  * length-prefixed string, and int32 and float32 are INDISTINGUISHABLE on the
- * wire — DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9, deliberately unfixed
+ * wire — deliberately unfixed
  * because the fix is a wire bit that lands in workstream F.  Both publish
  * paths therefore destroy a 32-bit word today:
  *

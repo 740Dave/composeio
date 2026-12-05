@@ -45,8 +45,8 @@ FLAGGED — explicitly OUT of scope for this build, do NOT re-derive any of it f
 this module; each is a real follow-up with its own owner/gate:
 
   1. MCP-SERVER WRAPPER. This package is the CORE an MCP server will call
-     ([DEC-SESSION-RETROSPECTIVE] §5a decision-LTS write lifecycle,
-     [FIX-DSD-IS-A-QUERY]'s literal `query_project_decision` call). No MCP
+     (the session retrospective's §5a decision-LTS write lifecycle, and
+     a literal `query_project_decision` call before a question). No MCP
      tool/server code lives here — building the wrapper is the follow-up task
      that imports THIS library, the same "one core, N consumers" pattern
      `lts_lint` and `decision_extractor` already use.

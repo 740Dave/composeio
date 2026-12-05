@@ -4,7 +4,7 @@
 THE SINGLETON THIS REMOVES.  `runtime.py` carried `CONSOLE_BBOX_NS = "_app/console/bbox"` as a
 literal, so EVERY scene the render engine launched published its window geometry to a topic
 named `console`.  Measured 2026-08-12: FOUR apps clobbering one topic at 2 Hz, and
-[DEC-LAUNCH-PLACEMENT]'s consumer reads whichever published last — so a launched window's
+the launch-placement consumer reads whichever published last — so a launched window's
 placement depended on which app happened to tick most recently.
 
 WHY THIS IS A SMALL CHANGE.  The seam already existed: the runtime already read a

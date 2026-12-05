@@ -37,7 +37,7 @@ both values named, rather than letting the bus pick a winner.
 
 Relatedly, ``Scope.AUTO`` is FORBIDDEN here. ``_resolve_scope`` falls back to
 "local if local subscribers exist, global otherwise", and that heuristic already
-caused a real defect — [DEC-COMPOSER-SEND-GLOBAL-SCOPE], where a composer
+caused a real defect — a composer
 self-subscribed its own outbound namespace, auto-resolved to LOCAL, and the
 message died in-process LOOKING SENT. The console is full of self-subscribing
 widgets; leaving scope to the heuristic would reproduce that across 30+
@@ -150,7 +150,7 @@ def acquire_bus(mqtt_url: str = "", *, label: str,
     makes a source testable with a fake and Stage B's scope flips meaningful.
 
     ``bus=None`` MUST self-create and MUST NOT fail — that is the standalone path
-    [DEC-INPROCESS-SOURCES] depends on. The transport comes from
+    a source run as its own process depends on. The transport comes from
     ``composeio.transport_registry.build`` (an unknown ``type:`` raises; a known
     type whose backend is merely unreachable returns None), never from a
     hardcoded ``MQTTTransport``.

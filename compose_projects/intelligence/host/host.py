@@ -203,7 +203,7 @@ class IntelligenceHost:
             raise ValueError(f"unknown mode {spec.mode!r} (want 'headless' or 'interactive')")
         if spec.model:
             argv += ["--model", spec.model]
-        # [DEC-INSTANCE-KEYED-HOMES] mount each Compose* project as an extra working dir so ONE
+        # mount each Compose* project as an extra working dir so ONE
         # identity-keyed instance (cwd = its instance_home) can still edit every project.
         for d in (spec.additional_dirs or []):
             argv += ["--add-dir", d]
@@ -297,10 +297,10 @@ class IntelligenceHost:
 
         self._enforce_home_isolation(spec)
 
-        # [DEC-INSTANCE-KEYED-HOMES] run the child from its INSTANCE HOME (keyed by role/identity,
+        # run the child from its INSTANCE HOME (keyed by role/identity,
         # not project) so the harness keys its memory store + statusline + agents/skills to the
         # INSTANCE — stable across every Compose* project it edits (mounted via --add-dir). None ->
-        # inherit the Host's cwd. Supersedes the project-keyed [DEC-MEMORY-SCOPING-BY-CWD] bake-in.
+        # inherit the Host's cwd. Supersedes the project-keyed memory home.
         proc = subprocess.Popen(child_argv, env=env, cwd=spec.home_dir)
         handle = IntelligenceHandle(id=spec.id, pid=proc.pid, mode=spec.mode,
                                     started_ts=_iso_now(), _proc=proc)

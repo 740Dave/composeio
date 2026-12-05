@@ -398,8 +398,8 @@ PASTE_START, PASTE_END = b"\x1b[200~", b"\x1b[201~"
 # Model of the harness's sanitization, for a reader who lands here first: the harness keys a
 # session's project dir — where its transcript `.jsonl` AND its memory store live — off the
 # ABSOLUTE cwd, so `~/compose-instances/composeux-architect` ->
-# `-Users-you-compose-instances-composeux-architect`.  This is THE lever
-# ([INSIGHT-CWD-IS-THE-SCOPE-LEVER]): distinct cwds -> distinct project keys; a SHARED cwd
+# `-Users-you-compose-instances-composeux-architect`.  This is THE lever:
+# distinct cwds -> distinct project keys; a SHARED cwd
 # collapses N instances into one key — which is deliberate for two instances of ONE ROLE
 # ([DD-FC-MEMORY-GRAIN]) and a defect for anything else.
 from composeio.instance_home import (RoleRefused, project_dir_for,  # noqa: E402,F401
@@ -1097,8 +1097,8 @@ def _platform_specs_rel() -> str:
 # ── The wake ritual is SPECIFIED, not restated here ([SPEC:SESSION-BOOTSTRAP-READ]) ──────────
 # The prompt below REFERENCES the ritual; it does not paraphrase it.  That is not style — a
 # generator that restates ratified rules in a Python string is a SECOND implementation of the
-# wake procedure whose copy drifts silently from the spec ([INSIGHT-FORK-DIVERGENCE-IS-A-CLASS],
-# and [SBR-PATHS-SINGLE-SOURCE] forbids the path-literal version of the same mistake).  So:
+# wake procedure whose copy drifts silently from the spec (and
+# [SBR-PATHS-SINGLE-SOURCE] forbids the path-literal version of the same mistake).  So:
 #
 #   * the RULES live in `45-session-bootstrap-read.lts` — [SBR-TRUST] (never silently omit),
 #     [SBR-STRUCTURE] (slice order), [SBR-READ-VS-REASON] (wisdom is reasoned, not read),
@@ -1112,7 +1112,7 @@ def _platform_specs_rel() -> str:
 # ([SBR-PATHS-SINGLE-SOURCE] `enforced-by`): `test_ptycore.py` parses [SBR-PROCESS-FLOW] out of
 # the corpus and FAILS if this tuple drifts from it.  Add a step to the spec and the build goes
 # red until the prompt covers it — which is what stops the next amendment from being applied
-# half-way ([INSIGHT-PARTIAL-SPEC-AMENDMENT-IS-A-FORK-GENERATOR]).
+# half-way.
 SBR_SPEC_ID = "[SPEC:SESSION-BOOTSTRAP-READ]"
 SBR_SPEC_FILE = "45-session-bootstrap-read.lts"
 SBR_FLOW_NODE = "[SBR-PROCESS-FLOW]"
@@ -1687,7 +1687,7 @@ def resolve_child_jsonl(cwd: Optional[str], since_ts: float,
     it directly, so the monitor's `read_context` has to find the transcript late.  This is a
     BOUNDED discovery, not the `ls -t` newest-wins guess that leaked a transcript in 2026-07-24:
     it looks only in the CHILD's own project dir (keyed on the child's cwd — distinct cwd,
-    distinct project key, [INSIGHT-CWD-IS-THE-SCOPE-LEVER]), only at files first written AFTER
+    distinct project key), only at files first written AFTER
     our fork, and it EXCLUDES any path we already know belongs to someone else (the host's pin).
     When nothing qualifies it returns "" — the monitor then reads no context and says so, which
     is the honest answer."""

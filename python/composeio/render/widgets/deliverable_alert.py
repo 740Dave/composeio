@@ -16,7 +16,7 @@ button (publishes ``_app/deliverable/open`` = path — the opener daemon
 actuates it) · a **Dismiss** button.  The banner auto-dismisses after
 ``ttl_s`` (the sensible-TTL rule) or on Dismiss/Open.
 
-LAYOUT DISCIPLINE ([DEC-BANNER-OVERLAY-NOT-SLOT]): the banner is an
+LAYOUT DISCIPLINE: the banner is an
 OVERLAY, placed absolutely over the thread's top edge by a `pixel_stack`
 in the scene — it reserves NO column space (it is visible ~25s at a
 time) while keeping a REAL ``arranged_rect``, which is what
@@ -169,8 +169,8 @@ class DeliverableAlertWidget(Widget):
 
     def measure(self, constraints: Constraints) -> Size:
         # A full-width BANNER_H rect — but it costs no column space, because the
-        # scene places it in a `pixel_stack` OVER the thread ([DEC-BANNER-OVERLAY-NOT-SLOT],
-        # option (a)).  Option (b) — a zero-height measure + paint_overflow — was tried
+        # scene places it in a `pixel_stack` OVER the thread (option (a)).  Option (b) — a
+        # zero-height measure + paint_overflow — was tried
         # and REVERTED: `draw_child` doesn't clip (so the painting works), but
         # `hit_test_tree` tests `arranged_rect` (layout.py), so a zero-height widget
         # becomes UNCLICKABLE and Open/Dismiss silently stop working.  Keeping a real

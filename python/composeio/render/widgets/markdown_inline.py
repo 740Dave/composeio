@@ -54,7 +54,7 @@ class InlineRun:
 
 
 # ---------------------------------------------------------------------------
-# Shared ATX-heading substrate ([DEC-THREAD-MARKDOWN-HEADERS]; reuse-by-
+# Shared ATX-heading substrate (reuse-by-
 # reference, R3).  ONE heading parser + size hierarchy for every markdown
 # surface: the block-level ``markdown_viewer`` (the doc reader) AND the
 # ``chat_thread`` message body both detect ``#``..``######`` headings HERE, so

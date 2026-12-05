@@ -1,4 +1,4 @@
-"""Launch placement + console bbox tests ([DEC-LAUNCH-PLACEMENT], David
+"""Launch placement + console bbox tests (David
 2026-07-22).
 
 A launched window (Away/Night Watch, doc-viewer) must open BESIDE the console

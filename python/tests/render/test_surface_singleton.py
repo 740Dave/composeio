@@ -3,7 +3,7 @@
 
 [SPEC:CXC-IC-SINGLETON] [CXC-IC-SURFACE-SINGLETON], [SPEC:CXC-LAUNCHBAR] [CXC-LB-AUTOSTART].
 
-DEFECT-TWO-CONSOLES-SPAWNED-THEN-KILLED (David 2026-08-15: "some process is, on some
+THE DEFECT (David 2026-08-15: "some process is, on some
 random basis, firing up two copies of the IC and then killing them shortly thereafter").
 
 WHY THIS FILE EXISTS.  [CXC-IC-SINGLETON] gave every console DAEMON a host flock and
@@ -29,8 +29,7 @@ DETERMINISTIC negative controls over real processes, then closed by the fix:
       "…and killing them shortly thereafter" half of the report.
 
 The positive test is PARAMETRIZED over both of those launch paths: a fix that only
-repaired the bringup would leave (b) open, which is how this class recurs
-([INSIGHT-FORK-DIVERGENCE-IS-A-CLASS]).
+repaired the bringup would leave (b) open, which is how this class recurs.
 
 Without `composeio.app_singleton` every positive test ERRORS at import — it cannot
 report success against a missing fix.
@@ -306,7 +305,7 @@ def test_only_a_session_owning_scene_is_constrained():
 
 
 def test_a_scene_may_DECLARE_itself_a_host_singleton_without_the_data_layer():
-    """DEFECT-CONSOLE-STACK-CONSOLE-RIBBON-APP-A37C0E (2026-11-26). The console-stack bringup
+    """The defect of 2026-11-26. The console-stack bringup
     reads each member's liveness from its host LOCK, so the ribbon, which hosts no data layer,
     declares `design.surface_singleton: true`. The flag must reach the gate through the REAL
     parser, the shipped ribbon scene must carry it, and a scene that sets neither flag (every

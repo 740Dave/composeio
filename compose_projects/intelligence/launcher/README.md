@@ -286,7 +286,7 @@ cwd), `INTELLIGENCE_ID`, and `COMPOSEBUS_MQTT`.
 Exit the target session first — a session can't be resumed while it's still active; Claude Code
 prints the resume id on `/exit`.
 
-**`INSTANCE_HOME`** (optional, [DEC-INSTANCE-KEYED-HOMES], David 2026-07-23): set it to
+**`INSTANCE_HOME`** (optional, David 2026-07-23): set it to
 `~/compose-instances/<role>/` to `cd` there before launching, so the harness keys memory / statusline
 / agents to the **instance** rather than the project — an instance works across many Compose\*
 projects, so keying by project re-fragments it the moment it moves between them. Opt-in and safe:

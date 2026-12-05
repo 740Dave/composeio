@@ -640,8 +640,8 @@ void setup() {
      * timer BEFORE the network comes up ([CXC-REPOINT-COMMIT-CONFIRMED]
      * ordering-is-load-bearing: a DHCP/TLS hang after this point still reverts)
      * and before config_fetch/mqtt read the active store/broker.  Also reads the
-     * two-stage escape-hatch GPIO.  120 s is [DEC-BUILDHOST-COMMIT-CONFIRM-WINDOW-
-     * 120S].  Installing the control plane here sets the publish seam + the
+     * two-stage escape-hatch GPIO.  120 s is the commit-confirm
+     * window.  Installing the control plane here sets the publish seam + the
      * confirm-echo namespace so the broker round-trip plane can land. */
     bus_binding_boot_init(device_id(), 120);
     bus_binding_control_init(device_id(), publishString);

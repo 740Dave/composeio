@@ -17,7 +17,7 @@ that roster from importing paho — which is exactly how the bypass surface grew
 the same hole open, so this is not a sweep: the ``ALLOWED`` table below is SEEDED with
 today's verified bypass set (sweep of 2026-08-10), which is why this test is green the
 minute it lands. Its value is entirely in what it forbids NEXT — this is the missing
-gate of [DEC-BUILT-TESTED-NEVER-REGISTERED-IS-A-CLASS], applied to a substrate import
+gate against what is built and tested but never registered, applied to a substrate import
 instead of to a daemon registration.
 
 THE RATCHET RUNS IN BOTH DIRECTIONS. That is the whole design:

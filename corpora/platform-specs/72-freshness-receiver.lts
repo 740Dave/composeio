@@ -2,7 +2,7 @@
 scope: "The RECEIVER half of the freshness contract: a monotonic receiver-side age counter, lazy expiry on read, the per-node heartbeat monitor that judges namespaces whose silence is by design, `unknown` as a first-class value (wire tag 0xFD), and the named freshness CLASS that carries the derived-value rule. Written 2026-08-15 after David's Dradis was measured rendering `contacts: 3` from a publisher that had been dead for hours."
 audience: "ComposeIO bus implementers on every tier, ComposeUX widget authors who consume bus values, and firmware developers on the C++ leaf receiver"
 boundary: "IN: age measurement, the staleness verdict and its six cases, the heartbeat receiver, the unknown type on the Python tier and in the UART codec, YAML-declared freshness classes, and the publisher/receiver asymmetry. OUT: the DECLARATION half ([CXC-FRESH-DECL], already shipped); the PRESENTATION of staleness on the glass, which the widget vocabulary cannot currently express at all and which is scoped to [SPEC:CXC-PRIM]; and the C++ leaf receiver, argued below as a named follow-on."
-not-this: "Not a timestamp-on-the-wire scheme — that was weighed and REJECTED on three independent grounds ([DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML]). Not a reserved-sentinel scheme; no reserved value is safe in a dynamically-typed value domain. Not a timer-driven sweep. Not an inference engine: an interval is DECLARED, never learned from traffic, because the fleet's most-watched namespace is silent at rest by design and any inference would learn the wrong number from it."
+not-this: "Not a timestamp-on-the-wire scheme — that was weighed and REJECTED on three independent grounds. Not a reserved-sentinel scheme; no reserved value is safe in a dynamically-typed value domain. Not a timer-driven sweep. Not an inference engine: an interval is DECLARED, never learned from traffic, because the fleet's most-watched namespace is silent at rest by design and any inference would learn the wrong number from it."
 depends-on: [01-composeio-bus-protocol.smd, 61-config-over-bus.lts, 65-uart-baseline-policy.lts]
 domain: plt.cio
 confidentiality: public
@@ -20,7 +20,7 @@ artifact-readiness: code-generation
 
 - problem: `Namespace.value` returned `state_engine.current` unconditionally. There was no age counter anywhere in the tree, so the last value ever received was rendered forever, indistinguishable from a current one. This is not a bug in a widget; it is a property the bus lacked, so every consumer inherited it and no consumer could have fixed it locally.
 - the-tell: the defect surfaced because ONE namespace kept working. `throttle/*` updated while `dradis/*` sat frozen, and the contrast is the only reason anyone noticed — a fleet-wide publisher outage would have produced a completely consistent, completely wrong display with no internal evidence of trouble at all.
-- why-the-declaration-alone-was-worse-than-nothing: `refresh_interval`, `staleness_timeout` and `Cadence` shipped, were tested, and passed. A reader of the code — or of `spec/01` — would reasonably conclude freshness worked. A half-built mechanism that tests green is more dangerous than an absent one, because the green suppresses the suspicion that would otherwise prompt a look ([PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-GREEN]).
+- why-the-declaration-alone-was-worse-than-nothing: `refresh_interval`, `staleness_timeout` and `Cadence` shipped, were tested, and passed. A reader of the code — or of `spec/01` — would reasonably conclude freshness worked. A half-built mechanism that tests green is more dangerous than an absent one, because the green suppresses the suspicion that would otherwise prompt a look.
 - status: implemented
 - implementation: python/composeio/namespace.py:Namespace.value
 - verify: python/tests/test_freshness_receiver.py::test_dradis_contacts_goes_unknown_when_the_world_app_stops
@@ -65,7 +65,7 @@ artifact-readiness: code-generation
 - rule: there is no timer, no reaper and no background task. The verdict is computed inside the `value` property, by whoever asks.
 - why: [D4] — "a timer-driven sweep means a stalled receiver demotes the whole world and blames the world". A blocked GUI thread must not manufacture a fleet-wide outage out of its own stall, and under lazy evaluation it structurally cannot: a receiver that is not reading is not judging.
 - self-healing: nothing latches. When the publisher returns, the next receipt makes the next read FRESH with no reset step for anyone to forget.
-- one-measurement-path: every reader — `get_state`, the transports, the monitors, all 52 widget `on_bus_state` implementations — arrives through the same property, so a stale value cannot leak out through a second accessor ([PRINCIPLE-ONE-MEASUREMENT-PATH]). `raw_value` is the single deliberate, named exception, for diagnostics that need the last thing actually received.
+- one-measurement-path: every reader — `get_state`, the transports, the monitors, all 52 widget `on_bus_state` implementations — arrives through the same property, so a stale value cannot leak out through a second accessor. `raw_value` is the single deliberate, named exception, for diagnostics that need the last thing actually received.
 - status: implemented
 - implementation: python/composeio/namespace.py:Namespace.value
 - verify: python/tests/test_freshness_receiver.py::test_expiry_is_lazy_and_reversible_when_the_publisher_returns
@@ -180,7 +180,7 @@ artifact-readiness: code-generation
 - extent-existing-forks: three widgets (`link_health`, `lts_engine_rail`, `decisions_summary`) hand-rolled private freshness notions, which is the fork a shared primitive should absorb.
 - follow-on-shape: a presentation state on the primitive vocabulary plus a base-class handler that renders it, so a widget opts OUT of staleness rather than having to opt in — 22 silent swallowers is the measured cost of opt-in.
 - why-it-is-not-fixed-here: this is a change to the render primitive vocabulary — a dimmed state, a staleness marker, an `unknown` presentation — and it belongs to [SPEC:CXC-PRIM] with its own dispatch. Building it silently into a bus change would put a visual language decision in a commit nobody would look for it in.
-- honest-status-of-the-whole-feature: ⛔ INCOMPLETE. The receiver is correct, tested and adversarially mutated. The DISPLAY is unchanged. David's Dradis will still show a stale `3` after this lands, because the widget throws the unknown away. An incomplete build must shout that it is incomplete ([PRINCIPLE-INCOMPLETE-MUST-SHOUT]).
+- honest-status-of-the-whole-feature: ⛔ INCOMPLETE. The receiver is correct, tested and adversarially mutated. The DISPLAY is unchanged. David's Dradis will still show a stale `3` after this lands, because the widget throws the unknown away. An incomplete build must shout that it is incomplete.
 - status: open
 - part-of: [SPEC:CXC-FRESHNESS]
 
@@ -212,12 +212,6 @@ artifact-readiness: code-generation
 
 ## Relationships
 
-- [SPEC:CXC-FRESHNESS] REALIZES [DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML]
-- [SPEC:CXC-FRESHNESS] REALIZES [DEC-UNKNOWN-IS-A-TYPE-TAG-NOT-A-RESERVED-VALUE]
-- [CXC-FRESH-QUIET] UPHOLDS [PRINCIPLE-CHEAPEST-NODE-OWNS-BEHAVIOR]
-- [CXC-FRESH-LAZY] UPHOLDS [PRINCIPLE-ONE-MEASUREMENT-PATH]
-- [CXC-FRESH-INTENT] EXEMPLIFIES [PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-GREEN]
-- [CXC-FRESH-NO-PRESENTATION] EXEMPLIFIES [PRINCIPLE-INCOMPLETE-MUST-SHOUT]
 - [CXC-FRESH-NO-PRESENTATION] STRESSES [SPEC:CXC-PRIM]
 - [CXC-FRESH-WIRE] EXTENDS [SPEC:CXC-CONFIG-BUS]
 - [CXC-FRESH-CPP-FOLLOWON] PORTS [CXC-FRESH-MONOTONIC]

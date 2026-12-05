@@ -2,7 +2,6 @@
  * fingerprint_null_hal.h — NullFingerprintHAL, the INOPERABLE HAL.
  * [SPEC:CXC-FPHAL] [CXC-FPHAL-MATCH-USES-ENROLL-SENSOR]
  * [DEC-R503-MOCK-STRUCTURAL-GUARD] (D9, ratified by David 2026-08-24)
- * Closes DEFECT-ARMED-ROSTER-LOADED-R503-DEVICE-78C389.
  *
  * WHAT IT IS: the HAL a PRODUCTION build binds by default and whenever no
  * real R503 has been confirmed live.  It is the structural answer to the
@@ -15,7 +14,7 @@
  * if some caller wrongly marked it confirmed-live.
  *
  * WHY IT EXISTS — the mechanism, not the manners:
- * DEFECT-ARMED-ROSTER-LOADED-R503-DEVICE-78C389 was a real device SILENTLY
+ * the defect was a real device SILENTLY
  * FORKED ONTO THE FUNCTIONAL MockFingerprintHAL, impersonating an armed,
  * loaded, ready sensor while the physical R503 was absent.  D8 (fail-loud +
  * live-rebind, shipped in 42e389f) catches that fork AT RUNTIME.  D9 (this

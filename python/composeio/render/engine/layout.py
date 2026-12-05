@@ -81,7 +81,7 @@ def draw_child(canvas: Canvas, ch: Widget, rect: Rect) -> None:
     # [CXC-PRIM-STALE] the staleness treatment rides the SAME opacity
     # composition the bindable transforms use: the dim is a multiplier folded
     # into `op`, so the widget's own draw() needs no knowledge of it and there
-    # is exactly ONE path that dims ([PRINCIPLE-ONE-MEASUREMENT-PATH]).  The
+    # is exactly ONE path that dims.  The
     # hatch and badge are drawn AFTER, at full opacity, because a dimmed
     # warning is the failure it is warning about.
     treat = None

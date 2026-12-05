@@ -186,7 +186,7 @@ Display = Tuple[int, int, int, int]     # (x, y, w, h) of a display's bounds
 
 # [CXC-DVL-GEOMETRY] first-launch placement inset: a window with NOTHING saved
 # and no launcher placement opens this many px in from the top-left of the
-# display's VISIBLE WORK AREA (David 2026-08-05, DEFECT-LAUNCH-BAR-CENTERED:
+# display's VISIBLE WORK AREA (David 2026-08-05:
 # "20px from the top-left corner of the SCREEN — not counting the OS X menu
 # bar").  Work area, NOT raw display bounds — see ``default_origin``.
 DEFAULT_ORIGIN_INSET = 20

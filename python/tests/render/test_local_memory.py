@@ -1,6 +1,6 @@
 """
 Tests for the "Local Memory" Configuration section
-([DEC-LOCAL-MEMORY-CONFIG-SECTION]) — a DELTA on the SAME AgentsSkillsWidget
+— a DELTA on the SAME AgentsSkillsWidget
 nested master/detail machinery (mode: memory), plus its memory_publisher's
 MEMORY.md index projection.  Mirrors test_agents_skills.py.
 """

@@ -11,7 +11,7 @@ THE HAZARD, STATED PRECISELY, BECAUSE IT DOES NOT LOOK LIKE A BUG
 "this source yielded its host singleton" and RE-INVOKES it after
 `reclaim_poll_s` — the reclaim-on-release behaviour from [SPEC:CXC-IC-SINGLETON]
 IC-C27, generalized to the source class after
-[DEFECT-IN-PROCESS-SINGLETON-SOURCE-YIELDS]. That is correct and load-bearing for
+an in-process source had yielded for good. That is correct and load-bearing for
 a source that genuinely lost the flock race during a `/bounce-console`.
 
 It is a trap for a CONVERTED source. Today two sources stay alive by blocking in

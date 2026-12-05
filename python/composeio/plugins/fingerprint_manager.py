@@ -2,8 +2,7 @@
 bus-PEER wearing the ComposePlugin contract ([SPEC:CXC-COMPOSESERVER]
 [CXC-CS-PLUGIN-CONTRACT], [SPEC:CXC-MCP] [CXC-MCP-TOOL-DECLARATION]).
 
-⛔ NAMED FOR WHAT IT IS, NOT WHERE IT WAS ([DEC-FINGERPRINT-MANAGER-RENAME-
-2026-08-26], David's ruling). This wraps the ORCHESTRATION service in
+⛔ NAMED FOR WHAT IT IS, NOT WHERE IT WAS (David's ruling). This wraps the ORCHESTRATION service in
 ``services/fingerprint_service/`` — the R503 enroll/ingest bus peer that FOLLOWS
 device fingerprint events (e.g. ``dev/s3-fp1``), INGESTS ``fingerprint_ready``
 heartbeats, orchestrates enrollment, originates the roster push + enroll
@@ -119,8 +118,8 @@ RESULT_RECENT_READY = "fingerprint_manager/recent_fingerprint_ready/result"
 # --------------------------------------------------------------------------- #
 # MCP tool argument models — the JSON-schema the Intelligence sees is DERIVED
 # from these ([CXC-MCP-TOOL-DECLARATION] input-schema-is-the-single-derivation-
-# source). Field descriptions are written FOR AN INTELLIGENCE
-# ([DEC-MCP-SURFACES-NAMED-FOR-INTELLIGENCE-2026-08-25]): unambiguous, verbose.
+# source). Field descriptions are written FOR AN INTELLIGENCE:
+# unambiguous, verbose.
 # --------------------------------------------------------------------------- #
 class GetFingerprintEnrollmentStatusForDeviceArgs(BaseModel):
     device_id: str = Field(
@@ -224,8 +223,8 @@ class FingerprintManagerPlugin(ComposePlugin):
     # ---- ARTIFACT 4/4: the MCP tool surface ----------------------------- #
     # Both tools are `query`-mode READS: this plugin is a CXC-BUS-QUERY RESPONDER
     # for its own in-process state ([CXC-MCP-INVOKE-READ] query). Names are
-    # verbose and agent-unambiguous per [DEC-MCP-SURFACES-NAMED-FOR-INTELLIGENCE-
-    # 2026-08-25]; the router exposes them as
+    # verbose and agent-unambiguous (an Intelligence
+    # reads them); the router exposes them as
     # `fingerprint_manager.<name>`.
     mcp_tools = [
         McpToolDecl(
@@ -342,7 +341,7 @@ class FingerprintManagerPlugin(ComposePlugin):
         current_subscribes() — without it the derived announce/registry report
         `publishes: []` while the plugin originates the roster push and enroll
         commands, i.e. self-describes dishonestly. Per device it names
-        `<dev>/template_set` (the DEC-HOSTED-PLUGIN-MUST-REPUBLISH roster push),
+        `<dev>/template_set` (the roster push),
         `<dev>/cmd/enroll` and `<dev>/cmd/enroll/cancel`, reusing the same
         `fingerprint_service.topics` builders the service publishes through
         ([DX-NARROW-WAIST] define-once) — exactly as current_subscribes() reuses

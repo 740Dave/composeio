@@ -253,7 +253,7 @@ Write both, matching the existing schema exactly:
 40 MHz SPI attempt is kept precisely *because* its results table reads like a success — deleting it would
 send the next reader straight back into it.
 
-Commit on a branch **and push it** (`[DEC-PUSH-IS-FREE-EXCEPT-TO-A-PUBLIC-REPO]`, David 2026-08-17 — the public `740Dave/factlattice` is the one exception). Do not touch `.claude/`. Do not sweep in unrelated working-tree
+Commit on a branch **and push it** (David 2026-08-17 — the public `740Dave/factlattice` is the one exception). Do not touch `.claude/`. Do not sweep in unrelated working-tree
 changes — stage explicit paths.
 
 > If a subagent is running in this repo, note that `git checkout -b` moves `HEAD` in the **shared** working

@@ -2,7 +2,7 @@
 Scene-level regression guard for the console render-loop SPIN
 ([CXC-R-DAMAGE-ONCHANGE]) — the guard the suite lacked.
 
-The widget-placement build ([DEC-WIDGET-PLACEMENT-CALLS-SETTLED]) shipped a new
+The widget-placement build shipped a new
 always-visible rail projection card whose ``on_bus_state`` damaged on EVERY
 delivery.  Unit tests and single-frame captures were green (one delivery, one
 paint), but a LIVE redelivery stream — the retained-value replay a hot-add

@@ -4,7 +4,7 @@
 # Thin wrapper over the NATIVE worktrunk landed oracle (rewritten 2026-08-26):
 # a branch is landed IFF its tip is an ancestor of origin/main (rebase-ff) OR wt
 # reports it `⊂` integrated (landed via different history). The old patch-id/
-# file-diff heuristic is retired. WHY: [DEC-PUSH-IS-FREE] is falsified for push
+# file-diff heuristic is retired. WHY: "a push is free" is falsified for push
 # but not for land. Logic lives in scripts/branch_hygiene.py; this .sh is the
 # stable entrypoint the wake/dusk skills call.
 #

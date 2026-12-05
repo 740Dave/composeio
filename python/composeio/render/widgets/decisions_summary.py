@@ -1,6 +1,6 @@
 """
 ComposeUX DecisionsSummaryWidget — the COMPACT "Decisions" rail card
-([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D4, the P4 pattern: compact view on the
+(the P4 pattern: compact view on the
 rail, full view on the tab, SAME bus state).
 
 The full decision record is area-hungry — the Decisions Explorer tab (#54/#56)

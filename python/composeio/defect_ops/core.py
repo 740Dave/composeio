@@ -10,7 +10,7 @@ they didn't hold + related kin. `query()` is the ANTI-RE-DIG gate.
 
 REUSE-BY-REFERENCE, NOT A FORK. This module does NOT re-implement `.lts`
 parsing, node splicing, or the dangle/collision rollback guard — it CONSUMES the
-decision_ops CORE primitives verbatim ([DEC-ONE-FACTLATTICE-PARSER], the one
+decision_ops CORE primitives verbatim (the one
 FactLattice engine; decision_ops is the sibling single-writer this mirrors):
 
     from ..decision_ops.core import (

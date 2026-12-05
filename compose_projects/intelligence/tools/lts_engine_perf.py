@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """lts_engine_perf — empirical scaling harness for the lts-engine graph engine.
 
-[DEC-lts-engine-AGGREGATION-AND-SCALING] part 3. Replaces the primer's "untested at
+Replaces the primer's "untested at
 large scale" claim with real numbers: index BUILD time, in-memory footprint, and
 representative query latency (find / node / traverse) at 1x / 5x / 10x / 20x the
 current Haven LTS spec corpus, and identifies the CEILING (where it starts to hurt).

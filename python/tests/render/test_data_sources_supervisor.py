@@ -1,7 +1,7 @@
 """Tests for the in-process console data-source supervisor
 (`compose_projects/intelligence/console/data_sources.py`).
 
-[DEC-INPROCESS-SOURCES] The console runs its session-owned data-source daemons on
+The console runs its session-owned data-source daemons on
 daemon threads it owns, pinned to ITS session, instead of standalone subprocesses.
 These tests prove: N threads start, each run-loop is invoked, stop() joins cleanly,
 the session is taken from the EXPLICIT arg (never ls -t), the disable flag works,
@@ -194,7 +194,7 @@ def test_crash_dies_alone_no_restart(ds):
 # RECLAIM-ON-RELEASE at the SOURCE class ([SPEC:CXC-IC-SINGLETON] IC-C27) — the seam
 # --------------------------------------------------------------------------- #
 def test_supervisor_reclaims_one_shot_yielding_source(ds, tmp_path, monkeypatch):
-    """The GENERALIZED defect (DEFECT-IN-PROCESS-SINGLETON-SOURCE-YIELDS): an
+    """The GENERALIZED defect: an
     in-process source that ONE-SHOT yields its host singleton — it lost the boot race
     to a dying predecessor's still-held flock, exactly the `/bounce-console` race that
     darkened `self/decisions` after the channel-bridge fix — must NOT stay dark. The
@@ -271,7 +271,7 @@ def test_session_missing_pin_is_loud_not_silent(ds, tmp_path):
 
 # --------------------------------------------------------------------------- #
 # CLAUDE_CODE_SESSION_ID self-resolution — the durable pin-by-construction leg
-# ([CXC-IC-SELF-IDENTITY], [DEC-TRANSCRIPT-SOURCES-BREAK-AT-HANDOVER-SEAM]).
+# ([CXC-IC-SELF-IDENTITY]).
 # This leg is what makes an UNPINNED console launch (manual bounce / /bounce-console)
 # resolve ITS OWN transcript deterministically instead of going dark-by-refusal when
 # >1 transcript coexist — the defect. It must NEVER re-introduce ls -t newest-wins.
@@ -403,7 +403,7 @@ def test_full_set_is_twenty_with_session(ds):
     # [SPEC:CXC-GRAPH-VIEWER] [CXC-GV-EMITTER-RETIRED] RETIRED decisions_publisher
     # (the pushed `self/decisions` feed) — the Graph Viewer queries lts-engine
     # directly, so the source-count drops by one (19 -> 18).
-    # [DEC-BUILT-TESTED-NEVER-REGISTERED-IS-A-CLASS] (David 2026-08-08) wired
+    # David, 2026-08-08: wired
     # meta_publisher (the ONLY publisher of self/meta, whose bootstrap_manifest
     # widget had been rendering a hardcoded seed) and daemon_watch (the liveness
     # watcher, in DRY-RUN `--no-registry` while tentative) — both built + tested

@@ -2,7 +2,7 @@
 """Per-APP surface singleton — exactly one session-owning window per `app: id:`
 ([SPEC:CXC-IC-SINGLETON] [CXC-IC-SURFACE-SINGLETON]).
 
-THE DEFECT THIS CLOSES (DEFECT-TWO-CONSOLES-SPAWNED-THEN-KILLED, David 2026-08-15:
+THE DEFECT THIS CLOSES (David 2026-08-15:
 "some process is, on some random basis, firing up two copies of the IC and then
 killing them shortly thereafter").
 

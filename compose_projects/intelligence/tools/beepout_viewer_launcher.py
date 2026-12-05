@@ -15,7 +15,7 @@ be the composeio doc viewer."*  A beep-out sheet is printable markdown, and
 uses — ATX headings, pipe tables, bullets, blockquotes, rules.  So this launcher
 REUSES `doc_viewer_launcher.DocViewerLauncher` WHOLESALE ([DX-NARROW-WAIST],
 reuse by reference): the per-open scene build, the `spawned_windows` same-path
-dedupe, the `[DEC-LAUNCH-PLACEMENT]` bbox placement, and the detached `runtime`
+dedupe, the bbox placement beside the console, and the detached `runtime`
 spawn are all ITS code, called, not copied.  Forking any of them would fork the
 doc window's geometry key, its dedupe policy and its placement contract three
 ways, which is the divergence `spawned_windows` was de-forked to end.

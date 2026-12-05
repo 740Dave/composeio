@@ -25,10 +25,12 @@ first; everything after them can be decided in any order or deferred without sta
 knowing about because both were mine:**
 
 - *"What do we do about control-plane envelopes exceeding CAN's 8 bytes?"* —
-  `[DEC-CONFIG-OVER-CAN-IS-NON-NEGOTIABLE]` already rules that transport-specific carve-outs are
+  the rule that configuration over CAN is non-negotiable already rules that
+  transport-specific carve-outs are
   forbidden **and** instructs that the fragmentation design be **recovered from earlier transcripts,
   not re-derived**. D6 below is the narrow residue that survives that ruling.
-- *"Flat or nested `freshness:` in YAML?"* — `[DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML]`
+- *"Flat or nested `freshness:` in YAML?"* — the rule that freshness is receiver-side and
+  declared in YAML
   ratified the nested form. The divergence at `runtime.py:738` is a **defect**, not a fork. I'm
   fixing it to nested under that ruling; **say so if you want it the other way.**
 
@@ -198,7 +200,8 @@ so the only beat that arrives on CAN is the one that can't declare its rate. And
 being 11 bytes is why three devices showed **no reboot evidence** tonight — the ack structurally
 cannot cross that link.
 
-⚠ **This is deliberately narrow.** `[DEC-CONFIG-OVER-CAN-IS-NON-NEGOTIABLE]` already forbids
+⚠ **This is deliberately narrow.** The rule that configuration over CAN is non-negotiable
+already forbids
 transport carve-outs and already instructs that the fragmentation design be **recovered from earlier
 transcripts, not re-derived**. The only genuinely open question is scope:
 
@@ -259,7 +262,7 @@ changes behaviour on boards already running. The WARN holds the line until then.
 So these don't need slots, but say the word if any is wrong:
 
 - **The flat/nested `freshness:` divergence gets fixed to NESTED**, under
-  `[DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML]`. It's a defect, not a fork.
+  the rule that freshness is receiver-side and declared in YAML. It's a defect, not a fork.
 - **`[CXC-PRIM-STALE]` is already amended and landed** (`b6a3b7d`) — visual language stands, the
   `draw_child` plumbing is marked superseded.
 - ⛔ **The lever acceptance is still yours and nothing can substitute for it.** `throttle/left` sits

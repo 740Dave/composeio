@@ -1,6 +1,6 @@
 """The wire value carries a TYPE TAG. It did not, and could not be decoded.
 
-[BP-VALUE-CODEC] / DEFECT-VALUE-DECODED-FROM-BINARY-WIRE-EACAE9 — found
+[BP-VALUE-CODEC] — found
 2026-08-12 while reviewing a reported "missing float branch" in
 `services/can_mqtt_bridge`. The report was accurate and the proposed fix (import
 the canonical decoder) would have been WRONG: the canon was broken too, in the

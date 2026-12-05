@@ -147,7 +147,7 @@ def send_beepout_for_human_review(
     Every failure below returns cleanly and **publishes nothing**. The receipt names the
     absolute path, the netlist it is true of, that netlist's sha256, and the row counts by
     category and by derivation state — so accepting it never requires going and running a
-    command (``[PRINCIPLE-SELF-PROVING-RECEIPT]``).
+    command.
     """
     corr = correlation_id or f"beepout-{os.getpid()}"
 

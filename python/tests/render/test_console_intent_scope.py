@@ -1,4 +1,4 @@
-"""Enforcing regression test for DEFECT-AWAY-WATCH-DASHBOARD-ENTRY-NOT-0317D0 (A2).
+"""Enforcing regression test for an away-watch row that a click did not open (A2).
 
 The symptom: clicking the "Away 2026-07-26 (maker)" away-watch row does nothing —
 its report `.md` never opens. Attempt A1 added the widget's TYPED routing (a doc
@@ -11,7 +11,7 @@ message died at the local/global scope gate downstream of the widget.
 
 Root cause: implementation-oversight — the in-console doc_browser overlay
 (in-process subscriber ⇒ local was correct) was refactored to the out-of-process
-launcher ([DEC-DOCVIEWER-WINDOW], 27150d9) WITHOUT flipping the now-stale scope.
+launcher (27150d9) WITHOUT flipping the now-stale scope.
 
 Two guards, so the CLASS cannot recur:
   * test_out_of_process_launcher_intents_are_not_local — the scene-level guard that

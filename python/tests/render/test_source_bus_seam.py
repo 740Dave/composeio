@@ -185,7 +185,7 @@ def test_declare_pins_an_explicit_scope_and_a_permissive_engine():
 
 def test_declare_refuses_scope_auto():
     """`_resolve_scope`'s 'local if local subscribers exist' heuristic already
-    caused [DEC-COMPOSER-SEND-GLOBAL-SCOPE]. The console is full of
+    caused a message to die in-process. The console is full of
     self-subscribing widgets; AUTO here would reproduce it 30+ times at once."""
     bus = ComposeIOBus(bus_id="t")
     with pytest.raises(ValueError, match="FORBIDDEN"):
@@ -317,7 +317,7 @@ def test_argv_stays_positional_and_first_for_every_source(ds):
     """[CXC-SOB-CONTRACT-FROZEN]: `DataSourceSupervisor` binds
     `functools.partial(main, argv, ...)` and the standalone `__main__` path must
     keep passing argv alone. A source whose argv moved into a kwarg breaks the
-    per-source testability [DEC-INPROCESS-SOURCES] bought."""
+    per-source testability that the design bought."""
     sources = ds.build_console_sources(
         session_jsonl="/tmp/x.jsonl", intelligence_id="architect",
         mqtt_url="mqtt://x:1883", ledger="l.lts", session="2026-07-22")

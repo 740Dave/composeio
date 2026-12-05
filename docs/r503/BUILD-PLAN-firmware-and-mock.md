@@ -37,7 +37,7 @@ subscribe) — and knows nothing about which side of the seam it runs on.
 ```
 
 The device-logic is **realized twice** — Python (for host testing the whole non-hardware system) and C++
-(for silicon). That is a fork risk (`[INSIGHT-FORK-DIVERGENCE-IS-A-CLASS]`), and §5 is how the codebase's
+(for silicon). That is a fork risk, and §5 is how the codebase's
 own idiom closes it. C73 is the single source of truth both realizations cite.
 
 ## 2. Extend, don't invent — what already exists

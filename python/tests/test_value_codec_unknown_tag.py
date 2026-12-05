@@ -1,6 +1,6 @@
 """`unknown` on the wire — tag 0xFD, zero-length payload [BP-VALUE-CODEC].
 
-[DEC-UNKNOWN-IS-A-TYPE-TAG-NOT-A-RESERVED-VALUE]: unknown is a TYPE TAG, never a
+As ratified, unknown is a TYPE TAG, never a
 reserved value.  ComposeIO values are dynamically typed, so no reserved sentinel
 is safe — a reserved float IS NaN, which derived values legitimately produce, and
 a reserved int collides with a real reading.

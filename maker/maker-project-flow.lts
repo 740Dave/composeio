@@ -33,7 +33,7 @@ slot-in: "FORWARD-AUTHORED in LTS, self-contained, lives at the repo-root maker/
 
 ### [MPF-STEP-B] Burn a baseline ComposeIO stack onto the MCU — owner provisionIO
 - definition: flash the MCU with a BASELINE ComposeIO stack (the bus-native firmware that can read pins + publish/subscribe namespaces over the transport) BEFORE any project-specific config. The stack is generic; the project is config (SDR).
-- owner: provisionIO ([PROJECT-PROVISIONIO] — the fleet-provisioning package)
+- owner: provisionIO (the fleet-provisioning package)
 - produces: an MCU that speaks ComposeBus and is ready to be CONFIGURED (step e) rather than reflashed per project. The stack revision is recorded as the project's `baseline_stack_rev` field ([REGISTRY:PROJECTS] maker fields).
 - rationale: separating the baseline burn (b) from the per-project config (e) is the config-over-code seam at the firmware level — reflash rarely (new stack rev), reconfigure freely (new compose.yaml).
 - part-of: [FLOW:MAKER-PROJECT]
@@ -137,9 +137,9 @@ slot-in: "FORWARD-AUTHORED in LTS, self-contained, lives at the repo-root maker/
 - definition: the real maker project that exercises the whole flow end to end (forward-registered in [REGISTRY:PROJECTS] as the S5 target).
 - hardware: ESP32-C3 + 2x rotary 10k pots; wipers -> two ADC GPIOs; vcc/gnd -> 3V3/GND. HEADLESS (no display on the device).
 - semantics: the MCU reads the two ADCs, normalizes to thrust levels, and PUBLISHES `throttle/left` + `throttle/right` (semantic engine-thrust slots) — nothing else.
-- integration: the BSG dradis game ([PROJECT-BSG-GAME], ${MAKER_HOME}/bsg) — its director reads a command namespace and swings the Galactica's heading; wire it to consume `throttle/left`/`throttle/right` (differential thrust -> heading). The throttle controller is just another PUBLISHER to the command seam (control-is-a-peer).
+- integration: the BSG dradis game (${MAKER_HOME}/bsg) — its director reads a command namespace and swings the Galactica's heading; wire it to consume `throttle/left`/`throttle/right` (differential thrust -> heading). The throttle controller is just another PUBLISHER to the command seam (control-is-a-peer).
 - artifacts-proven: the controller's compose.yaml with a `hookup:` block (2 pots -> ESP32-C3); the generated hookup guide (perfboard); the MCU read/publish config (from S4); the dradis integration.
-- relates-to: [FLOW:MAKER-PROJECT], [MPF-SEAM], [PROJECT-BSG-GAME]
+- relates-to: [FLOW:MAKER-PROJECT], [MPF-SEAM]
 - part-of: [MPF-SLICES]
 
 ---
@@ -149,9 +149,9 @@ slot-in: "FORWARD-AUTHORED in LTS, self-contained, lives at the repo-root maker/
 ### [MPF-COVER] The actuator cover — a pure subscriber that drives a peripheral (S6, the dual of S4)
 - definition: S6 is the OUTPUT dual of S4 ([MPF-CONSUMERS] mcu-config). Where S4 emits the MCU's SENSOR/INPUT config (an ADC pin reads a slot -> PUBLISHES), a maker "cover" SUBSCRIBES existing ComposeBus semantic traffic and drives a peripheral ACTUATOR, and NEVER publishes. Built + LANDED as `composeio.maker.audio_cover` (commit 183f3fb); the DY-SV5F voice module on the Galactica dual-throttle C3 is the exemplar.
 - data-direction: input-only from the bus, output-only to the module. A cover CONSUMES slots; it is never a slot source. This is the strict inverse of [MPF-SEAM]'s pin -> slot -> binding publisher — the cover sits at the slot -> actuator end of the same seam.
-- control-is-a-peer: adding the cover required ZERO changes to the source app (the BSG game, [PROJECT-BSG-GAME]). A whole reactive behavior plugged into the EXISTING seam as an additive subscriber — the additive-peer payoff. [MPF-VALIDATION] proved the seam-as-peer idea on the PUBLISHER side (a throttle is just another publisher to the command seam); the cover proves the SUBSCRIBER side (a peripheral behavior is just another subscriber to existing traffic).
+- control-is-a-peer: adding the cover required ZERO changes to the source app (the BSG game). A whole reactive behavior plugged into the EXISTING seam as an additive subscriber — the additive-peer payoff. [MPF-VALIDATION] proved the seam-as-peer idea on the PUBLISHER side (a throttle is just another publisher to the command seam); the cover proves the SUBSCRIBER side (a peripheral behavior is just another subscriber to existing traffic).
 - relation-to-S4: same config-over-code firmware seam ([MPF-STEP-E]), opposite direction — S4 is the READ/PUBLISH projection of the compose.yaml, S6 is the SUBSCRIBE/ACTUATE projection. Together they close the round trip: pin -> slot -> widget (S4 input) and slot -> actuator (S6 output).
-- relates-to: [MPF-CONSUMERS], [MPF-SEAM], [MPF-VALIDATION], [PROJECT-BSG-GAME]
+- relates-to: [MPF-CONSUMERS], [MPF-SEAM], [MPF-VALIDATION]
 - part-of: [FLOW:MAKER-PROJECT]
 
 ### [MPF-LEAF-EDGE] Leaf-derived edges — react to a state CHANGE, not a new event (P1b sharpening)
@@ -213,7 +213,7 @@ slot-in: "FORWARD-AUTHORED in LTS, self-contained, lives at the repo-root maker/
     counter_response: "The consumers are READ-ONLY projections and the KiCad line caps the physical half at connectivity (netlist + refs + values, no layout). The file stays a compose.yaml with an additive `hookup:` block + catalog refs — bounded, not sprawling."
     invalidating_assumption: "That the parts stay simple enough (2 pots + an MCU) for a perfboard netlist to be the right granularity. If projects grow to dense SMD boards, revisit whether the netlist half should hand off to KiCad EARLIER (skip the perfboard renderer) — the KiCad line moves, the seam does not."
     implication: "S2-S5 build the consumers against these contracts; [REGISTRY:PROJECTS] gains additive maker fields (mcu / baseline_stack_rev / widget / slots / current_step) so a maker project instance flows a->f visibly; the Galactica dual-throttle controller is forward-registered as the S5 proof."
-- relates-to: [REGISTRY:PROJECTS], [PROJECT-PROVISIONIO], [PROJECT-BSG-GAME]
+- relates-to: [REGISTRY:PROJECTS]
 - part-of: [FLOW:MAKER-PROJECT]
 
 ### [MPF-OPEN] Open / glass — FLAGGED for the Architect, NOT resolved here
@@ -258,12 +258,10 @@ slot-in: "FORWARD-AUTHORED in LTS, self-contained, lives at the repo-root maker/
 [MPF-SLICES] PART_OF [FLOW:MAKER-PROJECT]
 [MPF-VALIDATION] PART_OF [MPF-SLICES]
 [MPF-VALIDATION] RELATED_TO [MPF-SEAM]
-[MPF-VALIDATION] RELATED_TO [PROJECT-BSG-GAME]
 [MPF-COVER] PART_OF [FLOW:MAKER-PROJECT]
 [MPF-COVER] RELATED_TO [MPF-CONSUMERS]
 [MPF-COVER] RELATED_TO [MPF-SEAM]
 [MPF-COVER] RELATED_TO [MPF-VALIDATION]
-[MPF-COVER] RELATED_TO [PROJECT-BSG-GAME]
 [MPF-COVER] DEPENDS_ON [MPF-STEP-E]
 [MPF-LEAF-EDGE] PART_OF [FLOW:MAKER-PROJECT]
 [MPF-LEAF-EDGE] RELATED_TO [MPF-COVER]

@@ -155,7 +155,7 @@ class Composition:
     # tree).  Empty -> no personalization (every non-console scene unchanged).
     personalization: str = ""
     # [CXC-IC-SELF-IDENTITY] the DECLARATIVE opt-in that makes a scene the HOST
-    # of the in-process console data layer ([DEC-INPROCESS-SOURCES]).  When a
+    # of the in-process console data layer.  When a
     # scene sets `design.data_sources: true`, a `--transports` launch also brings
     # up the session-owned publishers in-process (self_publisher, transcript_
     # publisher, the monitors + launchers).  Default False and FAIL-SAFE: a scene
@@ -169,7 +169,7 @@ class Composition:
     # singleton WITHOUT hosting the data layer: one window per `app: id:` per host,
     # held as the surface flock.  The Launch Bar ribbon sets it.  It is a console-stack
     # member, and the stack's idempotency guard asks the member's LOCK, never the
-    # process table (DEFECT-CONSOLE-STACK-CONSOLE-RIBBON-APP-A37C0E).  Default False:
+    # process table.  Default False:
     # viewers stay unconstrained, so several may run at once.
     surface_singleton: bool = False
     background: tuple = _BG
@@ -716,7 +716,7 @@ def _leaf_graph_viewer(spec: dict, wid: str, comp: Composition) -> Widget:
 
 
 def _leaf_decisions_summary(spec: dict, wid: str, comp: Composition) -> Widget:
-    # [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D4 the COMPACT decisions rail
+    # the COMPACT decisions rail
     # card (P4: compact view on the rail, full detail on the tab, SAME bus
     # state).  ONE subscribed namespace (default self/decisions — the
     # decisions_publisher projection); the Explore ▸ chip publishes
@@ -789,7 +789,7 @@ def _leaf_self_ledger(spec: dict, wid: str, comp: Composition) -> Widget:
 
 
 def _leaf_deliverable_card(spec: dict, wid: str, comp: Composition) -> Widget:
-    # [DEC-DELIVERABLE-HISTORY-WIDGET] the LOCKED compact Deliverables
+    # the LOCKED compact Deliverables
     # rail card.  ONE subscribed namespace (self/deliverables — the
     # deliverable_publisher projection); row taps publish
     # open_namespace, the Artifacts ▸ chip publishes tab_namespace.
@@ -814,7 +814,7 @@ def _leaf_deliverable_card(spec: dict, wid: str, comp: Composition) -> Widget:
 
 
 def _leaf_deliverable_alert(spec: dict, wid: str, comp: Composition) -> Widget:
-    # [DEC-DELIVERABLE-HISTORY-WIDGET] the deliverable/new live-alert
+    # the deliverable/new live-alert
     # banner: subscribes the monitor's TWO alert namespaces; Open
     # publishes open_namespace (the opener daemon actuates).
     from ..widgets.deliverable_alert import (
@@ -833,7 +833,7 @@ def _leaf_deliverable_alert(spec: dict, wid: str, comp: Composition) -> Widget:
 
 
 def _leaf_deliverable_history(spec: dict, wid: str, comp: Composition) -> Widget:
-    # [DEC-DELIVERABLE-HISTORY-WIDGET] the full Artifacts filter/sort
+    # the full Artifacts filter/sort
     # view over the self/deliverables projection's `all` list.  ONE
     # subscribed namespace; row Open ▸ publishes open_namespace.
     from ..widgets.deliverable_history import (
@@ -871,7 +871,7 @@ def _leaf_bootstrap_manifest(spec: dict, wid: str, comp: Composition) -> Widget:
         wid, namespace=ns,
         open_namespace=str(spec.get("open_namespace") or _META_OPEN),
         config_namespace=cfg_ns,
-        # DIRECT-WRITE threshold ([DEC-HANDOVER-MEASURED], supersedes D13):
+        # DIRECT-WRITE threshold (supersedes D13):
         # a threshold edit read-modify-writes this meta-object file.
         meta_path=spec.get("meta_path"),
         sections=list(_bm_sections) if _bm_sections else None)
@@ -884,7 +884,7 @@ def _leaf_bootstrap_manifest(spec: dict, wid: str, comp: Composition) -> Widget:
 def _leaf_config_settings(spec: dict, wid: str, comp: Composition) -> Widget:
     # [SPEC:CXC-CONSOLE-VISUAL] the Configuration tab's settings surface:
     # retention (stepper) · heartbeat cadence (steppers) · the escalation
-    # filter ([DEC-NOTIFICATION-ESCALATION-FILTER], bus-native STATE) ·
+    # filter (bus-native STATE) ·
     # the dangerous-mode LOCKED indicator (D10).  Subscribes FOUR config
     # namespaces (retention · heartbeat · heartbeat/current READBACK ·
     # rules); edits publish the writable three (state on the bus, the
@@ -951,7 +951,7 @@ def _leaf_collab_select(spec: dict, wid: str, comp: Composition) -> Widget:
     # persisted selection (the Collaboration tab READS it at launch).
     from ..widgets.widget_select import DEFAULT_TABS_NS as _WS_TABS
     tabs_ns = str(spec.get("tabs_ns") or _WS_TABS)
-    # [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D2: fit-aware against a target
+    # fit-aware against a target
     # region (default the 332px rail).  A catalog widget whose min_size /
     # region_affinity doesn't fit is shown DISABLED with a "→ add on <home>"
     # redirect — no more silent no-op on toggle.
@@ -983,7 +983,7 @@ def _leaf_dashboard(spec: dict, wid: str, comp: Composition) -> Widget:
 
 
 def _leaf_doc_browser(spec: dict, wid: str, comp: Composition) -> Widget:
-    # [DEC-INAPP-MARKDOWN-VIEWER] the in-app doc-browser overlay: LEFT =
+    # the in-app doc-browser overlay: LEFT =
     # doc list (built from self/meta), RIGHT = the read-only markdown
     # viewer.  Subscribes its OPEN seam (a doc path opens it; the
     # bootstrap-manifest steps publish here now) + the meta namespace for
@@ -1001,7 +1001,7 @@ def _leaf_doc_browser(spec: dict, wid: str, comp: Composition) -> Widget:
 
 
 def _leaf_projects_view(spec: dict, wid: str, comp: Composition) -> Widget:
-    # [DEC-PROJECT-STRUCTURE] the Projects tab surface: the roster GROUPED
+    # the Projects tab surface: the roster GROUPED
     # BY FAMILY with the 3-state git indicator + the missing-decision /
     # structure-gap flags, and the select->swap structure detail.  ONE
     # subscribed namespace (self/projects, the project_validator
@@ -1044,7 +1044,7 @@ def _leaf_away_watch_view(spec: dict, wid: str, comp: Composition) -> Widget:
 
 
 def _leaf_console_tabs(spec: dict, wid: str, comp: Composition) -> Widget:
-    # [DEC-DELIVERABLE-HISTORY-WIDGET] console-level
+    # console-level
     # [Collaboration | Artifacts] tabs — TabWidget routing + the
     # previs bar chrome; tab STATE rides tab_namespace and the badge
     # rides the self/deliverables stats.
@@ -1072,7 +1072,7 @@ def _leaf_agents_skills(spec: dict, wid: str, comp: Composition) -> Widget:
     # The detail is a read-only markdown_viewer ([CXC-MDV]) that LOADS the
     # item's .md body from `path`. The (Open) button publishes the source dir
     # on the reveal seam (_app/fs/open) — the widget only PUBLISHES it.
-    # `mode: memory` ([DEC-LOCAL-MEMORY-CONFIG-SECTION]) is the THIRD mode on
+    # `mode: memory` is the THIRD mode on
     # this SAME widget — data ns self/<id>/memories, selection _app/config/memory.
     from ..widgets.agents_skills import (
         DEFAULT_AGENTS_NS as _AG_NS, DEFAULT_SKILLS_NS as _SK_NS,
@@ -1104,7 +1104,7 @@ def _leaf_agents_skills(spec: dict, wid: str, comp: Composition) -> Widget:
 
 
 def _leaf_intelligence_card(spec: dict, wid: str, comp: Composition) -> Widget:
-    # [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the consolidated Intelligence
+    # the consolidated Intelligence
     # rail card: gauge hero + Model/Registered/Usage rows + subagent chips.
     # Subscribes FIVE self/* namespaces (all pre-declared, all already live);
     # the Change chip publishes model_pick_namespace.  (self/activity dropped
@@ -1126,13 +1126,13 @@ def _leaf_intelligence_card(spec: dict, wid: str, comp: Composition) -> Widget:
     for _ns in (w.context_namespace, f"{self_prefix}/compactions",
                 f"{self_prefix}/effort", f"{self_prefix}/registered",
                 f"{self_prefix}/output_tokens", f"{self_prefix}/subagents",
-                f"{self_prefix}/memory"):   # [DEC-MEMORY-BLOAT-MONITOR] automemory gauge
+                f"{self_prefix}/memory"):   # automemory gauge
         comp.subscriptions.append((_ns, w))
     return w
 
 
 def _leaf_account_card(spec: dict, wid: str, comp: Composition) -> Widget:
-    # [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the consolidated Account rail
+    # the consolidated Account rail
     # card: the windowed rate-limit bars + Sign in ▸.  ONE subscribed
     # namespace (self/rate_limit); Sign in publishes signin_namespace.
     ns = str(spec.get("namespace") or "self/rate_limit")
@@ -1147,7 +1147,7 @@ def _leaf_account_card(spec: dict, wid: str, comp: Composition) -> Widget:
 
 
 def _leaf_model_picker(spec: dict, wid: str, comp: Composition) -> Widget:
-    # [DEC-INTELLIGENCE-WIDGET-CONSOLIDATION] the model/effort picker modal
+    # the model/effort picker modal
     # (DialogWidget by reference).  Subscribes its OPEN namespace (Change
     # chip publishes "on"); Apply publishes self/model/select and STOPS.
     ns = str(spec.get("namespace") or "_app/model_picker")
@@ -1251,8 +1251,8 @@ def _leaf_circle(spec: dict, wid: str, comp: Composition) -> Widget:
 
 def _leaf_markdown_viewer(spec: dict, wid: str, comp: Composition) -> Widget:
     # [CXC-MDV] the READ-ONLY, scrolling markdown surface as a first-class
-    # scene widget — the substrate of the standalone doc-viewer window
-    # ([DEC-DOCVIEWER-WINDOW]).  A ``path`` (repo-relative or absolute) is
+    # scene widget — the substrate of the standalone doc-viewer window.
+    # A ``path`` (repo-relative or absolute) is
     # read 'r' once; ``content`` is a literal string.  For the doc-viewer
     # window the launcher bakes the specific doc into ``path`` via the
     # scene's ``variables:`` block ($doc_path), so each window renders its
@@ -2209,8 +2209,7 @@ def parse_compose_yaml(path: str,
                         ) -> Composition:
     """Load a .compose.yaml file and parse it into a Composition.
 
-    `variable_overrides`: see `parse_widget_tree`
-    ([DEC-STATION-ID-IS-A-RUNTIME-BINDING-ATTRIBUTE])."""
+    `variable_overrides`: see `parse_widget_tree`."""
     with open(path, encoding="utf-8") as f:
         config = yaml.safe_load(f)
     if not isinstance(config, dict):
@@ -2269,7 +2268,7 @@ _REGISTRY_ROWS = [
     ("graphviewer", GraphViewerWidget, "Graph Viewer",
      ["_app/graph/anchor", "_app/graph/refresh"], "collaboration",
      ("dashboard-eligible",), ("graph_viewer",)),
-    # [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D4: the compact rail-fitting decisions
+    # the compact rail-fitting decisions
     # card (region_affinity {rail}; min_size in _PLACEMENT below).  The FIRST
     # consumer of the fit-aware model — after this build the human adds it to the
     # rail via the collaboration config toggle.
@@ -2395,7 +2394,7 @@ _REGISTRY_ROWS = [
     # that module in ``widget_modules:``.  Deliberately absent from this table.
 ]
 
-# [DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D1 placement overlay: (min_size,
+# placement overlay: (min_size,
 # region_affinity) keyed by canonical type.  min_size is the LOAD-BEARING
 # generic fit test (a 332px rail rejects anything wider); region_affinity is
 # declared ONLY where curation matters — the area-hungry collaboration widgets

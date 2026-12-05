@@ -1,6 +1,6 @@
 """
 ComposeUX DocBrowserWidget — the in-app DOC-BROWSER overlay
-([DEC-INAPP-MARKDOWN-VIEWER]; the "I read, you edit" popup).
+(the "I read, you edit" popup).
 
 A reusable two-pane document browser rendered as a modal OVERLAY: a scrim + a
 centred panel with a LEFT pane = a scannable doc LIST and a RIGHT pane = the
@@ -67,7 +67,7 @@ def _base(canvas: Canvas, cy: float) -> float:
 
 
 class DocBrowserWidget(Widget):
-    """The two-pane in-app doc browser overlay ([DEC-INAPP-MARKDOWN-VIEWER])."""
+    """The two-pane in-app doc browser overlay."""
 
     def __init__(self, widget_id: str, *,
                  open_namespace: str = DEFAULT_OPEN_NAMESPACE,

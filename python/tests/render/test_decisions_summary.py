@@ -1,6 +1,6 @@
 """
 Tests for the compact Decisions-summary rail card
-([DEC-WIDGET-PLACEMENT-CALLS-SETTLED] D4) — the P4 pattern: the compact rail
+— the P4 pattern: the compact rail
 view + the full tab detail read the SAME ``self/decisions`` bus state.
 
 Acceptance: given a ``self/decisions`` projection (the decisions_publisher

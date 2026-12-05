@@ -51,15 +51,15 @@ class FingerprintService:
 
     clock: Callable[[], float] = time.time
     source: str = "fingerprint_service"
-    # The template-store PUT seam, forwarded to the RosterPublisher unchanged
-    # ([DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18]). None (the
+    # The template-store PUT seam, forwarded to the RosterPublisher unchanged.
+    # None (the
     # default) leaves RosterPublisher's own default in place — the REAL
     # dedicated store via composeio.resolve.put_bytes; a test overrides with
     # an in-memory fake so the reference/integration suites never need a live
     # HTTP server.
     template_store_put: Callable[[str, bytes], str] | None = None
     # The template-store GET seam, forwarded to the EnrollOrchestrator
-    # unchanged ([DEFECT-ENROLL-PY-ENROLL-COMPLETE-READBACK-A4128F] — the
+    # unchanged (the
     # mirror, DEVICE->SERVICE, of the seam above). None (the default) leaves
     # EnrollOrchestrator's own default in place — the REAL dedicated store via
     # composeio.resolve.resolve_bytes; a test overrides with an in-memory fake

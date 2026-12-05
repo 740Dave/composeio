@@ -30,7 +30,7 @@ transport-level").
 `fingerprint://` is a DELIBERATELY SEPARATE scheme from `bus://`, resolving against a
 DEDICATED store on its OWN port (:8422 by default, never :8420) — David's ruling that
 biometric templates must be stored separately from bus_storage, not merely a different
-prefix inside the same asset tree ([DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18]).
+prefix inside the same asset tree.
 Per DP-CIO-6 ("transport is an implementation detail, not an architectural decision"),
 callers resolve/put a `fingerprint://` reference the SAME way regardless of which bus
 transport carried the message that named it — there is no JSON-vs-framed carve-out here.

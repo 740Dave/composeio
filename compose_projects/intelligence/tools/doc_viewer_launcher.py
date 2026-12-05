@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """doc_viewer_launcher — spawn a STANDALONE doc-viewer WINDOW per `_app/doc/open`
-intent ([DEC-DOCVIEWER-WINDOW], David 2026-07-22).
+intent (David 2026-07-22).
 
 This is the CONSUMER half of the doc-browser refactor: the in-console doc-browser
 OVERLAY (cramped, one-at-a-time) is gone; the `_app/doc/open {path}` intent the
@@ -68,7 +68,7 @@ from composeio.namespace import Scope                         # noqa: E402
 INTENT_NS = "_app/doc/open"
 SRC = "doc-viewer-launcher"        # FROZEN wire field ([CXC-SOB-CONTRACT-FROZEN])
 LABEL = "doc-viewer-launcher"
-# [DEC-LAUNCH-PLACEMENT] (David 2026-07-22): the console publishes its screen
+# David 2026-07-22: the console publishes its screen
 # bbox here; each doc window opens top-aligned, LAUNCH_MARGIN px right of the
 # console's rightmost edge, and raised to the front (not centered-behind).
 # [CXC-FC-S4-BBOX] DERIVED, not a literal. This was `"_app/console/bbox"` here AND in four
@@ -116,7 +116,7 @@ def parse_intent(payload: Any) -> Optional[str]:
 
 def parse_bbox(payload: Any) -> Optional[Dict[str, int]]:
     """The console bbox ``{x, y, w, h}`` from an `_app/console/bbox` publish,
-    or None ([DEC-LAUNCH-PLACEMENT]).  Accepts the bus envelope
+    or None.  Accepts the bus envelope
     (``{val: {...}}``) or a bare dict; every field must be int-coercible."""
     d = payload
     if isinstance(d, dict) and isinstance(d.get("val"), dict):
@@ -132,7 +132,7 @@ def parse_bbox(payload: Any) -> Optional[Dict[str, int]]:
 
 def launch_origin(bbox: Optional[Dict[str, int]],
                   margin: int = LAUNCH_MARGIN) -> tuple:
-    """The (x, y) screen origin for a doc window ([DEC-LAUNCH-PLACEMENT]):
+    """The (x, y) screen origin for a doc window:
     top-aligned to the console (bbox.y), *margin* px right of its right edge
     (bbox.x + bbox.w).  Falls back to DEFAULT_ORIGIN with no bbox."""
     if not bbox:
@@ -248,13 +248,13 @@ class DocViewerLauncher:
         # forked WITHOUT, which is how that leg leaked windows
         # ([DX-NARROW-WAIST], [CXC-RETRO-AWAYWATCH-SINGLETON]).
         self._windows = spawned_windows.SpawnedWindows(spawned_windows.SKIP)
-        # [DEC-LAUNCH-PLACEMENT] latest console bbox (from the bbox
+        # latest console bbox (from the bbox
         # subscription); the real spawn reads it to place the new window.
         self._console_bbox: Optional[Dict[str, int]] = None
 
     def set_console_bbox(self, bbox: Optional[Dict[str, int]]) -> None:
         """Record the latest console bbox so subsequently-opened doc windows
-        are placed beside the console ([DEC-LAUNCH-PLACEMENT])."""
+        are placed beside the console."""
         if bbox is not None:
             self._console_bbox = bbox
 
@@ -295,7 +295,7 @@ class DocViewerLauncher:
         cwd = repo root (so a repo-relative default resolves), the away_watch
         spawn idiom.
 
-        Placement ([DEC-LAUNCH-PLACEMENT]): the window origin (beside the
+        Placement: the window origin (beside the
         console, from the latest bbox or the default) + raise-to-front are
         handed to the runtime via COMPOSEIO_WINDOW_X/_Y/_RAISE env vars.
         COMPOSEIO_WINDOW_X also flags the child as a launched window so it does
@@ -374,7 +374,7 @@ def run(mqtt_url: str, *, bus=None, stop=None) -> int:
     # DECLARED even though this source only SUBSCRIBES. Scope is not just an
     # uplink control for publishers: a namespace left at AUTO with a LOCAL
     # subscriber resolves to LOCAL, which is precisely
-    # [DEC-COMPOSER-SEND-GLOBAL-SCOPE] — a self-subscribed namespace whose
+    # the composer-send scope defect — a self-subscribed namespace whose
     # messages died in-process LOOKING SENT. Once this launcher shares the
     # console's bus (Stage B), leaving `_app/*` undeclared would do exactly that
     # to every viewer intent.
@@ -470,7 +470,7 @@ def _selftest() -> int:
     lau.open("/etc/passwd")
     check(len(spawned) == 2, "(21) refused path never spawns")
 
-    # bbox parsing + launch origin ([DEC-LAUNCH-PLACEMENT])
+    # bbox parsing + launch origin
     check(parse_bbox({"val": {"x": 100, "y": 40, "w": 1280, "h": 800}}) ==
           {"x": 100, "y": 40, "w": 1280, "h": 800}, "(22) bbox from envelope")
     check(parse_bbox({"x": 5, "y": 6, "w": 7, "h": 8}) ==

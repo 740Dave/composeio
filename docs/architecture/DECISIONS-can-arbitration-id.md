@@ -2,7 +2,8 @@
 # Decision — the CAN arbitration-id layout
 
 > One decision, but a wire format with hardware consequences, so it gets the full treatment.
-> Raised by `[DEC-CAN-ARBITRATION-ID-LAYOUT-DIVERGENCE]`; discovered 2026-08-10 while de-forking the
+> Raised by the divergence of the CAN arbitration-id layouts; discovered 2026-08-10 while
+> de-forking the
 > message-type wire codes. David asked for pro/con on each option before choosing.
 >
 > **Authored 2026-08-10** by the ComposeUX Architect.

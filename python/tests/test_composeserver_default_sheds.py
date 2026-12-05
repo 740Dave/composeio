@@ -1,8 +1,7 @@
 """Phase 0b: the LIFECYCLE-HOOK seam + the three remaining DEFAULT SHEDS
 (`time`, `liveness`, `log`) out of the ComposeBus kernel.
 
-[SPEC:CXC-COMPOSESERVER] [CXC-CS-EXTRACTION-INVENTORY] [CXC-CS-DEFAULT-PLUGIN-HOOKS]
-/ [DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS].
+[SPEC:CXC-COMPOSESERVER] [CXC-CS-EXTRACTION-INVENTORY] [CXC-CS-DEFAULT-PLUGIN-HOOKS].
 
 BEHAVIOR-PRESERVATION IS THE HARD GATE, so every capability that moved is checked
 BOTH byte-identical on a bare bus AND with a NEGATIVE CONTROL that fails when it
@@ -192,8 +191,8 @@ def test_bare_bus_still_beats_and_the_oracle_still_resolves():
 
 
 # --------------------------------------------------------------------------- #
-# 3a. D2 — EXCLUDE SELF from the node's own heartbeat-derived liveness verdict
-#     ([DEC-PHASE1-DSD-CALLS-SETTLED]). A node's OWN id is answered by "am I
+# 3a. D2 — EXCLUDE SELF from the node's own heartbeat-derived liveness verdict.
+#     A node's OWN id is answered by "am I
 #     running"; a self-beat (or a same-`bus_id` peer's beat) must NEVER pollute
 #     the receiver, because a steady self-beat would MASK a dead same-id peer.
 # --------------------------------------------------------------------------- #
@@ -304,7 +303,7 @@ def test_D2_self_liveness_TRACKS_RUNNING_STATE_true_running_false_stopped_or_uni
 # --------------------------------------------------------------------------- #
 # 3b. D1 GUARD — the DEFAULT liveness plugin REMAINS THE FALLBACK: it must NOT
 #     claim the oracle seat. The seat stays empty; a bare bus's liveness comes
-#     from the fallback receiver ([DEC-PHASE1-DSD-CALLS-SETTLED]).
+#     from the fallback receiver.
 # --------------------------------------------------------------------------- #
 def test_D1_GUARD_default_liveness_plugin_leaves_the_oracle_seat_EMPTY():
     """The default plugin must NOT self-install as the oracle. TEETH: revert

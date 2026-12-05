@@ -4,8 +4,8 @@
 #
 #  WHEN TO RUN THIS
 #    The console is dead, wedged, or cannot host an Intelligence, and you need
-#    the Architect anyway.  This is the RECOVERY path ([DEC-ICL-UNHARNESSED-
-#    RECOVERY-INSTANCE]) — not normal operations.  Normal operations is a pane
+#    the Architect anyway.  This is the RECOVERY path
+#    — not normal operations.  Normal operations is a pane
 #    in the console.
 #
 #  WHY NOT transport.sh — AND WHY THIS IS A COLD START (David, 2026-08-12)
@@ -32,7 +32,6 @@
 #    launcher (a transparent PTY proxy — YOU answer the startup dialogs), with:
 #      * a DISTINCT id so it can never displace a running Architect
 #      * the instance-keyed home, so it gets the ROLE'S MEMORY
-#        ([DEC-INSTANCE-KEYED-HOMES])
 #      * the repo mounted as an additional directory, so it can edit everything
 #
 #  HOW TO RUN IT
@@ -59,8 +58,8 @@ PROJECTS="$REPO/compose_projects"
 ROLE="${ROLE:-composeux-architect}"
 ID="${INTELLIGENCE_ID:-recovery-architect-2}"
 # ⚠ MIGRATION PENDING. This defaults to the home that EXISTS TODAY —
-# `~/compose-instances/architect/`, created 2026-07-23 under [DEC-INSTANCE-KEYED-HOMES],
-# which is keyed by INSTANCE id. David ratified ROLE-keyed homes on 2026-08-12
+# `~/compose-instances/architect/`, created 2026-07-23 when homes became
+# one per instance, which is keyed by INSTANCE id. David ratified ROLE-keyed homes on 2026-08-12
 # ([DD-FC-PROJECT-DIR-LAYOUT], [SPEC:CXC-FLEET]), so the correct home becomes
 # `~/compose-instances/composeux-architect/`. Break-glass MUST keep pointing at what
 # actually exists — a recovery path that depends on an unperformed migration is not a

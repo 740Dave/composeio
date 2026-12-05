@@ -328,7 +328,8 @@ That sequencing is only cheap if the FIRST build keeps **style separable from st
 Get this right and the Colonial Fleet pass is a theme edit plus YAML. Get it wrong and it is a rewrite, and the
 "functional first, pretty later" plan silently becomes "build it twice".
 
-This is `[PRINCIPLE-PREVIS-IS-A-STYLE-GUIDE]` pointed FORWARD: there, a previs fixes the visual language and
+This is the principle that a previs is a style guide pointed FORWARD: there, a previs fixes
+the visual language and
 the implementer improves within it. Here the visual language does not exist yet, so the build must leave a
 seam where it will later be inserted.
 
@@ -723,8 +724,9 @@ build against the mock while bring-up proceeds independently. It is also the mak
 ### 14.2 ⛔ THE MOCK'S SPEC IS THE 21 BENCH QUESTIONS — not "behave like an R503"
 
 **A mock built from the same datasheet reading as the driver AGREES WITH THE DRIVER'S MISUNDERSTANDING.** That
-is a test inheriting its author's blind spot and then CERTIFYING it — `[PRINCIPLE-MACHINE-GREEN-IS-NOT-GLASS-
-GREEN]` one layer up, and the single most likely way this build produces a driver that works only on paper.
+is a test inheriting its author's blind spot and then CERTIFYING it — machine-green is not glass-
+green, one layer up, and the single most likely way this build produces a driver that works
+only on paper.
 
 **So the mock models the TRAPS, and is SWITCHABLE wherever the datasheet is ambiguous:**
 
@@ -1040,7 +1042,8 @@ push-back. It functions as a TAX on his ideas** — and it is paid silently, by 
 than defended. David said so explicitly: *"it was easier to drop the concept than to try to explain why my
 design was valid."*
 
-**This inverts `[PRINCIPLE-PUSH-BACK]`.** That principle exists because *"deference where a push-back was
+**This inverts the push-back principle.** That principle exists because *"deference where a
+push-back was
 warranted reads as a MISCALIBRATION"* — a disagreement backed by a concrete reason is signal David cannot get
 any other way. **The failure here is the mirror image: push-back where it was NOT warranted, which produces the
 same loss in the opposite direction and is HARDER TO SEE, because a dropped idea leaves no trace.** A
@@ -1088,7 +1091,7 @@ framing was too generous to the instrument.
 | Outcome | Reading |
 |---|---|
 | Finds the three known-and-corrected items | **WEAK confirmation.** It read the transcript. Expected floor, not evidence. |
-| Correctly reports resolved items as RESOLVED rather than re-raising them | **Real signal.** Re-asking a settled call is a named failure mode ([SBR-SELF-AUDIT], [STRATEGY-DONT-LEAP-BEFORE-LOOKING]); an auditor that does it generates noise. |
+| Correctly reports resolved items as RESOLVED rather than re-raising them | **Real signal.** Re-asking a settled call is a named failure mode ([SBR-SELF-AUDIT]); an auditor that does it generates noise. |
 | ⭐ Surfaces a LIVE ambiguity NEITHER party has named | **STRONG validation.** This is the only outcome that proves the mechanism adds something a careful human plus a careful architect did not already have. |
 | ⭐ Finds an INVENTED item the architect still does not know about | **STRONG validation.** Three surfaced today only because David caught them; the base rate suggests more exist. |
 | A DSD full of things David already said, presented as discoveries | **FALSIFICATION.** An instrument that restates its input is not measuring. |

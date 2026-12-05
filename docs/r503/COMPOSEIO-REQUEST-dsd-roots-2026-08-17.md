@@ -243,8 +243,8 @@ discovered they have not checked.
 ⚠ **Its honest cost, stated plainly:** a structural check on a third field is still only a
 presence check, and a wrong `Already settled` would pass exactly as D1's wrong `Why it matters` did. **It
 raises the floor; it does not close the hole.** A stronger form — the skill re-querying the decision log
-per candidate at authoring time, which the skill's own text already anticipates
-(`[FIX-DSD-IS-A-QUERY]`) — would actually close it, and costs more to build.
+per candidate at authoring time, which the skill's own text already anticipates — would
+actually close it, and costs more to build.
 
 ## Acceptance
 

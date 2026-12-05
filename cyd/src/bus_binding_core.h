@@ -1,7 +1,6 @@
 /*
  * bus_binding_core.h — the PURE logic of the ComposeBus repoint binding.
- * [SPEC:CXC-REPOINT] [DEC-BUS-BINDING-IS-STATE-NOT-A-COMMAND]
- *                    [DEC-REPOINT-ESCAPE-HATCH-IS-TWO-STAGE]
+ * [SPEC:CXC-REPOINT]
  *
  * A device's bus binding — MQTT broker + bus_storage URLs (plus a retired
  * document-store plane kept for compatibility), which move together as ONE fact — is retained config STATE the device
@@ -225,7 +224,7 @@ const char* binding_default_reason(bool store_required, bool store_ok,
                                    bool echo_ok);
 
 /* ------------------------------------------------------------------ */
-/* [DEC-REPOINT-ESCAPE-HATCH-IS-TWO-STAGE] the physical rescue          */
+/* the two-stage escape hatch: the physical rescue                    */
 /* ------------------------------------------------------------------ */
 enum class HatchAction : uint8_t {
     None,           /* a tap — retains its download-mode meaning       */

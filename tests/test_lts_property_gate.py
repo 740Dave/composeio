@@ -1,4 +1,4 @@
-"""Proof that LAYER 3 of [SPEC:AUTH-PATH] actually FIRES — and only where it should.
+"""Proof that LAYER 3 of the authoring path actually FIRES — and only where it should.
 
 BOTH LEGS, ALWAYS
 -----------------
@@ -208,7 +208,6 @@ def test_property_branch_roster_matches_the_engine():
 # for this same pre-commit gate wrote five throwaway commits onto the real worktree's HEAD
 # and is the probable cause of `core.bare = true` appearing in the real .git/config, which
 # silently broke every working-tree operation for an hour.
-# [INSIGHT-WORKTREE-IS-NOT-THE-ENVIRONMENT] instance 6.
 _GIT_AMBIENT = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                 "GIT_OBJECT_DIRECTORY", "GIT_PREFIX", "GIT_AUTHOR_DATE",
                 "GIT_COMMITTER_DATE")
@@ -331,7 +330,7 @@ def test_pre_existing_findings_do_not_block_an_unrelated_edit(tmp_path):
     p.write_text(dirty, encoding="utf-8")
     _git(repo, "add", "corpora/x.lts")
     # Land the debt with a deliberate, TRACEABLE bypass — exactly the affordance
-    # [AUTH-PATH-NOT-A-CAGE] insists must remain.
+    # that must remain.
     env = _env()
     env["SKIP_LTS_PROPERTY_GATE"] = "1"
     assert _git(repo, "commit", "-m", "legacy", env=env).returncode == 0
@@ -435,7 +434,7 @@ def test_empty_range_REFUSES(tmp_path):
 
 
 def test_bypass_remains_possible_and_is_deliberate(tmp_path):
-    """[AUTH-PATH-NOT-A-CAGE]. `--no-verify` and the named env var both still work. A
+    """`--no-verify` and the named env var both still work. A
     gate nobody can pass gets patched out under deadline, and the patch is permanent."""
     repo = _make_repo(tmp_path)
     body = _doc(["- kind: finding", "- what-DOES-transfer: lost"])

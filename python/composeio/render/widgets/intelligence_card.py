@@ -1,6 +1,6 @@
 """
 ComposeUX IntelligenceCardWidget — the consolidated "Intelligence" rail card
-([DEC-INTELLIGENCE-WIDGET-CONSOLIDATION], previs
+(previs
 ``docs/intelligence-console/previs/intelligence-consolidated.html`` rev 5).
 
 ONE card replaces five: it carries the context gauge (hero), a Model row with
@@ -25,8 +25,7 @@ Namespaces (all pre-declared, all already live):
     self/output_tokens  -> the Usage row
     self/subagents      -> one chip per subagent (running pulses; done dims)
     self/memory         -> the slim automemory-footprint bar seated ABOVE the
-                           context gauge + its % readout ([DEC-MEMORY-BLOAT-
-                           MONITOR]; payload {bytes, files, entries,
+                           context gauge + its % readout (payload {bytes, files, entries,
                            budget_bytes, pct, status∈ok/warn/bloated})
 
 The Change chip publishes to ``model_pick_namespace`` (opens the model/effort
@@ -55,8 +54,8 @@ DEFAULT_MODEL_PICK_NS = "_app/model_picker"
 PAD = 14.0
 HEAD_H = 34.0
 MEM_H = 26.0              # the slim automemory bar strip, seated between the
-# header and the context-gauge hero so the footprint reads ABOVE the % readout
-# ([DEC-MEMORY-BLOAT-MONITOR]).  One line: MEMORY label · track+fill · pct.
+# header and the context-gauge hero so the footprint reads ABOVE the % readout.
+# One line: MEMORY label · track+fill · pct.
 GAUGE_H = 200.0            # bare gauge block (arc + big %) from body top.
 # 172 -> 200: the shipping readout draws the big % BELOW the arc (the look
 # David asked to retain), and at 172 its baseline landed on the MODEL row —
@@ -166,8 +165,7 @@ class _Chip:
 
 
 class IntelligenceCardWidget(Widget):
-    """The consolidated Intelligence rail card ([DEC-INTELLIGENCE-WIDGET-
-    CONSOLIDATION])."""
+    """The consolidated Intelligence rail card."""
 
     def __init__(self, widget_id: str, *,
                  label: str = "ComposeIO-Architect",
@@ -195,7 +193,7 @@ class IntelligenceCardWidget(Widget):
 
         self._compactions = 0
         self._effort = ""
-        # [DEC-MEMORY-BLOAT-MONITOR] automemory footprint off self/memory.
+        # automemory footprint off self/memory.
         self._mem_pct: Optional[float] = None
         self._mem_status: str = ""
         self._items: List[Tuple[str, str, bool]] = []
@@ -318,8 +316,7 @@ class IntelligenceCardWidget(Widget):
     # -- derivation --------------------------------------------------------------
 
     def _mem_color(self, t) -> Tuple[int, int, int, int]:
-        """status -> hue: bloated=crit(red), warn=amber, ok/else=green
-        ([DEC-MEMORY-BLOAT-MONITOR])."""
+        """status -> hue: bloated=crit(red), warn=amber, ok/else=green."""
         if self._mem_status == "bloated":
             return t.crit
         if self._mem_status == "warn":
@@ -415,7 +412,7 @@ class IntelligenceCardWidget(Widget):
         canvas.restore()
 
     def _draw_memory(self, canvas, rect, y, t) -> None:
-        """The automemory-footprint bar ([DEC-MEMORY-BLOAT-MONITOR]): one slim
+        """The automemory-footprint bar: one slim
         horizontal line — MEMORY key (tracked faint, the card's key idiom) ·
         track+fill (status hue) · pct (status hue, bold), right-aligned.  Seated
         above the context gauge so the footprint is glanceable alongside the %

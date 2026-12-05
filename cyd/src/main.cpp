@@ -1092,7 +1092,7 @@ extern "C" void app_main(void) {
      * timer BEFORE the network comes up ([CXC-REPOINT-COMMIT-CONFIRMED]
      * ordering-is-load-bearing) and before the transport reads the active
      * broker URI.  Also reads the two-stage escape-hatch GPIO here.  120 s is
-     * [DEC-BUILDHOST-COMMIT-CONFIRM-WINDOW-120S]. */
+     * the commit-confirm window. */
     bus_binding_boot_init(device_id(), 120);
 
     BusTransport& bus = bus_transport();

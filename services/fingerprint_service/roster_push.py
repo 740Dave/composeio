@@ -25,7 +25,7 @@ guard are sized from the TARGET DEVICE'S announced capabilities
 ([CXC-FPBUS-MSG-DEVICE-ANNOUNCE]), never a hardcoded constant — see
 :meth:`RosterPublisher._target_capacity`.
 
-[DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18] — ``build_push`` still
+``build_push`` still
 computes entries carrying the RAW template bytes (that is what
 ``validate_publishable``'s template-size guard and the uuid-by-signature
 dedup both need — a `fingerprint://` ref's byte length is the length of a
@@ -104,8 +104,8 @@ class RosterPublisher:
     capabilities_lookup: Callable[[str], dict[str, Any] | None] = field(
         default=lambda device_id: None
     )
-    # The template-store PUT seam ([DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-
-    # RAISES-69DC18]): (uri, bytes) -> uri, matching ``composeio.resolve.
+    # The template-store PUT seam:
+    # (uri, bytes) -> uri, matching ``composeio.resolve.
     # put_bytes`` exactly. Defaults to the REAL dedicated store; a test injects
     # an in-memory fake so the reference/integration suites never need a live
     # HTTP server. Never bus_storage's put_bytes target — the uri this is
@@ -147,8 +147,7 @@ class RosterPublisher:
         ``validate_publishable`` checks (its size guard needs a real byte
         length) and the shape the uuid-by-signature cache keys on. It is NOT
         the wire shape: :meth:`push_to_devices` converts to `fingerprint://`
-        references AFTER validation passes, never before
-        ([DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18])."""
+        references AFTER validation passes, never before."""
         members = select_cast(self.store, module)
         entries = self._ordered_entries(members)
         signature = self._signature_of(entries)
@@ -212,8 +211,8 @@ class RosterPublisher:
     ) -> list[dict[str, Any]]:
         """The WIRE shape of ``entries``: each ``template`` replaced by a
         `fingerprint://<opaque-id>` reference uploaded to the dedicated
-        template store ([DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-69DC18]
-        — a JSON bus transport cannot carry raw bytes, DP-CIO-18). Called ONLY
+        template store
+        (a JSON bus transport cannot carry raw bytes, DP-CIO-18). Called ONLY
         after ``validate_publishable`` has passed on the RAW-bytes entries.
 
         The opaque id is a fresh uuid, minted here and NOWHERE else
@@ -326,8 +325,8 @@ class RosterPublisher:
         # Validation passed against the RAW-bytes push. NOW, and only now,
         # convert to the WIRE shape — every template a `fingerprint://` ref,
         # never bytes — so the published message is JSON-serialisable on
-        # ANY transport ([DEFECT-ROSTERPUBLISHER-PUSH-TO-DEVICES-RAISES-
-        # 69DC18]). Unconditional: no transport-specific carve-out (DP-CIO-6).
+        # ANY transport.
+        # Unconditional: no transport-specific carve-out (DP-CIO-6).
         signature = self._signature_of(push["entries"])
         wire_entries = self._wire_entries(module, push["entries"], signature)
         wire_push = {**push, "entries": wire_entries}

@@ -109,8 +109,8 @@
  * trusts the module's pull-up to raise the line.  On the common 4-digit
  * breakout at 3.3 V (weak/absent pull-up, marginal breadboard link) the line
  * never reaches a valid HIGH: no clean CLK edge, no START, nothing latches,
- * 0 ACK, dark.  This was the root cause of every dark tube
- * (DEFECT-TM1637-ALL-FOUR-7-SEGMENT-E11525): NOT the protocol — the protocol
+ * 0 ACK, dark.  This was the root cause of every dark tube:
+ * NOT the protocol — the protocol
  * here is byte-identical to two known-good libraries — but the SEAM.
  *
  * Both trusted references (RobTillaart/TM1637_RT and the classic SeeedStudio

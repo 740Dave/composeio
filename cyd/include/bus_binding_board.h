@@ -1,7 +1,6 @@
 /*
  * bus_binding_board.h — per-board constants for the repoint escape hatch and
  * the captive-portal rescue capability.  [SPEC:CXC-REPOINT]
- * [DEC-BUILDHOST-ESCAPE-HATCH-WHERE-GPIO-DECLARED] [DEC-REPOINT-ESCAPE-HATCH-IS-TWO-STAGE]
  *
  * These are COMPILE-TIME per-board facts, in the ESPHome mould: exactly one
  * board is linked into a firmware and it declares whether it has a reachable
@@ -42,7 +41,7 @@
 #endif
 
 /* Two-stage hold durations (ms).  Tunable board constants, NOT load-bearing to
- * the two-tier design ([DEC-REPOINT-ESCAPE-HATCH-IS-TWO-STAGE]).  A hold below
+ * the two-tier design.  A hold below
  * SHORT is a tap and retains its download-mode meaning. */
 #ifndef CXC_ESCAPE_HATCH_SHORT_MS
 #define CXC_ESCAPE_HATCH_SHORT_MS (3000)

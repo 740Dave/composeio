@@ -196,7 +196,7 @@ Highest-value first: load-bearing subsystems with no (or thin) spec.
    Referenced platform-wide; `document_store` has its own spec dir, bus_storage does **not**.
 6. **coordination_relay service.** `services/coordination_relay/server.py` — multi-console /
    multi-agent coordination. **No spec**; directly implicated in the open instance-lease /
-   `[INSIGHT-SELF-IS-NOT-YET-A-PEER]` wart.
+   wart that the self is not yet a peer.
 7. **Console sensors.** `python/composeio/self_sensor/sensor.py`,
    `python/composeio/session_sweep/sensor.py`, `python/composeio/git_sensor/sensor.py` — feed
    `self/*`, session state, and git state into the Console. **No specs**; `self_sensor` is the
