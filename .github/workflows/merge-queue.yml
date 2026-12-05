@@ -1,14 +1,19 @@
 # merge-queue: the checks behind GitHub's merge queue, the only route to main once the branch rules require `merge-gate`.
 #
 # WHAT RUNS WHEN. The branch rules require one check, the job `merge-gate`. It decides, and it names what it needs:
-#   pull_request   `suite`, `render`, `python` and `plugins` on the PR's head. All four must succeed before GitHub lets the PR
-#                  be queued. `leakcheck` is skipped by design. `render (x86_64, advisory)` runs here only, and gates nothing.
+#   pull_request   `suite`, `render`, `python`, `plugins` and `limits` on the PR's head. All five must succeed before GitHub lets
+#                  the PR be queued. `leakcheck` is skipped by design. `render (x86_64, advisory)` runs here only, and gates nothing.
 #   merge_group    GitHub has made the commit that would land (a merge of the PR onto main, on a gh-readonly-queue/ branch).
-#                  Those four and `leakcheck` run on that commit, all five must succeed, and the PR's title and body must still
+#                  Those five and `leakcheck` run on that commit, all six must succeed, and the PR's title and body must still
 #                  be the text the leak check scanned. GitHub then moves main to that same commit.
 #   anything else  red. A skipped, cancelled, failed or missing result is never a yes.
 # The test folders: `suite` runs python/composebus/tests, `render` python/tests/render, `python` the rest of python/tests, and
-# `plugins` python/compose_plugins/tests. The other suites (tests/, scripts/tests, services/, ...) run in the commit hook only.
+# `plugins` python/compose_plugins/tests. The other suites (tests/, scripts/tests, services/, ...) run in the commit hook only,
+# except three files of tests/: `suite` runs the one that proves this workflow, `limits` the two that prove its own check. Each
+# of these two jobs also proves that the other one runs its tests.
+#
+# THE LIMITS (docs/function-limits.md): `limits` holds every function that the change adds or touches to five limits. The rules
+# that judge, which are the files in its list, are those of the commit the change starts from, not the change's own.
 #
 # THE LEAK CHECK runs on the self-hosted runner that holds the private vocabulary, which never goes into a GitHub secret, a
 # hosted runner or a log. The job RUNS NO CODE OF THE CHANGE: it checks out the group's base, which must be main's tip (so every
@@ -61,6 +66,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet ./python/composebus pytest
           cd python/composebus && "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests
+      - name: the tests of this workflow
+        # The options are those of the tests in `limits`.
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -I -m pip install --quiet pyyaml
+          "$RUNNER_TEMP/venv/bin/python" -I -B -m pytest -q -rfEs -p no:cacheprovider -c /dev/null --rootdir=. --noconftest \
+            --import-mode=importlib tests/test_merge_queue_render_gating.py
 
   render:
     name: render
@@ -342,6 +353,101 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  limits:
+    # Every function that the change adds or touches meets five limits; the old ones stand in a baseline that can only go down
+    # (docs/function-limits.md). The Python is the image's 3.12, so a file with newer syntax is refused.
+    #
+    # NO FILE OF THE CHANGE STANDS IN FOR A COMMAND. The steps run in the change's checkout, and `python -m x` looks there first:
+    # a file venv.py, or logging.py, would run in place of Python's own and could put a false ruff into the environment. So each
+    # Python here starts with -I: no working folder, no PYTHONPATH, no user folder. The rules are the exception: they find each
+    # other by standing side by side, which -I forbids, so they start with -E (no PYTHONPATH) from a folder that holds only them.
+    # -B replaces PYTHONDONTWRITEBYTECODE, which -I and -E don't read.
+    name: limits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: install ruff (exactly this version, since another one can count differently) and the test tools
+        run: |
+          python3 -I -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -I -m pip install --quiet ruff==0.17.5 pytest pyyaml
+      - id: check
+        name: the functions that this change adds or touches meet the limits
+        # `from` is what the change is compared with: where the PR left main, or the group's own base. `main` is the history that
+        # says whether main ever had the rules. If it did, the change is judged twice: by the rules of `from`, which it can't
+        # loosen, and then by its own, so that no rules can land that don't work or that the change itself doesn't meet. Each set
+        # is read from git into a folder of its own that holds the rule files and nothing else, so that what stands beside them in
+        # the change can't help them here and be missing for the next change.
+        # THE FIRST LANDING is the one case without rules on main: no commit of main's history ever had one of the files. It is
+        # judged by its own rules, with no exception in them. Taking the files away later does not bring this case back.
+        env:
+          EVENT: ${{ github.event_name }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+        run: |
+          refuse() { echo "limits: REFUSED: $1"; exit 1; }
+          rules=(tools/complexity_ratchet.py tools/_ruff_support.py tools/function_limits_baseline.py
+            ci/function-limits.toml ci/function-limits-baseline.json ci/function-limits-exceptions.json)
+          take() {   # the rule files of the commit $2 into the new folder $1; ${1}_lacks refuses when one is missing or empty
+            mkdir "$RUNNER_TEMP/$1" "$RUNNER_TEMP/$1/tools" "$RUNNER_TEMP/$1/ci"
+            for f in "${rules[@]}"; do
+              if ! git cat-file blob "$2:$f" > "$RUNNER_TEMP/$1/$f" || ! [ -s "$RUNNER_TEMP/$1/$f" ]; then "${1}_lacks" "$f"; fi
+            done
+          }
+          change_lacks() { refuse "the change takes away or empties $1, which every later change is judged by"; }
+          main_lacks() {
+            if [ -n "$(git log --full-history -1 --format=%H "$from" -- "$1")" ]; then refuse "main had $1 and has lost it, and no change can put it back: an administrator does (docs/function-limits.md)"; fi
+            refuse "main has the limits, but the commit this change starts from does not: merge main into the branch"
+          }
+          passes() {   # $1 = the pattern of what it says when all is well, the rest = the command
+            said="$("${@:2}")" || refuse "see the lines above and docs/function-limits.md"
+            echo "$said"
+            [[ "$said" == $1 ]] || refuse "the check did not say that it passed"
+          }
+          if [ "$(git rev-parse --is-shallow-repository)" != false ]; then refuse "the checkout does not have the whole history"; fi
+          case "$EVENT" in
+            pull_request) main="refs/remotes/origin/$DEFAULT"
+              from="$(git merge-base "$main" "$HEAD_SHA")" || refuse "the change and $main have no common commit here" ;;
+            merge_group) main="$BASE_SHA"; from="$BASE_SHA" ;;
+            *) refuse "the event is neither pull_request nor merge_group" ;;
+          esac
+          git rev-parse --verify --quiet "$from^{commit}" > /dev/null || refuse "the base '$from' is not a commit of this repository"
+          past="$(git log --full-history --format=%H "$main" -- "${rules[@]}")" || refuse "main's history can't be read"
+          judges=(main change)
+          if [ -z "$past" ]; then judges=(change); else take main "$from"; fi
+          take change "$HEAD_SHA"
+          old="$RUNNER_TEMP/${judges[0]}/ci" new="$RUNNER_TEMP/change/ci"
+          if [ -z "$past" ]; then
+            echo "limits: THE FIRST LANDING: main never had these rules, so the change is judged by its own"
+            if [ "$(tr -d '[:space:]' < "$new/function-limits-exceptions.json")" != "[]" ]; then refuse "the first landing has an exception"; fi
+          fi
+          for judge in "${judges[@]}"; do
+            echo "limits: judged by the rules of: $judge"
+            rules_of="$RUNNER_TEMP/$judge"
+            passes "complexity_ratchet: OK (*functions changed since *" "$RUNNER_TEMP/venv/bin/python" -E -B "$rules_of/tools/complexity_ratchet.py" check \
+              --root . --base "$from" --head "$HEAD_SHA" --min-files 900 --ruff "$RUNNER_TEMP/venv/bin/ruff" --ruff-version 0.17.5 \
+              --limits "$rules_of/ci/function-limits.toml" \
+              --baseline "$rules_of/ci/function-limits-baseline.json" --tree-baseline "$new/function-limits-baseline.json" \
+              --exceptions "$rules_of/ci/function-limits-exceptions.json" --tree-exceptions "$new/function-limits-exceptions.json"
+            passes "function_limits_baseline: OK (*" "$RUNNER_TEMP/venv/bin/python" -E -B "$rules_of/tools/function_limits_baseline.py" \
+              --root . --base "$from" --head "$HEAD_SHA" --baseline "$old/function-limits-baseline.json" --tree-baseline "$new/function-limits-baseline.json"
+          done
+      - name: the tests of the check itself
+        # -c, --noconftest and the import mode: no setting, conftest.py or module beside the tests changes what runs. The tests are
+        # the change's own code, so this step judges nothing: the one above has.
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -I -B -m pytest -q -rfEs -p no:cacheprovider -c /dev/null --rootdir=. --noconftest \
+            --import-mode=importlib tests/test_function_limits.py tests/test_function_limits_gate.py
+
   leakcheck:
     name: leakcheck
     if: github.event_name == 'merge_group'
@@ -414,7 +520,7 @@ jobs:
   merge-gate:
     # The one required check. GitHub counts a SKIPPED required job as passed, so this job always runs and answers itself.
     name: merge-gate
-    needs: [suite, render, python, plugins, leakcheck]
+    needs: [suite, render, python, plugins, limits, leakcheck]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -462,6 +568,7 @@ jobs:
           RENDER: ${{ needs.render.result }}
           PYTHON: ${{ needs.python.result }}
           PLUGINS: ${{ needs.plugins.result }}
+          LIMITS: ${{ needs.limits.result }}
           LEAK: ${{ needs.leakcheck.result }}
           TEXT_SAME: ${{ steps.text.outputs.same }}
         run: |
@@ -473,7 +580,7 @@ jobs:
             *) text="no answer" ;;
           esac
           tests=RED
-          if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$PYTHON" = success ] && [ "$PLUGINS" = success ]; then tests=GREEN; fi
+          if [ "$SUITE" = success ] && [ "$RENDER" = success ] && [ "$PYTHON" = success ] && [ "$PLUGINS" = success ] && [ "$LIMITS" = success ]; then tests=GREEN; fi
           verdict=RED
           case "$EVENT" in
             pull_request)
@@ -482,5 +589,5 @@ jobs:
             merge_group)
               if [ "$tests" = GREEN ] && [ "$LEAK" = success ] && [ "$TEXT_SAME" = true ]; then verdict=GREEN; fi ;;
           esac
-          echo "merge-gate: $verdict on ${EVENT:-no event}: suite: $SUITE; render: $RENDER; python: $PYTHON; plugins: $PLUGINS; leakcheck (main's checks): $LEAK; PR text: $text"
+          echo "merge-gate: $verdict on ${EVENT:-no event}: suite: $SUITE; render: $RENDER; python: $PYTHON; plugins: $PLUGINS; limits: $LIMITS; leakcheck (main's checks): $LEAK; PR text: $text"
           test "$verdict" = GREEN
