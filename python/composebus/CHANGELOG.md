@@ -1,8 +1,8 @@
 # composebus changelog
 
-## Unreleased
+## 0.1.4 (2026-12-05)
 
-For 0.1.4. One fix, in the process clock (`composebus.bus_clock`). No existing name, argument or message changes.
+One fix, in the process clock (`composebus.bus_clock`). No existing name, argument or message changes.
 
 **The clock no longer stops when the computer's time is set.** The clock decided on the wall time which subscriber was
 due. When the wall time was set back (by a time server, by hand), nothing was called for as long as it had been set
