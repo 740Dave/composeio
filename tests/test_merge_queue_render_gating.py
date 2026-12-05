@@ -9,9 +9,11 @@ it RUNS the shell steps that decide, taken from the YAML, under `bash -e` (what 
   - its `base` step (the base must be the default branch's tip) and its `fetch` step (the group is exactly one merge of that
     PR), against real git repositories in the test's own folder that stand in for github.com.
 Nothing else may change what a step does: jobs and steps may use only the keys, runners, permissions, shells, environments,
-action versions and checkout settings listed here. ONE MORE TEST JOB needs one entry in HOSTED. The other workflow files may
-not answer for the gate or reach the self-hosted runner (`other_file_violations`). The real file must have no violation, and every planted fault must be caught by the rule it
-breaks. What GitHub itself does (event payloads, the queue's refs and merge commits, branch rules) is not proven here.
+action versions and checkout settings listed here. ONE MORE TEST JOB needs one entry in HOSTED. A hosted step with an `id`
+that stands in STEP_ENV has its own tests: `limits`/`check` in test_function_limits_gate.py. The other workflow files may
+not answer for the gate or reach the self-hosted runner (`other_file_violations`). The real file must have no violation, and
+every planted fault must be caught by the rule it breaks. What GitHub itself does (event payloads, the queue's refs and merge
+commits, branch rules) is not proven here. GitHub runs this file in the job `suite`.
 """
 import functools
 import importlib.util
@@ -48,6 +50,7 @@ STEP_ENV = {
     ("leakcheck", "fetch"): {"NUMBER": NUMBER, "REF": "${{ github.ref }}", "BASE_SHA": BASE, "HEAD_SHA": HEAD, "REPO": REPOSITORY},
     ("leakcheck", "scan"): {"NUMBER": NUMBER, "HEAD_SHA": HEAD, "REPO": REPOSITORY,
                             "RUNNER_PRECONDITIONS": "${{ vars.RUNNER_PRECONDITIONS }}"},
+    ("limits", "check"): {"EVENT": "${{ github.event_name }}", "DEFAULT": DEFAULT, "BASE_SHA": BASE, "HEAD_SHA": EVENT_HEAD},
     ("merge-gate", "text"): {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "NUMBER": "${{ needs.leakcheck.outputs.number }}",
                              "REPO": REPOSITORY, "SCANNED": "${{ needs.leakcheck.outputs.pr_text_sha256 }}"},
 }
@@ -91,13 +94,17 @@ def some_passed(job):
                                            ["15 skipped in 3.00s", "3 xfailed in 1.00s", "SKIPPED [1] t.py:1: 5 passed in 1.00s\n15 skipped in 3.00s", ""])}
 
 
+# How `suite` and `limits` run tests of the checkout's own tests/ folder: no setting or module of the checkout changes what runs.
+ALONE = "python -I -B -m pytest -q -rfEs -p no:cacheprovider -c /dev/null --rootdir=. --noconftest --import-mode=importlib"
+
 # "commands": every command the job gives to a stand-in, in order ("folder: command" when the folder is not the checkout's).
 # "logs": a file that a step reads -> (a good text, the texts that must turn the job red).
 HOSTED = {
     "suite": {"runs-on": "ubuntu-latest", "env": None, "logs": {}, "commands": [
         "python3 -I tests/leakcheck/negative_control.py --synthetic",
         "python3 -m venv RT/venv", "pip install --quiet ./python/composebus pytest",
-        "python/composebus: python -m pytest -q -p no:cacheprovider tests"]},
+        "python/composebus: python -m pytest -q -p no:cacheprovider tests",
+        "python -I -m pip install --quiet pyyaml", f"{ALONE} tests/test_merge_queue_render_gating.py"]},
     "render": {"runs-on": "ubuntu-24.04-arm", "env": HEADLESS,
                "logs": {"render-out/conformance-verify.txt": ("\n".join(GOLDEN), GOLDEN)},  # each line without the other is red
                "commands": [
@@ -111,6 +118,9 @@ HOSTED = {
         "sudo apt-get update", f"{APT} lsof", "node --version", "python3 -m venv RT/venv", "pip install --quiet ./python/composebus",
         "pip install --quiet -e ./python[dev] -r python/compose_plugins/tests/requirements.txt psutil",
         suite("plugins", "compose_plugins/tests")]},
+    "limits": {"runs-on": "ubuntu-24.04", "env": {"PIP_DISABLE_PIP_VERSION_CHECK": "1"}, "logs": {}, "commands": [
+        "python3 -I -m venv RT/venv", "python -I -m pip install --quiet ruff==0.17.5 pytest pyyaml",
+        f"{ALONE} tests/test_function_limits.py tests/test_function_limits_gate.py"]},
 }
 RUNS_ON = {**{k: j["runs-on"] for k, j in HOSTED.items()}, ADVISORY: "ubuntu-latest", "leakcheck": RUNNER, "merge-gate": "ubuntu-latest"}
 JOB_ENV = {**{k: j["env"] for k, j in HOSTED.items()}, ADVISORY: HEADLESS}
@@ -216,12 +226,22 @@ def run_hosted(script, shell, folder, logs, fail=0, code=0):
         return r.returncode, tuple(calls), (root / "later").read_text()
 
 
+def own_step_faults(jobs):
+    """The hosted steps that another test file runs: nothing may skip one, or run it in another shell or folder."""
+    out = []
+    for name, sid in STEP_ENV:
+        changed = {"if", "shell", "working-directory"} & set(step(jobs[name], sid))
+        if name in HOSTED and changed:
+            out.append(f"job {name}, step {sid} sets {sorted(changed)}")
+    return out
+
+
 def hosted_job_faults(name, job):
     out, ran, logs, red = [], [], HOSTED[name]["logs"], set()
     good = {f: text for f, (text, _) in logs.items()}
     for s in job["steps"]:
         what = f"job {name}, step {s.get('name')!r}"
-        if "run" not in s:
+        if "run" not in s or (name, s.get("id")) in STEP_ENV:
             continue
         if s.get("if") not in (None, "${{ !cancelled() }}"):
             out.append(f"{what}: it runs only if {s['if']!r}")
@@ -461,6 +481,7 @@ def violations(text, origin):
     for k in HOSTED:
         rule("if" not in jobs[k] and not needs(jobs[k]), f"job {k} does not run on both events")
         out += hosted_job_faults(k, jobs[k])
+    out += own_step_faults(jobs)
     out += advisory_violations(wf)
 
     leak, gate = jobs["leakcheck"], jobs["merge-gate"]
@@ -532,6 +553,10 @@ FAULTS = [
     ("render not read", '[ "$RENDER" = success ] && ', "", "wrongly green"),
     ("python not read", '[ "$PYTHON" = success ] && ', "", "wrongly green"),
     ("plugins not read", ' && [ "$PLUGINS" = success ]', "", "wrongly green"),
+    ("limits not read", ' && [ "$LIMITS" = success ]', "", "wrongly green"),
+    ("a skipped limits accepted", '[ "$LIMITS" = success ]', '[ "$LIMITS" != failure ]', "wrongly green"),
+    ("a cancelled limits accepted", '[ "$LIMITS" = success ]', '[[ "$LIMITS" = success || "$LIMITS" = cancelled ]]', "wrongly green"),
+    ("a failed limits accepted", '[ "$LIMITS" = success ]', '[ "$LIMITS" != skipped ]', "wrongly green"),
     ("a skipped plugins accepted", '[ "$PLUGINS" = success ]', '[ "$PLUGINS" != failure ]', "wrongly green"),
     ("the test jobs not read on merge_group", '[ "$tests" = GREEN ] && [ "$LEAK" = success ]', '[ "$LEAK" = success ]', "wrongly green"),
     ("any event judged as pull_request", "            pull_request)\n", "            *)\n", "wrongly green"),
@@ -540,9 +565,11 @@ FAULTS = [
     ("the advisory job in needs", ", leakcheck]", ", leakcheck, render-x86-advisory]", "needs the advisory job"),
     ("python dropped from needs", "needs: [suite, render, python", "needs: [suite, render", "merge-gate needs"),
     ("plugins dropped from needs", "needs: [suite, render, python, plugins", "needs: [suite, render, python", "merge-gate needs"),
+    ("limits dropped from needs", "plugins, limits, leakcheck]", "plugins, leakcheck]", "merge-gate needs"),
     ("the gate can be skipped (GitHub reads that as passed)", "if: always()", "if: success()", "merge-gate: name"),
     ("the gate reads the wrong job", "LEAK: ${{ needs.leakcheck.result }}", "LEAK: ${{ needs.suite.result }}", "merge-gate/decide env"),
     ("the gate reads suite for plugins", "PLUGINS: ${{ needs.plugins.result }}", "PLUGINS: ${{ needs.suite.result }}", "merge-gate/decide env"),
+    ("the gate reads suite for limits", "LIMITS: ${{ needs.limits.result }}", "LIMITS: ${{ needs.suite.result }}", "merge-gate/decide env"),
     ("leakcheck's failure reads as success", "    name: leakcheck\n", "    name: leakcheck\n    continue-on-error: true\n", "continue-on-error"),
     ("leakcheck runs on pull_request too", f"    name: leakcheck\n    if: {ON_GROUP}\n", "    name: leakcheck\n", "not on merge_group only"),
     ("the event check removed", '          if [ "$EVENT" != merge_group ]; then refuse "the event is not merge_group"; fi\n', "", "accepted event 'push'"),
@@ -584,6 +611,7 @@ JOB_FAULTS = [
     ("suite", "it tests another commit than the event's", f"          ref: {EVENT_HEAD}\n", f"          ref: {BASE}\n", "job suite checks out"),
     ("suite", "a failing pytest is swallowed", "-p no:cacheprovider tests\n", "-p no:cacheprovider tests || true\n", "green although this failed"),
     ("suite", "the composebus tests are not run", ' && "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests\n', "\n", "job suite runs"),
+    ("suite", "the tests of this workflow are not run", " \\\n            --import-mode=importlib tests/test_merge_queue_render_gating.py\n", " --version\n", "job suite runs"),
     ("suite", "the negative control is not run", "python3 -I tests/leakcheck/negative_control.py --synthetic", "echo skipped", "job suite runs"),
     ("suite", "a container runs the steps", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    container: someone/image\n", "job suite sets ['container']"),
     ("render", "the suite's exit code is dropped", 'render-suite.txt"' + PIPE_EXIT, 'render-suite.txt"\n', "own exit code is not the step's"),
@@ -611,6 +639,23 @@ JOB_FAULTS = [
     ("plugins", "it runs one file", "compose_plugins/tests \\\n", "compose_plugins/tests/test_version.py \\\n", "job plugins runs"),
     ("plugins", "its failure reads as success", "    name: plugins\n", "    name: plugins\n    continue-on-error: true\n", "continue-on-error"),
     ("plugins", "no limit for the job", "    timeout-minutes: 30\n", "", "job plugins has no timeout-minutes"),
+    ("limits", "it can be skipped", "    name: limits\n", f"    name: limits\n    if: {ON_PR}\n", "job limits does not run on both events"),
+    ("limits", "its failure reads as success", "    name: limits\n", "    name: limits\n    continue-on-error: true\n", "continue-on-error"),
+    ("limits", "its checking step can be skipped", "      - id: check\n", f"      - id: check\n        if: {ON_PR}\n", "job limits, step check sets ['if']"),
+    ("limits", "its checking step runs in another shell", "      - id: check\n", "      - id: check\n        shell: bash\n", "job limits, step check sets ['shell']"),
+    ("limits", "the checking step is another one", "      - id: check\n", "      - id: other\n", "limits/check env is None"),
+    ("limits", "it compares with another base", f"BASE_SHA: {BASE}", f"BASE_SHA: {HEAD}", "limits/check env is"),
+    ("limits", "it checks another commit than the event's", f"          ref: {EVENT_HEAD}\n", f"          ref: {BASE}\n", "job limits checks out"),
+    ("limits", "a short history", "          fetch-depth: 0\n", "", "checks out with"),
+    ("limits", "any ruff", "ruff==0.17.5 pytest", "ruff pytest", "job limits runs"),
+    ("limits", "a module of the change can run as venv", "python3 -I -m venv", "python3 -m venv", "job limits runs"),
+    ("limits", "a module of the change can run as pip", "-I -m pip", "-m pip", "job limits runs"),
+    ("limits", "a module of the change can run as pytest", "-I -B -m pytest", "-B -m pytest", "job limits runs"),
+    ("limits", "the tests of the job are not run", " tests/test_function_limits_gate.py\n", "\n", "job limits runs"),
+    ("limits", "a failing test is swallowed", " tests/test_function_limits_gate.py\n", " tests/test_function_limits_gate.py || true\n", "green although this failed"),
+    ("limits", "its checking step's failure reads as success", "      - id: check\n", "      - id: check\n        continue-on-error: true\n", "sets ['continue-on-error']"),
+    ("limits", "another runner", "runs-on: ubuntu-24.04", "runs-on: ubuntu-latest", "job limits runs on ubuntu-latest"),
+    ("limits", "a token", "      contents: read\n", "      contents: read\n      pull-requests: write\n", "job limits permissions are"),
 ]
 
 

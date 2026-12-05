@@ -278,6 +278,16 @@ case "$MODE" in
     ;;
 esac
 
+# THE FIVE LIMITS FOR FUNCTIONS (docs/function-limits.md), over the staged change: about 3 seconds.
+if [ "$MODE" = cached ] && [ "$DRY_RUN" -eq 0 ] && grep -qE '\.pyi?$' <<<"$changed"; then
+  if [ ! -x "$REPO_ROOT/scripts/function-limits.sh" ]; then
+    echo "pre-commit-tests: scripts/function-limits.sh is not here: the limits for functions were NOT checked. GitHub checks them."
+  elif ! "$REPO_ROOT/scripts/function-limits.sh" staged; then
+    echo "pre-commit-tests: BLOCKED by the limits for functions (docs/function-limits.md)" >&2
+    exit 1
+  fi
+fi
+
 # ---------------------------------------------------------------------------------------------
 # CLASSIFIER — ONE routing table, fed by EITHER input mode. Route each changed *.py to the suite
 # that covers its TREE.
