@@ -31,7 +31,7 @@ class Authority(Enum):
 class Cadence(Enum):
     """How OFTEN a namespace speaks — the shape of its freshness contract.
 
-    [DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML] ratified a declared
+    The design is a declared
     refresh interval plus a receiver-side age counter.  Its 2026-08-14 amendment
     then found, BY MEASUREMENT, that the ratified mechanism has a third case it
     does not cover, so all three are named here rather than one being the

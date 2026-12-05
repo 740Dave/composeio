@@ -23,7 +23,7 @@ THE TWO FLOORS.
 
 The contract is BUS-AGNOSTIC. A plugin holds no transport, imports no paho,
 and never learns whether it is one of N per-tenant instances — that is pure
-kernel orchestration ([DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23] multi-tenancy).
+kernel orchestration (multi-tenancy).
 """
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ class ToolDirection(str, enum.Enum):
     * ``COMMAND`` — a MUTATING QUERY ROUND-TRIP: is_write AND is_read, realized
       over the [SPEC:CXC-BUS-QUERY] idiom (subscribe-before-publish, correlate by
       ``request_id``) whose SINGLE correlated reply carries the authoritative
-      outcome ([DEC-MCP-COMMAND-DIRECTION-2026-08-25]). DISTINCT from
+      outcome. DISTINCT from
       ``READ_WRITE``: a mutation whose result is the responder's correlated
       answer, never an uncorrelated re-read of some namespace. It therefore
       REQUIRES ``read_mode=QUERY`` (enforced at declaration). A direction-keyed
@@ -179,13 +179,11 @@ class McpToolDecl(BaseModel):
             # A `command` is a MUTATING QUERY ROUND-TRIP — its authoritative
             # outcome is the responder's correlated reply, so it can ONLY be
             # realized over [SPEC:CXC-BUS-QUERY]. A `command` declared with any
-            # other read_mode (including RETAINED) is a declaration error
-            # ([DEC-MCP-COMMAND-DIRECTION-2026-08-25]).
+            # other read_mode (including RETAINED) is a declaration error.
             raise ValueError(
                 f"tool {self.name!r}: a 'command' tool REQUIRES read_mode=query "
                 f"(got {self.read_mode!r}) — its authoritative outcome is the "
-                f"correlated reply of a [SPEC:CXC-BUS-QUERY] round-trip "
-                f"([DEC-MCP-COMMAND-DIRECTION-2026-08-25])")
+                f"correlated reply of a [SPEC:CXC-BUS-QUERY] round-trip")
         if self.direction is ToolDirection.WRITE and self.read_mode is not None:
             raise ValueError(
                 f"tool {self.name!r}: read_mode is meaningless for a pure "

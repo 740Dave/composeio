@@ -1,7 +1,7 @@
 """discovery — module discovery announce (`_bus/discovery`), SHED from the kernel.
 
 The kernel used to send the `_bus/discovery` DISCOVERY message itself inside
-``register_module`` ([DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23] extraction 4).
+``register_module``.
 Module registration is legitimately kernel (module lifecycle); ANNOUNCING the
 registration on the bus is a plugin concern. This engine observes registrations
 through the sanctioned module-registration hook and emits the identical envelope,

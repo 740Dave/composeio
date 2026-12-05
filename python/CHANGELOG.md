@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- composeio now requires `composebus==0.1.4` (was 0.1.3), and the `plugins` extra `compose-plugins==0.5.4` (was 0.5.2),
+  which requires the same composebus.
+
 ### Fixed
 
 - A fresh `pip install "composeio[mcp]"` (or `[all]`) got version 2 of the `mcp` SDK, and the MCP connector could not

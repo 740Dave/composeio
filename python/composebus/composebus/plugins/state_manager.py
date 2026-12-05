@@ -2,7 +2,7 @@
 
 This is the code that used to live in ``bus.py:1016-1222`` (``add_binding`` /
 ``add_compound_binding`` / ``add_event_binding`` and their evaluators). It moved
-here VERBATIM ([DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23]): the kernel was DOING
+here VERBATIM: the kernel was DOING
 TRANSFORMS — deriving a NEW fact (the target value) from a source change —
 which violates [DX-CONNECTOR-FORWARDS-NEVER-TRANSFORMS] / [CXC-CBK-CONNECTOR-
 NEVER-TRANSFORMS]. A connector forwards by scope and encodes; deriving a new

@@ -1,14 +1,14 @@
 """The freshness RECEIVER — `unknown`, verdicts, and freshness classes.
 
-[SPEC:CXC-FRESHNESS].  Realizes two ratified decisions:
+[SPEC:CXC-FRESHNESS].  Realizes two decisions:
 
-  [DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML]
+  Freshness is receiver-side, and declared in YAML:
       age is counted BY THE RECEIVER on a MONOTONIC clock against an interval
       the namespace DECLARED in YAML; timeout is 3x that interval floored at
       interval + 100 ms; a per-node heartbeat covers the class a per-namespace
       timeout cannot judge; expiry happens LAZILY ON READ.
 
-  [DEC-UNKNOWN-IS-A-TYPE-TAG-NOT-A-RESERVED-VALUE]
+  Unknown is a type tag, not a reserved value:
       the state it expires INTO is `unknown` — wire tag 0xFD, zero-length
       payload — never a reserved value like -1 or 255.  Wire-unknown (an
       explicit 0xFD: "I am alive and I know that I do not know") and

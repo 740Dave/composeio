@@ -100,7 +100,7 @@ def fanned_out():
     # This used to be `baseline = len(sink.messages)` plus a tail slice, which
     # worked only while the bus's infrastructure traffic was a ONE-SHOT burst at
     # start(). `_bus/time` is now a real 1 Hz signal and `_bus/heartbeat` really
-    # beats ([DEC-BUS-TIME-IS-A-REAL-1HZ-SIGNAL]), so infrastructure messages now
+    # beats, so infrastructure messages now
     # INTERLEAVE with the fan-out for the whole ~10 s of this run and a positional
     # slice silently counts them as thread output.
     #

@@ -445,8 +445,7 @@ class BusMessage:
     # --- RECEIVE-SIDE ANNOTATIONS. Not serialised; see `to_json`. -----------
     # These describe how a message ARRIVED, not what a publisher said, so they
     # are set by the receiving transport and never travel outward. That split
-    # is deliberate: [DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML]
-    # ratified freshness as a RECEIVER-side property precisely because the
+    # is deliberate: freshness is a RECEIVER-side property precisely because the
     # fleet has no shared time base.
     #
     #: True when the broker delivered this as a RETAINED message — i.e. it was
@@ -591,7 +590,7 @@ class Transport(ABC):
     def declare_refresh_intervals(self, intervals: dict[str, float]) -> None:
         """Tell the transport which namespaces DECLARED a periodic cadence.
 
-        [DEC-FRESHNESS-IS-RECEIVER-SIDE-AND-DECLARED-IN-YAML] ratified a declared
+        The design is a declared
         refresh interval per namespace, and MQTT's retain path was built to
         consume one — `MQTTTransport(refresh_intervals=...)` existed from the
         day retain landed and was PERMANENTLY EMPTY, because nothing in the stack

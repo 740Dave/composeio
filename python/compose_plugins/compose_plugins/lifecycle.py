@@ -1124,8 +1124,7 @@ class PluginManager:
             if needs_gate:
                 record = self._gate(prompt, operator, accepted, acks)  # refused: no change
             elif not accepted:
-                # [CXC-PC-V03-REFUSE-ALWAYS-STOPS] (DEFECT-COMPOSE-PLUGINS-UPGRADE-THAT-
-                # WIDENS-3E963B): no gate ran, so the operator's own refusal governs; it
+                # [CXC-PC-V03-REFUSE-ALWAYS-STOPS]: no gate ran, so the operator's own refusal governs; it
                 # precedes the write-ahead append and the stop of the running plug-in
                 self._decline(prompt, operator, None)
                 raise OperatorDeclined(f"upgrade of '{m.domain}' {m.version} DECLINED by "

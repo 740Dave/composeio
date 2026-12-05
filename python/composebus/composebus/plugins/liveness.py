@@ -1,8 +1,7 @@
 """liveness — the `_bus/heartbeat` publisher + receiver, SHED from the kernel.
 
 Node-liveness is a PLUGIN (publisher + receiver), the kernel consulting it via a
-sanctioned oracle hook ([CXC-CS-LIVENESS-FRESHNESS-SPLIT];
-[DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS] extraction 3). This engine
+sanctioned oracle hook ([CXC-CS-LIVENESS-FRESHNESS-SPLIT]). This engine
 owns both halves:
 
   * THE PUBLISHER — `publish_heartbeat`, formerly `bus.py`'s, driven by the
@@ -63,7 +62,7 @@ class LivenessEngine:
         # D2 running-state: the kernel's `_self_is_alive` reads this to answer
         # `node_is_alive(self.bus_id)`. Flipped True by `install`, False by
         # `uninstall`, so a node whose liveness plugin was torn down stops
-        # reporting ITSELF alive ([DEC-PHASE1-DSD-CALLS-SETTLED]).
+        # reporting ITSELF alive.
         self._installed = False
         # PROXY BEATS: node id -> wall-clock start (for val.uptime_s). Written
         # from any thread, read on the clock thread, so it is locked and the
@@ -198,8 +197,7 @@ class LivenessPlugin(ComposePlugin):
     """Node-liveness wearing the plugin contract ([CXC-CS-PLUGIN-CONTRACT]).
     A default-loaded plugin ([CXC-CS-DEFAULT-PLUGINS]).
 
-    ⛔ THE DEFAULT REMAINS THE FALLBACK, NOT THE ORACLE (D1 /
-    [DEC-PHASE1-DSD-CALLS-SETTLED]). `start` DELIBERATELY does NOT call
+    ⛔ THE DEFAULT REMAINS THE FALLBACK, NOT THE ORACLE. `start` DELIBERATELY does NOT call
     `bus.set_liveness_oracle`: the oracle seat stays EMPTY so the kernel falls
     back to this plugin's own heartbeat receiver, and a RICHER liveness plugin
     can cleanly claim the single seat later to supersede this one. Occupying the

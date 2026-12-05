@@ -35,7 +35,7 @@ _MISSING = object()
 
 
 # --------------------------------------------------------------------------- #
-# THE PERIODIC INFRASTRUCTURE CADENCES — [DEC-BUS-TIME-IS-A-REAL-1HZ-SIGNAL]
+# THE PERIODIC INFRASTRUCTURE CADENCES
 # --------------------------------------------------------------------------- #
 # These are DEFAULTS FOR A DECLARATION, not constants the publisher reads. The
 # clock reads the interval off the NAMESPACE; changing it in YAML or by
@@ -172,8 +172,8 @@ class ComposeIOBus:
         self._bus_time: float = time.time()
 
         # Transport CONNECTORS, MULTI-ATTACH per scope-class ([CXC-CBK-STANDUP]
-        # multi-attach; [DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23] "the bus root
-        # holds a LIST of connectors per scope-class, single -> list"). A kernel
+        # multi-attach: the bus root holds a LIST of connectors per scope-class,
+        # where it once held a single one). A kernel
         # is not limited to one connector per scope: a same-node MQTT<->CAN
         # bridge COLLAPSES into two connectors attached to one kernel. The
         # single-valued `_local`/`_global`/`_remote` names survive as PROPERTIES
@@ -188,9 +188,8 @@ class ComposeIOBus:
         self._remote_connectors: list = (
             [] if remote_transport is None else [remote_transport])
 
-        # THE LIVENESS-ORACLE HOOK ([DEC-COMPOSESERVER-BUS-STANDUP-2026-08-23]
-        # ambiguous-ruling: node-liveness is a PLUGIN; the kernel consults it via
-        # a sanctioned oracle hook). When a liveness plugin sets this, the read-
+        # THE LIVENESS-ORACLE HOOK (node-liveness is a PLUGIN; the kernel consults
+        # it via a sanctioned oracle hook). When a liveness plugin sets this, the read-
         # path node-alive verdict defers to it; unset, the kernel falls back to
         # its own built-in heartbeat receiver, so behavior is unchanged until a
         # plugin claims the seam.
@@ -281,8 +280,7 @@ class ComposeIOBus:
         # NOTE: `_countdown_claims` used to be initialized HERE — a countdown
         # concern leaked into the kernel constructor. It now lives with
         # countdown (`CountdownService._claims_for`), created lazily on the bus
-        # object, so the kernel no longer carries a subsystem's private table
-        # ([DEC-...-BUS-STANDUP-2026-08-23] surprises-resolved).
+        # object, so the kernel no longer carries a subsystem's private table.
 
         # DEFAULT PLUGIN: the reactive BINDINGS ENGINE (state_manager) is
         # installed by default so a bare `ComposeIOBus()` keeps `add_binding`
@@ -445,7 +443,7 @@ class ComposeIOBus:
         """Every external (non-local) connector — global then remote."""
         return [*self._global_connectors, *self._remote_connectors]
 
-    # --- The liveness-oracle hook ([DEC-...-BUS-STANDUP-2026-08-23]) ------- #
+    # --- The liveness-oracle hook ------------------------------------------- #
 
     def set_liveness_oracle(self, oracle: Callable[[str], bool] | None) -> None:
         """Install (or clear) the sanctioned node-liveness oracle.
@@ -619,7 +617,7 @@ class ComposeIOBus:
             self._start_clock()
         logger.info(f"Bus '{self.bus_id}' started")
 
-    # --- THE 1 Hz SIGNAL  [DEC-BUS-TIME-IS-A-REAL-1HZ-SIGNAL] -------------- #
+    # --- THE 1 Hz SIGNAL ---------------------------------------------------- #
 
     def _publish_refresh_intervals(self) -> None:
         intervals = self.declared_refresh_intervals()
@@ -770,7 +768,7 @@ class ComposeIOBus:
             # THE BUS'S monotonic clock, not the namespace's own default: every
             # age on this bus must be measured against ONE clock, or two
             # namespaces in the same freshness class could disagree about how
-            # much time passed between them ([PRINCIPLE-ONE-MEASUREMENT-PATH]).
+            # much time passed between them.
             clock=self._mono,
         )
         # A quiet-by-construction namespace is judged by its NODE, so wire it to
@@ -824,10 +822,9 @@ class ComposeIOBus:
 
         THE ORACLE HOOK: when a liveness plugin has claimed the seam, the verdict
         defers to it; unset, the kernel's built-in receiver answers, so behavior
-        is unchanged until the plugin loads ([DEC-...-BUS-STANDUP-2026-08-23]).
+        is unchanged until the plugin loads.
 
-        ⛔ SELF IS EXCLUDED FROM THE HEARTBEAT-DERIVED VERDICT (D2 /
-        [DEC-PHASE1-DSD-CALLS-SETTLED]). My OWN node's liveness is "am I
+        ⛔ SELF IS EXCLUDED FROM THE HEARTBEAT-DERIVED VERDICT. My OWN node's liveness is "am I
         running" — the default liveness plugin being live means this node is
         alive — NOT the receipt of a beat I just emitted. Answering my own id
         from my own beat is circular, and worse, a self-beat can MASK a dead
@@ -911,7 +908,7 @@ class ComposeIOBus:
                 # subject is worse than absent.
                 node = val.get("node") or src
                 interval = val.get("interval_s")
-            # ⛔ D2 / [DEC-PHASE1-DSD-CALLS-SETTLED]: EXCLUDE SELF from the
+            # ⛔ EXCLUDE SELF from the
             # receiver. A beat naming MY own `bus_id` — whether it is my own
             # emission handed back by a broadcast transport, or a genuinely
             # DISTINCT peer that happens to share my id — must never be counted
@@ -1001,8 +998,7 @@ class ComposeIOBus:
             -> ValueError: Invalid value '0.203' for binary engine. Valid: ['off','on']
 
         That single line is why 17 of the console's 18 data sources bypassed the
-        bus API entirely and hand-rolled raw paho ([DEC-BUS-ENVELOPE-RAW-PAHO],
-        2026-07-19) — which is the root of the 20-connections-from-one-process
+        bus API entirely and hand-rolled raw paho — which is the root of the 20-connections-from-one-process
         vestige this phase exists to remove.
 
         WHY ``json`` AND NOT AN INFERRED ENGINE.  Inferring from the first value
@@ -1047,7 +1043,7 @@ class ComposeIOBus:
     def register_module_hook(self, hook: Callable[[Module], None]) -> None:
         """Register a `hook(module)` fired when a module is registered. This is
         how the DISCOVERY plugin observes registrations WITHOUT the kernel owning
-        the `_bus/discovery` announce ([DEC-...-BUS-STANDUP-2026-08-23])."""
+        the `_bus/discovery` announce."""
         self._module_hooks.append(hook)
 
     def register_module(self, module: Module):
@@ -1151,8 +1147,7 @@ class ComposeIOBus:
         SHED to the default LOG plugin ([CXC-CS-EXTRACTION-INVENTORY]) — but this
         STAYS a callable bus method delegating to the engine, so `app.py` and the
         module log helpers keep working byte-for-byte (behavior-preservation over
-        a purer 'publish to the log namespace directly' shape, per
-        [DEC-PHASE0B-LIFECYCLE-HOOK-SEAM-AND-DEFAULT-SHEDS])."""
+        a purer 'publish to the log namespace directly' shape)."""
         return self._require_engine("_log_engine", "log").publish_log(
             namespace, value, source)
 
@@ -1160,7 +1155,7 @@ class ComposeIOBus:
     # helpers — used to live here. They are transport QoS, not bus-core, and
     # moved BESIDE their retry machinery in `peer/critical.py`
     # (`stamp_and_send_critical` / `stamp_and_send_ack`), which was their only
-    # caller ([DEC-...-BUS-STANDUP-2026-08-23] ambiguous-ruling). The kernel
+    # caller. The kernel
     # keeps only the generic `send_message` seam they now use.
 
     # --- Subscribing ---
@@ -1335,8 +1330,8 @@ class ComposeIOBus:
 
     # --- Bindings (DP-CIO-10) — SHED to the state_manager plugin ---------- #
     #
-    # The reactive binding ENGINE moved to `composeio.plugins.state_manager`
-    # ([DEC-...-BUS-STANDUP-2026-08-23]): deriving a target value from a source
+    # The reactive binding ENGINE moved to `composeio.plugins.state_manager`:
+    # deriving a target value from a source
     # change is a TRANSFORM, and the kernel must never transform
     # ([DX-CONNECTOR-FORWARDS-NEVER-TRANSFORMS]). These are thin DELEGATING
     # shims to the default-loaded engine, kept so `bus.add_binding(...)` (and
@@ -1384,8 +1379,7 @@ class ComposeIOBus:
         """Resolve an AUTO scope against the transport topology.
 
         AUTO-RESOLVE IS A UNION, NOT A FIRST MATCH
-        ([BP-NS-AUTO-RESOLVE], compliance item [BP-C3],
-        [DEC-SCOPE-AUTO-RESOLVE-IS-A-UNION-NOT-FIRST-MATCH], 2026-08-14).
+        ([BP-NS-AUTO-RESOLVE], compliance item [BP-C3]).
 
         spec/01 §3.2 states the rule twice — once as the algorithm ("deliver
         locally AND continue to step 2 — local delivery does not prevent
@@ -1421,7 +1415,7 @@ class ComposeIOBus:
 
         WHY THE `self._global` TEST AND NOT `is_connected`. A transport that
         exists but has not finished connecting QUEUES (see
-        [DEC-CONSOLE-MQTT-STARTUP-RACE] and `MQTTTransport._pending`), and
+        `MQTTTransport._pending`), and
         that queue is the whole reason a scene's startup burst is not lost.
         Gating on `is_connected` here would resolve those first messages
         `local` and discard exactly the traffic the queue exists to save.
@@ -1573,6 +1567,6 @@ class ComposeIOBus:
 # --- Helper functions ---
 #
 # `_parse_condition_namespace` and `_compare` — the binding-expression helpers —
-# moved WITH the engine to `composeio.plugins.state_manager`
-# ([DEC-...-BUS-STANDUP-2026-08-23]). They were used only by the bindings engine,
+# moved WITH the engine to `composeio.plugins.state_manager`.
+# They were used only by the bindings engine,
 # which is no longer in the kernel.

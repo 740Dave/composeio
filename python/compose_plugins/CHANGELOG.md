@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.5.4 (2026-12-05)
+
+### Changed
+
+- Requires `composebus==0.1.4` (was 0.1.3). Its process clock no longer stops when the computer's time is set back.
+  After that, the values of `_bus/time` can repeat or go down while the ticks go on, so a plug-in must not measure an
+  interval with them. `python/composebus/CHANGELOG.md` has the whole list.
+- Five long functions are split into named steps (`render_consent`, the install log's two checks, the page router and
+  the child runner's `main`). Nothing changes for a caller. A traceback can show other line numbers and one more frame.
 
 ### Fixed
 
