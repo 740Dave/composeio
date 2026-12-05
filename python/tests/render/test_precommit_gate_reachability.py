@@ -24,6 +24,10 @@ leaves tomorrow's to be discovered by a shipped-red commit months later. So:
   a pytest invocation the gate can actually make, or appear in the EXPLICIT,
   reasoned exclusion list below.
 
+GitHub runs python/tests and python/compose_plugins/tests too, on the pull request and in
+the merge queue. Section 4 asks the same question of GitHub's workflow: each of those two
+suites must be run by a job that `merge-gate` needs.
+
 That makes an orphaned suite fail at AUTHORING time — you cannot add
 `python/tests/foo/` (or a whole new tests tree) without either the gate covering it
 or a human writing down, here, why it deliberately does not.
@@ -47,6 +51,9 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+
+import pytest
+import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY_ROOT = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir))
@@ -247,3 +254,61 @@ def test_top_level_python_tests_are_covered_by_the_python_arm():
     assert any(_is_under(top, r) for r in roots), (
         "the loose suites directly under python/tests/ are unreachable from the gate."
     )
+
+
+# --------------------------------------------------------------------------------------
+# 4. GitHub runs both long suites in jobs that merge-gate needs.
+# --------------------------------------------------------------------------------------
+
+#: (job in merge-queue.yml, what one of its pytest lines must hold, run from python/). `render` and
+#: `python` are the two halves of python/tests on Linux; `macos` runs both suites whole.
+RUN_ON_GITHUB = [
+    ("render", r"-m pytest [^\n]*\btests/render(?!\S)"),
+    ("python", r"-m pytest [^\n]*\btests --ignore=tests/render(?!\S)"),
+    ("plugins", r"-m pytest [^\n]*\bcompose_plugins/tests(?!\S)"),
+    ("macos", r"-m pytest [^\n]* tests \\\n +-o "),
+    ("macos", r"-m pytest [^\n]*\bcompose_plugins/tests(?!\S)"),
+]
+
+
+def _run_on_github_faults(workflow: str):
+    """Why GitHub does not run both suites on every pull request and merge group ([] = it does)."""
+    jobs = yaml.safe_load(workflow)["jobs"]
+    faults = []
+    for name, command in RUN_ON_GITHUB:
+        job = jobs.get(name, {})
+        steps = [s for s in job.get("steps", []) if re.search(command, s.get("run", ""))]
+        if len(steps) != 1 or steps[0].get("working-directory") != "python":
+            faults.append(f"{name}: no single step runs its suite from python/")
+        elif "if" in job or steps[0].get("if", "${{ !cancelled() }}") != "${{ !cancelled() }}" or job.get("continue-on-error") or steps[0].get("continue-on-error"):
+            faults.append(f"{name}: its suite can be skipped or its failure ignored")
+        if name not in jobs["merge-gate"]["needs"]:
+            faults.append(f"{name}: merge-gate does not need it")
+    return faults
+
+
+def _workflow() -> str:
+    with open(os.path.join(REPO_ROOT, ".github", "workflows", "merge-queue.yml"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def test_github_runs_both_long_suites_in_needed_jobs():
+    assert _run_on_github_faults(_workflow()) == []
+
+
+PLUGINS_JOB_LINE = ("compose_plugins/tests \\\n            -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true \\\n"
+                    '            --junitxml="$RUNNER_TEMP/plugins-out/')
+
+
+@pytest.mark.parametrize("old, new", [
+    ("needs: [suite, render, python, plugins, limits, macos, leakcheck]", "needs: [suite, render, python, limits, macos, leakcheck]"),
+    (PLUGINS_JOB_LINE, PLUGINS_JOB_LINE.replace("/tests", "/tests/test_wave2_web.py")),
+    ("no:cacheprovider tests \\", "no:cacheprovider tests/maker \\"),
+    ("PYTHONPATH as in `plugins`.\n        if: ${{ !cancelled() }}\n", "PYTHONPATH as in `plugins`.\n        if: ${{ failure() }}\n"),
+    ("tests --ignore=tests/render", "tests/maker --ignore=tests/render"),
+    ("    name: plugins\n", "    name: plugins\n    if: github.event_name == 'merge_group'\n"),
+])
+def test_a_workflow_that_drops_one_of_them_is_seen(old, new):
+    workflow = _workflow()
+    assert workflow.count(old) == 1, old
+    assert len(_run_on_github_faults(workflow.replace(old, new))) == 1

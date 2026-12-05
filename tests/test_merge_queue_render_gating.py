@@ -20,10 +20,14 @@ import importlib.util
 import itertools
 import os
 import pathlib
+import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import types
+import unicodedata
 
 import pytest
 
@@ -85,12 +89,21 @@ RENDER_INSTALL = [
 GOLDEN = [f"# platform key: linux-aarch64-skia-python-{SKIA}", f"pattern_translucent_xform ok golden=platform/linux-aarch64-skia-python-{SKIA}"]
 
 
-def suite(job, tests):
-    return f"python: python -m pytest -q -rfEs -p no:cacheprovider {tests} -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true --junitxml=RT/{job}-out/{job}-junit.xml"
+# The two checks of the job `macos`, as commands; test_the_macos_job_refuses_another_machine_or_version runs the first.
+MACOS_IS = ("Darwin", "arm64", "3.13.", "15.1.0", SKIA, "1.6.1")
+MACOS_CHECKS = [
+    "python -I -c import platform, unicodedata, skia, paho.mqtt; got = (platform.system(), platform.machine(), platform.python_version()[:5], "
+    f"unicodedata.unidata_version, skia.__version__, paho.mqtt.__version__); print(*got); raise SystemExit(got != {MACOS_IS})",
+    "python -I -c import shutil; gone = [p for p in ('mosquitto', 'lsof', 'node') if not shutil.which(p)]; "
+    "raise SystemExit(f'not found: {gone}' if gone else 0)"]
 
 
-def some_passed(job):
-    return {f"{job}-out/{job}-suite.txt": ("12 passed, 3 skipped in 400.10s (0:06:40)",
+def suite(name, tests, job=None):
+    return f"python: python -m pytest -q -rfEs -p no:cacheprovider {tests} -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true --junitxml=RT/{job or name}-out/{name}-junit.xml"
+
+
+def some_passed(name, job=None):
+    return {f"{job or name}-out/{name}-suite.txt": ("12 passed, 3 skipped in 400.10s (0:06:40)",
                                            ["15 skipped in 3.00s", "3 xfailed in 1.00s", "SKIPPED [1] t.py:1: 5 passed in 1.00s\n15 skipped in 3.00s", ""])}
 
 
@@ -114,6 +127,11 @@ HOSTED = {
     "python": {"runs-on": "ubuntu-24.04-arm", "env": HEADLESS, "logs": some_passed("python"), "commands": [
         "sudo apt-get update", f"{APT} lsof libegl1 libgl1 libexpat1 zlib1g mosquitto", "sudo systemctl disable --now mosquitto",
         *RENDER_INSTALL, suite("python", "tests --ignore=tests/render")]},
+    "macos": {"runs-on": "macos-15", "env": {**NO_BYTECODE, **HEADLESS},
+              "logs": {**some_passed("python", "macos"), **some_passed("plugins", "macos")}, "commands": [
+        "brew install --quiet python@3.13 mosquitto", "python3.13 -m venv RT/venv", *RENDER_INSTALL[1:],
+        "pip install --quiet -r python/compose_plugins/tests/requirements.txt psutil", "pip install --quiet paho-mqtt==1.6.1",
+        *MACOS_CHECKS, suite("python", "tests", "macos"), suite("plugins", "compose_plugins/tests", "macos")]},
     "plugins": {"runs-on": "ubuntu-24.04", "env": NO_BYTECODE, "logs": some_passed("plugins"), "commands": [
         "sudo apt-get update", f"{APT} lsof", "node --version", "python3 -m venv RT/venv", "pip install --quiet ./python/composebus",
         "pip install --quiet -e ./python[dev] -r python/compose_plugins/tests/requirements.txt psutil",
@@ -124,6 +142,8 @@ HOSTED = {
 }
 RUNS_ON = {**{k: j["runs-on"] for k, j in HOSTED.items()}, ADVISORY: "ubuntu-latest", "leakcheck": RUNNER, "merge-gate": "ubuntu-latest"}
 JOB_ENV = {**{k: j["env"] for k, j in HOSTED.items()}, ADVISORY: HEADLESS}
+# The job `macos` runs both suites one after the other on a 3-core Mac (13 to 17 minutes on a fast one), in one job.
+MINUTES = {"macos": 90}
 NO_HISTORY = {"merge-gate", "plugins"}  # these check out one commit; the others take the whole history
 STEP_ENV["merge-gate", "decide"] = {"EVENT": "${{ github.event_name }}", **{k.upper(): f"${{{{ needs.{k}.result }}}}" for k in HOSTED},
                                     "LEAK": "${{ needs.leakcheck.result }}", "TEXT_SAME": "${{ steps.text.outputs.same }}"}
@@ -195,7 +215,7 @@ def passing(decide):
 # A stand-in records "folder|PYTEST_ADDOPTS|name arguments", and call number $FAIL exits $CODE.
 STUB = ('#!/bin/bash\necho "$PWD|$PYTEST_ADDOPTS|${0##*/} $*" >> "$CALLS"\n'
         'if [ "$(wc -l < "$CALLS" | tr -d " ")" = "$FAIL" ]; then exit "$CODE"; fi\n')
-STAND_INS = ["bin/python3", "bin/sudo", "bin/node", "bin/git", "bin/rm", "rt/venv/bin/python", "rt/venv/bin/pip"]
+STAND_INS = ["bin/python3", "bin/python3.13", "bin/brew", "bin/sudo", "bin/node", "bin/git", "bin/rm", "rt/venv/bin/python", "rt/venv/bin/pip"]
 TESTS_FAILED, NONE_COLLECTED = 1, 5  # pytest's exit codes
 
 
@@ -421,6 +441,7 @@ def shape_violations(wf):
         rule(j.get("permissions") == perms, f"job {k} permissions are {j.get('permissions')}")
         rule(j.get("env") == JOB_ENV.get(k), f"job {k} env is {j.get('env')}")
         rule(isinstance(j.get("timeout-minutes"), int), f"job {k} has no timeout-minutes")
+        rule(j.get("timeout-minutes") == MINUTES.get(k, j.get("timeout-minutes")), f"job {k} may run {j.get('timeout-minutes')} minutes")
         for s in j["steps"]:
             what = f"job {k}, step {s.get('name') or s.get('uses')!r}"
             rule(set(s) <= STEP_KEYS, f"{what} sets {sorted(set(s) - STEP_KEYS)}")
@@ -558,14 +579,17 @@ FAULTS = [
     ("a cancelled limits accepted", '[ "$LIMITS" = success ]', '[[ "$LIMITS" = success || "$LIMITS" = cancelled ]]', "wrongly green"),
     ("a failed limits accepted", '[ "$LIMITS" = success ]', '[ "$LIMITS" != skipped ]', "wrongly green"),
     ("a skipped plugins accepted", '[ "$PLUGINS" = success ]', '[ "$PLUGINS" != failure ]', "wrongly green"),
+    ("macos not read", ' && [ "$MACOS" = success ]', "", "wrongly green"),
+    ("a skipped macos accepted", '[ "$MACOS" = success ]', '[ "$MACOS" != failure ]', "wrongly green"),
     ("the test jobs not read on merge_group", '[ "$tests" = GREEN ] && [ "$LEAK" = success ]', '[ "$LEAK" = success ]', "wrongly green"),
     ("any event judged as pull_request", "            pull_request)\n", "            *)\n", "wrongly green"),
     ("the verdict is printed, not returned", '          test "$verdict" = GREEN\n', "", "wrongly green"),
     ("leakcheck dropped from needs", ", leakcheck]", "]", "merge-gate needs"),
     ("the advisory job in needs", ", leakcheck]", ", leakcheck, render-x86-advisory]", "needs the advisory job"),
     ("python dropped from needs", "needs: [suite, render, python", "needs: [suite, render", "merge-gate needs"),
+    ("macos dropped from needs", "limits, macos, leakcheck]", "limits, leakcheck]", "merge-gate needs"),
     ("plugins dropped from needs", "needs: [suite, render, python, plugins", "needs: [suite, render, python", "merge-gate needs"),
-    ("limits dropped from needs", "plugins, limits, leakcheck]", "plugins, leakcheck]", "merge-gate needs"),
+    ("limits dropped from needs", "plugins, limits, macos, leakcheck]", "plugins, macos, leakcheck]", "merge-gate needs"),
     ("the gate can be skipped (GitHub reads that as passed)", "if: always()", "if: success()", "merge-gate: name"),
     ("the gate reads the wrong job", "LEAK: ${{ needs.leakcheck.result }}", "LEAK: ${{ needs.suite.result }}", "merge-gate/decide env"),
     ("the gate reads suite for plugins", "PLUGINS: ${{ needs.plugins.result }}", "PLUGINS: ${{ needs.suite.result }}", "merge-gate/decide env"),
@@ -638,7 +662,18 @@ JOB_FAULTS = [
     ("plugins", "the check that a test passed is gone", """grep -qE '^[1-9][0-9]* passed.* in [0-9.]+s'""", "grep -q ''", "green when plugins-out"),
     ("plugins", "it runs one file", "compose_plugins/tests \\\n", "compose_plugins/tests/test_version.py \\\n", "job plugins runs"),
     ("plugins", "its failure reads as success", "    name: plugins\n", "    name: plugins\n    continue-on-error: true\n", "continue-on-error"),
+    ("macos", "advisory only", "    name: macos\n", "    name: macos\n    continue-on-error: true\n", "continue-on-error"),
+    ("macos", "it does not run on a merge group", "    name: macos\n", f"    name: macos\n    if: {ON_PR}\n", "job macos does not run on both events"),
+    ("macos", "a label that moves", "runs-on: macos-15", "runs-on: macos-latest", "job macos runs on macos-latest"),
+    ("macos", "a larger runner, which costs money", "runs-on: macos-15", "runs-on: macos-15-xlarge", "job macos runs on macos-15-xlarge"),
+    ("macos", "another Python", "python3.13 -m venv", "python3 -m venv", "job macos runs"),
+    ("macos", "the newest paho-mqtt", 'install --quiet "paho-mqtt==1.6.1"', 'install --quiet "paho-mqtt"', "job macos runs"),
+    ("macos", "the versions are printed, not checked", "raise SystemExit(got != ", "print(got != ", "job macos runs"),
+    ("macos", "the render tests are left out", "no:cacheprovider tests \\\n", "no:cacheprovider tests --ignore=tests/render \\\n", "job macos runs"),
+    ("macos", "the plug-in suite only after a green first one", "PYTHONPATH as in `plugins`.\n        if: ${{ !cancelled() }}\n", "x\n        if: ${{ success() }}\n", "it runs only if"),
+    ("macos", "one suite may pass no test", '|| { echo "macos: no test of python/compose_plugins/tests passed"; exit 1; }', "|| true", "green when macos-out/plugins-suite.txt says"),
     ("plugins", "no limit for the job", "    timeout-minutes: 30\n", "", "job plugins has no timeout-minutes"),
+    ("macos", "the old limit of an hour for the two suites", "    timeout-minutes: 90\n", "    timeout-minutes: 60\n", "job macos may run 60 minutes"),
     ("limits", "it can be skipped", "    name: limits\n", f"    name: limits\n    if: {ON_PR}\n", "job limits does not run on both events"),
     ("limits", "its failure reads as success", "    name: limits\n", "    name: limits\n    continue-on-error: true\n", "continue-on-error"),
     ("limits", "its checking step can be skipped", "      - id: check\n", f"      - id: check\n        if: {ON_PR}\n", "job limits, step check sets ['if']"),
@@ -657,6 +692,23 @@ JOB_FAULTS = [
     ("limits", "another runner", "runs-on: ubuntu-24.04", "runs-on: ubuntu-latest", "job limits runs on ubuntu-latest"),
     ("limits", "a token", "      contents: read\n", "      contents: read\n      pull-requests: write\n", "job limits permissions are"),
 ]
+
+
+@pytest.mark.parametrize("field", range(len(MACOS_IS) + 1))
+def test_the_macos_job_refuses_another_machine_or_version(monkeypatch, capsys, field):
+    """The check's own code, with each thing it reads set to what the job is for, and then one of them to something else."""
+    seen = [x if i != field else x + "x" for i, x in enumerate(MACOS_IS)]
+    skia, paho, mqtt = (types.ModuleType(n) for n in ("skia", "paho", "paho.mqtt"))
+    skia.__version__, mqtt.__version__, paho.mqtt = seen[4], seen[5], mqtt
+    for name, module in (("skia", skia), ("paho", paho), ("paho.mqtt", mqtt)):
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(platform, "system", lambda: seen[0])
+    monkeypatch.setattr(platform, "machine", lambda: seen[1])
+    monkeypatch.setattr(platform, "python_version", lambda: "3.12.9" if field == 2 else "3.13.17")
+    monkeypatch.setattr(unicodedata, "unidata_version", seen[3])
+    with pytest.raises(SystemExit) as end:
+        exec(MACOS_CHECKS[0].split(" -c ", 1)[1], {})
+    assert bool(end.value.code) == (field < len(MACOS_IS))
 
 
 def plant(text, old, new):
